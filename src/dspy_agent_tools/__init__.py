@@ -33,6 +33,7 @@ from .browser import (
 from .cli import CLI, Argument, CLITools, Command, Option
 from .durable import (
     ApprovalRequest,
+    CloudpickleSerializer,
     Durable,
     DurableAgent,
     DurableFunction,
@@ -60,6 +61,7 @@ __all__ = [
     "BrowserSession",
     "BrowserTools",
     "CLITools",
+    "CloudpickleSerializer",
     "Command",
     "Durable",
     "DurableAgent",
