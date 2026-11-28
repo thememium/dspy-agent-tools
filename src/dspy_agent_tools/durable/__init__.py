@@ -29,10 +29,12 @@ from .function import DurableFunction
 from .human import Human
 from .run import Run
 from .schedule import Schedule
+from .serializer import CloudpickleSerializer
 from .worker import Worker
 
 __all__ = [
     "ApprovalRequest",
+    "CloudpickleSerializer",
     "DuplicateAgentName",
     "Durable",
     "DurableAgent",
