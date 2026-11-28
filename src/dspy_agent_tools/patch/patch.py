@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Sequence
 from copy import copy
@@ -82,6 +83,29 @@ def _agent_tools(agent: Any, kind: str) -> dict[str, Any]:
     return dict(tools)
 
 
+@functools.cache
+def _injected_tools(cls: type) -> frozenset[str]:
+    """Tool names ``cls`` adds to an empty agent by itself.
+
+    DSPy renamed ReAct's final-output tool across releases: ``finish`` through
+    3.4 and ``submit`` from 3.5 on (where the old ReActV2 implementation was
+    merged into ReAct). A bare instance reports whichever the installed DSPy
+    injects, so neither the rebuild nor ``drop`` validation pins a version.
+    """
+    probe = cls("probe -> result", tools=[])
+    return frozenset(getattr(probe, "tools", {}))
+
+
+def _internal_tools(kind: str) -> frozenset[str]:
+    """The tools ``kind`` owns, for the installed DSPy version."""
+    import dspy
+
+    if kind == "RLM":
+        return frozenset()
+    cls = dspy.ReAct if kind == "ReAct" else dspy.ReActV2
+    return _injected_tools(cls)
+
+
 def _same(a: Any, b: Any) -> bool:
     """Whether two tools are one tool: the same object or the same function.
 
@@ -152,8 +176,8 @@ def _rebuild(agent: Any, kind: str, signature: Any, tools: Sequence[Any]) -> Any
             sub_lm=agent.sub_lm,
             interpreter_factory=agent._interpreter_factory,
         )
-    internal = "finish" if kind == "ReAct" else "submit"
-    user_tools = [tool for tool in tools if tool.name != internal]
+    internal = _internal_tools(kind)
+    user_tools = [tool for tool in tools if tool.name not in internal]
     cls = dspy.ReAct if kind == "ReAct" else dspy.ReActV2
     return cls(signature, tools=user_tools, max_iters=agent.max_iters)
 
@@ -234,8 +258,8 @@ def Patch(
         ValueError: The agent already has a *different* tool with one of the
             incoming names (pass ``name_prefix=...`` to the factory that built
             it), a name is in both ``tools`` and ``drop``, or ``drop`` names
-            the agent's own internal tool (ReAct's ``finish`` or ReActV2's
-            ``submit``).
+            the agent's own internal tool (ReAct's ``submit`` on DSPy 3.5+,
+            ``finish`` before that, or ReActV2's ``submit``).
 
     The injected block lives in one delimited region of the instructions and
     is recomputed on every call from the tools the agent holds, the sources
@@ -289,9 +313,7 @@ def Patch(
     additions = [tool for name, tool in checked.items() if name not in existing]
 
     removed = _drop_names(drop)
-    internal = (
-        {"finish"} if kind == "ReAct" else {"submit"} if kind == "ReActV2" else set()
-    )
+    internal = _internal_tools(kind)
     reserved = removed & internal
     if reserved:
         raise ValueError(
