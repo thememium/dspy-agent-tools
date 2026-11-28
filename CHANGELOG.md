@@ -22,6 +22,11 @@
   Identical registrations preserve the schedule ID, status, and last fire.
 - **durable**: export `CloudpickleSerializer` for host applications that share
   the DBOS system database.
+- **durable**: sync/async parity. `Durable.tool`/`Durable.step` wrappers return
+  an awaitable on a running event loop and checkpoint through async DBOS
+  steps; add `Durable.asleep`, `aenqueue` on agents/functions, and async Human
+  ask/approve/tool paths. `Durable.sleep` and `Durable.pause_point` now raise
+  on a loop instead of blocking it.
 - **durable**: type the public API (`Durable(...)` overloads,
   `DurableAgent`/`DurableFunction`/`Run` returns, `WorkerHandle`) and add code
   examples to the class docstrings.
