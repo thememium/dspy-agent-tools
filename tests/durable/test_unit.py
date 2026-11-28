@@ -827,6 +827,16 @@ def test_human_prompt_helpers(monkeypatch):
         human_module._prompt("Open", {"choices": None})
 
 
+def test_async_matches_falls_back_when_binding_fails():
+    async def predicate(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    def tool(one: int, two: int) -> int:
+        return one + two
+
+    assert asyncio.run(human_module._matches_async(predicate, tool, (1,), {})) is True
+
+
 def test_human_tool_and_predicate():
     def add(a: int) -> int:
         """Add."""

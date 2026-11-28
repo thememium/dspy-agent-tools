@@ -24,7 +24,11 @@ from dspy_agent_tools import (
     Worker,
 )
 from dspy_agent_tools.durable import human as human_module
-from dspy_agent_tools.durable.exceptions import DurableError, HumanInputRequired
+from dspy_agent_tools.durable.exceptions import (
+    AgentExecutionError,
+    DurableError,
+    HumanInputRequired,
+)
 
 from .conftest import unique_name
 from .helpers import KeyedLM, wait_for_pending
@@ -898,6 +902,221 @@ def test_schedule_conflict_policies_and_owner():
 
     owned.delete()
     first.delete()
+
+
+def test_async_tool_and_step_on_event_loop():
+    async def double_async(value: int) -> int:
+        return value * 2
+
+    def double_sync(value: int) -> int:
+        return value * 2
+
+    async def run() -> tuple[int, int]:
+        return (
+            await Durable.tool(double_async)(2),
+            await Durable.tool(double_sync)(2),
+        )
+
+    assert asyncio.run(run()) == (4, 4)
+
+
+def test_durable_step_inside_foreign_async_workflow():
+    Durable.launch()
+
+    @Durable.step(name=unique_name("foreign-sync"))
+    def sync_double(value: int) -> int:
+        return value * 2
+
+    @Durable.step(name=unique_name("foreign-async"))
+    async def async_triple(value: int) -> int:
+        return value * 3
+
+    @DBOS.workflow(name=unique_name("foreign-async-flow"))
+    async def host(value: int) -> int:
+        return await sync_double(value) + await async_triple(value)
+
+    assert DBOS.start_workflow(host, 2).get_result() == 10
+
+
+def test_async_managed_workflow_steps_and_failure():
+    Durable.launch()
+
+    @Durable.step(name=unique_name("managed-sync"))
+    def sync_step(value: int) -> int:
+        return value
+
+    @Durable.step(name=unique_name("managed-async"))
+    async def async_step(value: int) -> int:
+        return value
+
+    @Durable.step(name=unique_name("managed-boom"))
+    async def boom() -> int:
+        raise RuntimeError("boom")
+
+    @Durable.workflow(name=unique_name("async-steps"))
+    async def main(*, value: int) -> int:
+        await Durable.asleep(0)
+        return await sync_step(value) + await async_step(value)
+
+    run = main.start(value=3)
+    assert run.result() == 6
+    assert EventType.TOOL_COMPLETED in [event.type for event in run.events()]
+
+    @Durable.workflow(name=unique_name("async-failing"))
+    async def failing() -> int:
+        return await boom()
+
+    failed = failing.start()
+    with pytest.raises(AgentExecutionError, match="RuntimeError: boom"):
+        failed.result()
+    assert EventType.TOOL_FAILED in [event.type for event in failed.events()]
+
+
+def test_async_human_question_and_approval():
+    Durable.launch()
+
+    @Durable.workflow(name=unique_name("async-ask"))
+    async def asker() -> str:
+        return await Human.ask("Which color?", choices=["red", "blue"])
+
+    run = asker.start()
+    pending = wait_for_pending(run)
+    assert pending[0].message == "Which color?"
+    run.respond(pending[0].id, answer="blue")
+    assert run.result() == "blue"
+
+    def deploy(env: str) -> str:
+        return f"deployed {env}"
+
+    async def allow(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    @Durable.workflow(name=unique_name("async-approve"))
+    async def gated() -> str:
+        return await Human(deploy, when=allow)("prod")
+
+    run2 = gated.start()
+    pending2 = wait_for_pending(run2)
+    pending2[0].approve()
+    assert run2.result() == "deployed prod"
+
+    @Durable.workflow(name=unique_name("async-reject"))
+    async def rejected() -> object:
+        return await Human(deploy)("prod")
+
+    run3 = rejected.start()
+    pending3 = wait_for_pending(run3)
+    pending3[0].reject(reason="no")
+    assert run3.result()["status"] == "rejected"
+
+    @Durable.workflow(name=unique_name("async-skip"))
+    async def skipped() -> object:
+        return await Human(deploy, when=lambda *_a, **_k: False)("dev")
+
+    assert skipped.start().result() == "deployed dev"
+
+    @Durable.workflow(name=unique_name("async-approve-plain"))
+    async def plain_approval() -> bool:
+        return await Human.approve("ok?")
+
+    run4 = plain_approval.start()
+    pending4 = wait_for_pending(run4)
+    pending4[0].approve()
+    assert run4.result() is True
+
+
+def test_async_human_timeout():
+    Durable.launch()
+
+    @Durable.workflow(name=unique_name("async-timeout"))
+    async def ask() -> str:
+        return await Human.ask("q", timeout=0)
+
+    run = ask.start()
+    with pytest.raises(AgentExecutionError, match="HumanTimeout"):
+        run.result()
+
+
+def test_async_human_prompts_outside_workflow(monkeypatch):
+    monkeypatch.setattr(human_module, "_can_prompt", lambda: True)
+
+    async def approve() -> bool:
+        return await Human.approve("ok?")
+
+    async def ask() -> str:
+        return await Human.ask("color?")
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert asyncio.run(approve()) is True
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    assert asyncio.run(approve()) is False
+    monkeypatch.setattr("builtins.input", lambda _prompt: "blue")
+    assert asyncio.run(ask()) == "blue"
+
+
+def test_async_durable_tool_with_approval():
+    Durable.launch()
+
+    @Durable.tool(approval=True)
+    async def increment(value: int) -> int:
+        return value + 1
+
+    @Durable.workflow(name=unique_name("async-approval-tool"))
+    async def main() -> int:
+        return await increment(1)
+
+    run = main.start()
+    pending = wait_for_pending(run)
+    pending[0].approve()
+    assert run.result() == 2
+
+
+def test_async_pause_and_sleep_guards():
+    Durable.launch()
+
+    async def guards() -> None:
+        with pytest.raises(DurableError, match="pause_point_async"):
+            Durable.pause_point()
+        await Durable.asleep(0)
+
+    asyncio.run(guards())
+
+    @Durable.workflow(name=unique_name("async-sleep-guard"))
+    async def bad_sleep() -> None:
+        Durable.sleep(0)
+
+    with pytest.raises(AgentExecutionError, match="asleep"):
+        bad_sleep.start().result()
+
+    @Durable.step(name=unique_name("async-asleep-in-step"))
+    def step_sleep() -> None:
+        asyncio.run(Durable.asleep(0))
+
+    @Durable.workflow(name=unique_name("async-asleep-step-flow"))
+    async def step_flow() -> None:
+        await step_sleep()
+
+    with pytest.raises(AgentExecutionError, match="workflow level"):
+        step_flow.start().result()
+
+
+def test_async_enqueue_for_agents_and_workers():
+    Durable.launch()
+
+    dspy.configure(lm=KeyedLM(DIRECT_ANSWERS))
+    queue = unique_name("async-agent-queue")
+    agent = Durable(
+        dspy.Predict("question -> answer"),
+        name=unique_name("async-enqueue"),
+        queue=queue,
+    )
+    assert asyncio.run(agent.aenqueue(question="?")).result().answer == "Sunny in Paris"
+
+    @Durable.worker(queue=unique_name("async-worker-queue"))
+    def work(value: int) -> int:
+        return value + 1
+
+    assert asyncio.run(work.aenqueue(value=1)).result() == 2
 
 
 def test_durable_step_inside_foreign_workflow():
