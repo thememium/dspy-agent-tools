@@ -15,6 +15,21 @@ from .serializer import CloudpickleSerializer
 DEFAULT_APP_NAME = "dspy-agent-tools"
 
 
+def _live_instance() -> Any | None:
+    """Return the process-wide DBOS instance, if one has been constructed.
+
+    DBOS is a singleton. Once any code in the process has called
+    ``DBOS(config=...)``, that instance owns the application name, system
+    database, and serializer; a second configuration is silently ignored.
+    Durable therefore adopts the live instance instead of constructing one.
+    """
+    try:
+        from dbos._dbos import _dbos_global_instance
+    except ImportError:  # pragma: no cover - DBOS is installed when this runs
+        return None
+    return _dbos_global_instance
+
+
 @dataclass
 class RuntimeConfig:
     name: str = DEFAULT_APP_NAME
@@ -33,8 +48,10 @@ class RuntimeConfig:
 class _Runtime:
     config: RuntimeConfig = field(default_factory=RuntimeConfig)
     launched: bool = False
+    adopted: bool = False
     client_instance: Any = None
     queues: dict[str, dict[str, Any]] = field(default_factory=dict)
+    registered_queues: set[str] = field(default_factory=set)
     lock: threading.RLock = field(default_factory=threading.RLock)
     serializer: Any = field(default_factory=CloudpickleSerializer)
 
@@ -77,6 +94,18 @@ class _Runtime:
                 authorizer if authorizer is not None else self.config.authorizer
             ),
         )
+        live = _live_instance()
+        if (
+            live is not None
+            and incoming.database_url is not None
+            and incoming.database_url
+            != (getattr(live, "_config", {}) or {}).get("system_database_url")
+        ):
+            raise DurableError(
+                "Durable.configure(database_url=...) conflicts with the DBOS "
+                "instance already created in this process. DBOS owns that "
+                "setting; omit database_url to adopt the live runtime."
+            )
         with self.lock:
             if (
                 self.launched
@@ -93,13 +122,16 @@ class _Runtime:
         """Toggle DBOS and DSPy log verbosity for this process."""
         with self.lock:
             self.config = replace(self.config, verbose=verbose)
-            self._apply_verbosity(verbose)
+            self._apply_verbosity(verbose, force=True)
 
-    def _apply_verbosity(self, verbose: bool) -> None:
+    def _apply_verbosity(self, verbose: bool, *, force: bool = False) -> None:
         explicit = self.config.log_level
-        logging.getLogger("dbos").setLevel(
-            explicit or ("INFO" if verbose else "WARNING")
-        )
+        # A live instance belongs to the host application; do not mute its
+        # logging unless the caller asked for an explicit level.
+        if force or _live_instance() is None or explicit is not None or verbose:
+            logging.getLogger("dbos").setLevel(
+                explicit or ("INFO" if verbose else "WARNING")
+            )
         # DSPy's direct-forward warning is noise when Durable instruments a
         # module; hide it unless the caller asked for verbose output.
         logging.getLogger("dspy.primitives.module").setLevel(
@@ -108,10 +140,20 @@ class _Runtime:
 
     @property
     def name(self) -> str:
+        live = _live_instance()
+        if live is not None:
+            configured = (getattr(live, "_config", {}) or {}).get("name")
+            if configured:
+                return str(configured)
         return self.config.name
 
     def resolve_database_url(self) -> str:
         """Return the system database URL DBOS will use."""
+        live = _live_instance()
+        if live is not None:
+            configured = (getattr(live, "_config", {}) or {}).get("system_database_url")
+            if configured:
+                return str(configured)
         if self.config.database_url:
             return self.config.database_url
         # DBOS defaults to sqlite:///{name-with-underscores}.sqlite. Ask its
@@ -122,24 +164,100 @@ class _Runtime:
         return str(resolved["system_database_url"])
 
     def ensure_launched(self) -> None:
-        """Launch DBOS on first use when this process owns the runtime."""
+        """Launch DBOS on first use, or adopt the existing process instance."""
         load_dbos()
-        if not self.config.manage_runtime:
-            return
         with self.lock:
             if self.launched:
+                self._sync_queues()
+                return
+            live = _live_instance()
+            if not self.config.manage_runtime:
+                if live is None:
+                    raise DurableError(
+                        "Durable.configure(manage_runtime=False) requires an "
+                        "existing DBOS instance; construct and launch DBOS "
+                        "first, or leave manage_runtime=True."
+                    )
+                if not getattr(live, "_launched", False):
+                    raise DurableError(
+                        "Durable.configure(manage_runtime=False) requires the "
+                        "existing DBOS instance to be launched before durable "
+                        "work starts."
+                    )
+                self._adopt(live)
                 return
             self._launch()
 
     def launch(self) -> None:
-        """Explicitly launch the runtime (production servers)."""
+        """Explicitly launch DBOS, or adopt an existing process instance."""
         load_dbos()
         with self.lock:
             if self.launched:
+                self._sync_queues()
+                return
+            live = _live_instance()
+            if not self.config.manage_runtime:
+                if live is None or not getattr(live, "_launched", False):
+                    raise DurableError(
+                        "Durable.configure(manage_runtime=False) requires an "
+                        "existing launched DBOS instance."
+                    )
+                self._adopt(live)
                 return
             self._launch()
 
+    def _adopt(self, live: Any) -> None:
+        """Use an existing DBOS instance instead of owning one."""
+        live_config = getattr(live, "_config", {}) or {}
+        live_url = live_config.get("system_database_url")
+        if (
+            self.config.database_url is not None
+            and live_url is not None
+            and str(live_url) != self.config.database_url
+        ):
+            raise DurableError(
+                "DBOS is already configured with system_database_url="
+                f"{str(live_url)!r}; Durable.configure(database_url="
+                f"{self.config.database_url!r}) conflicts with it. Omit "
+                "database_url so Durable adopts the live runtime."
+            )
+        if not self.adopted:
+            self.adopted = True
+            # A client created before adoption points at the wrong database.
+            if self.client_instance is not None:
+                try:
+                    self.client_instance.destroy()
+                finally:
+                    self.client_instance = None
+        self.launched = True
+        if not getattr(live, "_launched", False):
+            load_dbos().DBOS.launch()
+        self._register_pending_queues(load_dbos().DBOS)
+
+    def _register_pending_queues(self, dbos: Any) -> None:
+        for queue_name, options in self.queues.items():
+            if queue_name in self.registered_queues:
+                continue
+            dbos.register_queue(queue_name, **options)
+            self.registered_queues.add(queue_name)
+
+    def _sync_queues(self) -> None:
+        """Register declared queues on the live DBOS instance."""
+        live = _live_instance()
+        if live is None or not getattr(live, "_launched", False):
+            return
+        if not any(
+            queue_name not in self.registered_queues for queue_name in self.queues
+        ):
+            return
+        self._register_pending_queues(load_dbos().DBOS)
+
     def _launch(self) -> None:
+        live = _live_instance()
+        if live is not None:
+            self._adopt(live)
+            return
+
         from dbos import DBOS, DBOSConfig
 
         config: DBOSConfig = {"name": self.config.name}
@@ -161,11 +279,7 @@ class _Runtime:
         DBOS(config=config)
         DBOS.launch()
         self.launched = True
-        # Queue registration needs a live system database. The queue manager
-        # polls for newly registered queues, so registering after launch is
-        # picked up within its polling interval.
-        for queue_name, options in self.queues.items():
-            DBOS.register_queue(queue_name, **options)
+        self._register_pending_queues(DBOS)
 
     def register_queue(self, name: str, **options: Any) -> None:
         """Declare a persistent queue before workers launch."""
@@ -177,9 +291,11 @@ class _Runtime:
                         f"queue {name!r} was already declared with different options"
                     )
                 return
-            if self.launched:
-                load_dbos().DBOS.register_queue(name, **options)
             self.queues[name] = options
+            live = _live_instance()
+            if live is not None and getattr(live, "_launched", False):
+                load_dbos().DBOS.register_queue(name, **options)
+                self.registered_queues.add(name)
 
     def client(self) -> Any:
         """Return a DBOS client for control-plane operations."""
@@ -188,18 +304,27 @@ class _Runtime:
             if self.client_instance is None:
                 from dbos import DBOSClient
 
+                live = _live_instance()
+                live_config = getattr(live, "_config", {}) or {}
+                options: dict[str, Any] = {}
+                schema = live_config.get("dbos_system_schema")
+                if schema:
+                    options["dbos_system_schema"] = schema
                 self.client_instance = DBOSClient(
                     system_database_url=self.resolve_database_url(),
-                    application_name=self.config.name,
-                    serializer=self.serializer,
+                    application_name=self.name,
+                    serializer=(getattr(live, "_serializer", None) or self.serializer),
+                    **options,
                 )
             return self.client_instance
 
     def shutdown(self, *, timeout: float = 10.0) -> None:
         """Stop DBOS and release the client. Safe to call repeatedly.
 
-        ``timeout`` is how long to let active workflows finish before the
-        executor is torn down.
+        An adopted runtime belongs to the host application and is left
+        running; only the client and Durable state are released. ``timeout``
+        is how long to let active workflows finish before an owned executor is
+        torn down.
         """
         with self.lock:
             if self.client_instance is not None:
@@ -207,9 +332,11 @@ class _Runtime:
                     self.client_instance.destroy()
                 finally:
                     self.client_instance = None
-            if self.launched:
+            if self.launched and not self.adopted:
                 load_dbos().DBOS.destroy(workflow_completion_timeout_sec=int(timeout))
-                self.launched = False
+            self.launched = False
+            self.adopted = False
+            self.registered_queues.clear()
 
 
 _runtime = _Runtime()
