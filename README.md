@@ -110,9 +110,7 @@ The MCP bridge pulls in DSPy, `httpx2`, and MCP SDK 2.x:
 uv add "dspy-agent-tools[mcp]"
 ```
 
-<!-- DURABLE -->
-
-## Durable Execution
+<a name="durable-execution"></a>
 
 `Durable` turns an existing DSPy agent into a DBOS workflow: predictor and
 tool calls become checkpointed steps, so a crashed process resumes from the
@@ -126,8 +124,6 @@ uv add "dspy-agent-tools[dbos]"
 See [docs/durable.md](docs/durable.md) for configuration, captured inputs and
 outputs, the workflow and step decorators, human approvals, workers, queues,
 schedules, run control, and what is and is not checkpointed.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, and MCP):
 
