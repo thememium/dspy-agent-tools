@@ -28,6 +28,7 @@ EXPECTED_EXPORTS = {
     "CLI",
     "CLITools",
     "Command",
+    "CloudpickleSerializer",
     "Option",
     "MCP",
     "MCPTools",
