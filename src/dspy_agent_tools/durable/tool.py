@@ -8,7 +8,7 @@ import dataclasses
 import functools
 import inspect
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .context import (
@@ -272,9 +272,7 @@ async def call_tool_async(
                     "output": checkpoint_value(output),
                 }
 
-            result = await _run_step_async(
-                step_name, async_body, retries, retry_on
-            )
+            result = await _run_step_async(step_name, async_body, retries, retry_on)
         else:
 
             def body() -> Any:
@@ -407,8 +405,8 @@ def wrap_tool(
     retries: int = 0,
     retry_on: Callable[[BaseException], bool] | None = None,
     recover: Callable[..., Any] | None = None,
-    approval: bool | Callable[..., bool] | None = None,
-    when: Callable[..., bool] | None = None,
+    approval: bool | Callable[..., bool | Awaitable[bool]] | None = None,
+    when: Callable[..., bool | Awaitable[bool]] | None = None,
     message: str | None = None,
     timeout: float = 86_400,
     idempotent: bool = True,

@@ -9,7 +9,7 @@ import logging
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, NoReturn, TypeVar, overload
@@ -266,9 +266,7 @@ async def ask_human_async(
     return await asyncio.to_thread(_prompt, question, request)
 
 
-def ask_human_approval(
-    message: str, *, timeout: float = _DEFAULT_TIMEOUT
-) -> Any:
+def ask_human_approval(message: str, *, timeout: float = _DEFAULT_TIMEOUT) -> Any:
     """Ask the user to approve an action and wait for the decision.
 
     On a running event loop this returns an awaitable; use
@@ -371,7 +369,7 @@ class Human:
             cls,
             tool: Tool,
             *,
-            when: Callable[..., bool] | None = ...,
+            when: Callable[..., bool | Awaitable[bool]] | None = ...,
             message: str | None = ...,
             timeout: float = ...,
             _already_durable: bool = ...,
@@ -382,7 +380,7 @@ class Human:
             cls,
             tool: _F,
             *,
-            when: Callable[..., bool] | None = ...,
+            when: Callable[..., bool | Awaitable[bool]] | None = ...,
             message: str | None = ...,
             timeout: float = ...,
             _already_durable: bool = ...,
@@ -393,7 +391,7 @@ class Human:
             cls,
             tool: None,
             *,
-            when: Callable[..., bool] | None = ...,
+            when: Callable[..., bool | Awaitable[bool]] | None = ...,
             message: str | None = ...,
             timeout: float = ...,
             _already_durable: bool = ...,
@@ -403,7 +401,7 @@ class Human:
         cls,
         tool: Any,
         *,
-        when: Callable[..., bool] | None = None,
+        when: Callable[..., bool | Awaitable[bool]] | None = None,
         message: str | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
         _already_durable: bool = False,
@@ -431,7 +429,7 @@ class Human:
 def _wrap_human(
     tool: Any,
     *,
-    when: Callable[..., bool] | None,
+    when: Callable[..., bool | Awaitable[bool]] | None,
     message: str | None,
     timeout: float,
     already_durable: bool,
@@ -479,7 +477,7 @@ def _approval_wrapper(
     fn: Callable[..., Any],
     name: str,
     *,
-    when: Callable[..., bool] | None,
+    when: Callable[..., bool | Awaitable[bool]] | None,
     message: str | None,
     timeout: float,
     already_durable: bool,
@@ -539,7 +537,7 @@ async def _approval_async(
     fn: Callable[..., Any],
     name: str,
     *,
-    when: Callable[..., bool] | None,
+    when: Callable[..., bool | Awaitable[bool]] | None,
     message: str | None,
     timeout: float,
     already_durable: bool,
@@ -602,7 +600,7 @@ async def _execute_async(
 
 
 def _matches(
-    predicate: Callable[..., bool],
+    predicate: Callable[..., bool | Awaitable[bool]],
     fn: Callable[..., Any],
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
@@ -611,9 +609,14 @@ def _matches(
     try:
         signature = inspect.signature(fn)
         bound = signature.bind_partial(*args, **kwargs)
-        return bool(predicate(*bound.args, **bound.kwargs))
+        result = predicate(*bound.args, **bound.kwargs)
     except TypeError:
-        return bool(predicate(*args, **kwargs))
+        result = predicate(*args, **kwargs)
+    if inspect.isawaitable(result):
+        from .tool import run_coroutine
+
+        result = run_coroutine(result)
+    return bool(result)
 
 
 async def _matches_async(
