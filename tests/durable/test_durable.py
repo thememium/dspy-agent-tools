@@ -870,6 +870,36 @@ def test_schedule_registration_is_idempotent():
     changed.delete()
 
 
+def test_schedule_conflict_policies_and_owner():
+    @Durable.worker(name=unique_name("tick"))
+    def tick() -> str:
+        """Tick."""
+        return "ok"
+
+    name = unique_name("schedule")
+    first = tick.schedule(cron="0 0 0 1 1 *", name=name)
+    ignored = tick.schedule(cron="0 0 0 9 1 *", name=name, on_conflict="ignore")
+    assert ignored.info()["schedule"] == "0 0 0 1 1 *"
+
+    with pytest.raises(DurableError, match="on_conflict"):
+        tick.schedule(
+            cron="0 0 0 1 1 *",
+            name=name,
+            on_conflict="bogus",  # ty: ignore[invalid-argument-type]
+        )
+
+    owned = tick.schedule(
+        cron="0 0 0 1 1 *",
+        name=f"{name}-owned",
+        application_name="other-app",
+    )
+    with pytest.raises(DurableError, match="belongs to application"):
+        tick.schedule(cron="0 0 0 1 1 *", name=f"{name}-owned")
+
+    owned.delete()
+    first.delete()
+
+
 def test_durable_step_inside_foreign_workflow():
     @Durable.step(name=unique_name("foreign-step"))
     def double(value: int) -> int:

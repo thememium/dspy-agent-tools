@@ -316,6 +316,184 @@ def test_runtime_adopts_existing_dbos():
         mismatch.ensure_launched()
 
 
+def test_runtime_database_conflict_and_explicit_url(monkeypatch):
+    Durable.launch()
+    with pytest.raises(DurableError, match="conflicts"):
+        Durable.configure(database_url="sqlite:///wrong.sqlite")
+
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(database_url="sqlite:///explicit.sqlite")
+    )
+    assert rt.resolve_database_url() == "sqlite:///explicit.sqlite"
+
+
+def test_runtime_manage_runtime_false_requires_launched(monkeypatch):
+    fake_live = SimpleNamespace(
+        _config={"name": "host", "system_database_url": "sqlite:///host.sqlite"},
+        _launched=False,
+    )
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: fake_live)
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(manage_runtime=False)
+    )
+    with pytest.raises(DurableError, match="launched before durable"):
+        rt.ensure_launched()
+    with pytest.raises(DurableError, match="existing launched"):
+        rt.launch()
+
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    with pytest.raises(DurableError, match="existing DBOS instance"):
+        rt.ensure_launched()
+    with pytest.raises(DurableError, match="existing launched"):
+        rt.launch()
+
+    fake_live._launched = True
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: fake_live)
+    rt.launch()
+    assert rt.adopted is True
+
+    needed = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(manage_runtime=False)
+    )
+    needed.ensure_launched()
+    assert needed.adopted is True
+
+
+def test_runtime_adopts_unlaunched_instance(monkeypatch):
+    events: list[Any] = []
+
+    class FakeDBOS:
+        @staticmethod
+        def launch() -> None:
+            events.append("launched")
+
+        @staticmethod
+        def register_queue(name: str, **options: Any) -> None:
+            events.append((name, options))
+
+    fake_module = SimpleNamespace(DBOS=FakeDBOS)
+    fake_live = SimpleNamespace(
+        _config={"name": "host", "system_database_url": "sqlite:///host.sqlite"},
+        _launched=False,
+        _serializer=None,
+    )
+    monkeypatch.setattr(runtime_module, "load_dbos", lambda: fake_module)
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: fake_live)
+
+    rt = runtime_module._Runtime(queues={"queued": {"concurrency": 1}})
+    rt.ensure_launched()
+    assert rt.adopted is True
+    assert events == ["launched", ("queued", {"concurrency": 1})]
+
+
+def test_runtime_adopt_discards_stale_client():
+    Durable.launch()
+    live = runtime_module._live_instance()
+    assert live is not None
+    destroyed: list[bool] = []
+
+    class FakeClient:
+        @staticmethod
+        def destroy() -> None:
+            destroyed.append(True)
+
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(manage_runtime=False),
+        client_instance=FakeClient(),
+    )
+    rt.ensure_launched()
+    assert destroyed == [True]
+    assert rt.client_instance is None
+
+    rt.shutdown()
+    assert runtime_module._live_instance() is live
+
+
+def test_runtime_queue_sync_paths():
+    Durable.launch()
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class FakeDBOS:
+        @staticmethod
+        def register_queue(name: str, **options: Any) -> None:
+            calls.append((name, options))
+
+    rt = runtime_module._Runtime(queues={"q": {"concurrency": 1}})
+    rt.registered_queues.add("q")
+    rt._register_pending_queues(FakeDBOS)
+    assert calls == []
+
+    rt.queues = {}
+    rt._sync_queues()
+    assert calls == []
+
+    queue = unique_name("sync-queue")
+    rt.queues = {queue: {"concurrency": 1}}
+    rt._sync_queues()
+    assert queue in rt.registered_queues
+    persisted = load_dbos().DBOS.list_queues(
+        application_name=runtime_module.runtime().name
+    )
+    assert queue in {item.name for item in persisted}
+
+
+def test_runtime_client_uses_live_schema(monkeypatch):
+    Durable.launch()
+    live = runtime_module._live_instance()
+    assert live is not None
+    fake_live = SimpleNamespace(
+        _config={
+            "name": live._config["name"],
+            "system_database_url": live._config["system_database_url"],
+            "dbos_system_schema": "dbos",
+        },
+        _serializer=live._serializer,
+        _launched=True,
+    )
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: fake_live)
+    rt = runtime_module._Runtime()
+    client = rt.client()
+    try:
+        assert client.get_schedule("missing-schedule") is None
+    finally:
+        client.destroy()
+
+
+def test_function_explicit_verbose():
+    def plain() -> str:
+        return "ok"
+
+    durable = DurableFunction(plain, name=unique_name("verbose-fn"), verbose=True)
+    assert durable.name.startswith("verbose-fn")
+    runtime_module.runtime().set_verbose(False)
+
+
+def test_emit_is_ignored_inside_foreign_workflow():
+    Durable.launch()
+    dbos = load_dbos().DBOS
+
+    @dbos.workflow(name=unique_name("foreign-emit"))
+    def host() -> bool:
+        return context.emit(EventType.RUN_STARTED) is None
+
+    assert dbos.start_workflow(host).get_result() is True
+
+
+def test_scheduled_workflow_name_fallback():
+    from dspy_agent_tools.durable.worker import _scheduled_workflow_name
+
+    plain = SimpleNamespace(name="plain", version=None)
+    assert _scheduled_workflow_name(plain) == "dspy-agent:fn:plain:scheduled"
+
+    versioned = SimpleNamespace(name="plain", version="v2")
+    assert _scheduled_workflow_name(versioned) == "dspy-agent:fn:plain@v2:scheduled"
+
+    agent = Durable(_module(), name=unique_name("fallback"))
+    del agent._scheduled_workflow_name
+    assert _scheduled_workflow_name(agent) == f"dspy-agent:{agent.name}:scheduled"
+
+
 def test_auto_names_and_duplicate_guards():
     first = Durable(_module())
     second = Durable(_module())
