@@ -166,6 +166,11 @@ def state() -> WorkflowState:
     return current
 
 
+def has_workflow_state() -> bool:
+    """Whether Durable is instrumenting the current workflow body."""
+    return _STATE.get() is not None
+
+
 def current_tenant() -> str | None:
     """Return the tenant attached to the current workflow, if any."""
     current = _STATE.get()
@@ -236,8 +241,11 @@ def next_human_id() -> str:
 
 
 @contextmanager
-def operation_scope(operation_id: str) -> Generator[str]:
+def operation_scope(operation_id: str | None) -> Generator[str | None]:
     """Expose an operation ID to code running inside a checkpointed step."""
+    if operation_id is None:
+        yield None
+        return
     token = _OPERATION_ID.set(operation_id)
     try:
         yield operation_id
@@ -263,17 +271,18 @@ def facade_agent_scope(agent_name: str) -> Generator[str]:
 def emit(event_type: EventType | str, **data: Any) -> Event | None:
     """Append a semantic event to the run stream.
 
-    Events are only written from the workflow body. Calls made inside a step
-    (where DBOS would nest the write) or outside a workflow are ignored.
+    Events are only written from a workflow body instrumented by Durable.
+    Calls made inside a step (where DBOS would nest the write), outside a
+    workflow, or from a workflow owned by another DBOS application are
+    ignored.
     """
     if not in_workflow_body():
         return None
-    run_id = current_run_id()
-    if run_id is None:  # pragma: no cover - in_workflow_body implies an ID
+    current = _STATE.get()
+    if current is None:
         return None
-    event = Event(str(event_type), run_id, data, time.time())
-    current = state()
-    _write_event(run_id, current.event_seq, event_payload(event))
+    event = Event(str(event_type), current.run_id, data, time.time())
+    _write_event(current.run_id, current.event_seq, event_payload(event))
     current.event_seq += 1
     return event
 
