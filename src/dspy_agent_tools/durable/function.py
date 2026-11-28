@@ -251,6 +251,36 @@ class DurableFunction:
 
         return Run(handle.get_workflow_id(), agent=self.name, tenant=self.tenant)
 
+    async def aenqueue(
+        self,
+        *,
+        queue: str | None = None,
+        delay: float | None = None,
+        priority: int | None = None,
+        deduplication_id: str | None = None,
+        duplication_policy: Literal["reject", "return-existing"] | None = None,
+        workflow_id: str | None = None,
+        queue_partition_key: str | None = None,
+        timeout: float | None = None,
+        **inputs: Any,
+    ) -> Run:
+        """Async variant of :meth:`enqueue`."""
+        import asyncio
+
+        return await asyncio.to_thread(
+            lambda: self.enqueue(
+                queue=queue,
+                delay=delay,
+                priority=priority,
+                deduplication_id=deduplication_id,
+                duplication_policy=duplication_policy,
+                workflow_id=workflow_id,
+                queue_partition_key=queue_partition_key,
+                timeout=timeout,
+                **inputs,
+            )
+        )
+
     def schedule(
         self,
         *,

@@ -13,6 +13,7 @@ from typing import Any
 
 from .context import (
     check_pause,
+    check_pause_async,
     emit,
     has_workflow_state,
     in_workflow_body,
@@ -78,6 +79,15 @@ def run_coroutine(coro: Any) -> Any:
     if error:
         raise error[0]
     return result[0]
+
+
+def _running_loop() -> bool:
+    """Whether the caller is running inside an asyncio event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 def _step_options(
@@ -223,6 +233,104 @@ def call_tool(
     return result
 
 
+async def call_tool_async(
+    fn: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    name: str | None = None,
+    retries: int = 0,
+    retry_on: Callable[[BaseException], bool] | None = None,
+) -> Any:
+    """Async variant of :func:`call_tool` for event-loop callers."""
+    if not in_workflow_body():
+        result = fn(*args, **kwargs)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    step_name = name or tool_name(fn)
+    await check_pause_async()
+    managed = has_workflow_state()
+    operation_id = next_operation_id() if managed else None
+    input_data = {"args": args, "kwargs": kwargs}
+    if managed:
+        emit(
+            EventType.TOOL_STARTED,
+            tool=step_name,
+            input=summarize(input_data),
+            arguments=summarize(kwargs),
+        )
+    try:
+        if inspect.iscoroutinefunction(fn):
+
+            async def async_body() -> Any:
+                with operation_scope(operation_id):
+                    output = await fn(*args, **kwargs)
+                return {
+                    **_tool_checkpoint(step_name, args, kwargs),
+                    "output": checkpoint_value(output),
+                }
+
+            result = await _run_step_async(
+                step_name, async_body, retries, retry_on
+            )
+        else:
+
+            def body() -> Any:
+                with operation_scope(operation_id):
+                    output = fn(*args, **kwargs)
+                return {
+                    **_tool_checkpoint(step_name, args, kwargs),
+                    "output": checkpoint_value(output),
+                }
+
+            result = await _run_step_async(step_name, body, retries, retry_on)
+    except BaseException as exc:
+        if managed:
+            emit(
+                EventType.TOOL_FAILED,
+                tool=step_name,
+                input=summarize(input_data),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        raise
+    if isinstance(result, dict) and result.get(_TOOL_CHECKPOINT) is True:
+        result = result["output"]
+    if managed:
+        emit(EventType.TOOL_COMPLETED, tool=step_name, output=summarize(result))
+    return result
+
+
+def _dispatch(
+    fn: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    name: str | None = None,
+    retries: int = 0,
+    retry_on: Callable[[BaseException], bool] | None = None,
+) -> Any:
+    """Return the result in sync code and an awaitable on a running loop."""
+    if _running_loop():
+        return call_tool_async(
+            fn,
+            args,
+            kwargs,
+            name=name,
+            retries=retries,
+            retry_on=retry_on,
+        )
+    return call_tool(
+        fn,
+        args,
+        kwargs,
+        name=name,
+        retries=retries,
+        retry_on=retry_on,
+    )
+
+
 def _run_sync_step(
     name: str,
     body: Callable[[], Any],
@@ -245,6 +353,17 @@ def _run_async_step(
     return DBOS.run_step(_step_options(name, retries, retry_on), body)
 
 
+async def _run_step_async(
+    name: str,
+    body: Callable[[], Any],
+    retries: int,
+    retry_on: Callable[[BaseException], bool] | None = None,
+) -> Any:
+    from dbos import DBOS
+
+    return await DBOS.run_step_async(_step_options(name, retries, retry_on), body)
+
+
 def _wrap_callable(
     fn: Callable[..., Any],
     *,
@@ -257,7 +376,7 @@ def _wrap_callable(
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return call_tool(
+        return _dispatch(
             fn,
             args,
             kwargs,
@@ -323,7 +442,7 @@ def wrap_tool(
 
     if is_tool:
         wrapped = functools.wraps(target.func)(
-            lambda *args, **kwargs: call_tool(
+            lambda *args, **kwargs: _dispatch(
                 target.func,
                 args,
                 kwargs,

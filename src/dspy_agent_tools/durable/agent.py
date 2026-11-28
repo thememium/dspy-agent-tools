@@ -37,6 +37,7 @@ from .exceptions import (
 from .runtime import runtime
 from .schedule import Schedule, ScheduleConflict, register
 from .tool import (
+    _running_loop,
     call_tool,
     checkpoint_value,
     is_durable_tool,
@@ -861,6 +862,36 @@ class DurableAgent:
 
         return Run(handle.get_workflow_id(), agent=self.name, tenant=self.tenant)
 
+    async def aenqueue(
+        self,
+        *,
+        queue: str | None = None,
+        delay: float | None = None,
+        priority: int | None = None,
+        deduplication_id: str | None = None,
+        duplication_policy: Literal["reject", "return-existing"] | None = None,
+        workflow_id: str | None = None,
+        queue_partition_key: str | None = None,
+        timeout: float | None = None,
+        **inputs: Any,
+    ) -> Run:
+        """Async variant of :meth:`enqueue`."""
+        import asyncio
+
+        return await asyncio.to_thread(
+            lambda: self.enqueue(
+                queue=queue,
+                delay=delay,
+                priority=priority,
+                deduplication_id=deduplication_id,
+                duplication_policy=duplication_policy,
+                workflow_id=workflow_id,
+                queue_partition_key=queue_partition_key,
+                timeout=timeout,
+                **inputs,
+            )
+        )
+
     def schedule(
         self,
         *,
@@ -1177,6 +1208,11 @@ class Durable:
     @classmethod
     def pause_point(cls) -> None:
         """Yield to a pending pause at a safe workflow boundary."""
+        if _running_loop():
+            raise DurableError(
+                "Durable.pause_point() cannot run on an event loop; use "
+                "`await Durable.pause_point_async()`."
+            )
         check_pause()
 
     @classmethod
@@ -1190,9 +1226,15 @@ class Durable:
 
         DBOS only records a durable sleep in a workflow body. Sleeping inside a
         checkpointed step is rejected because it would create a nested
-        operation and break replay boundaries.
+        operation and break replay boundaries. On an event loop use
+        ``await Durable.asleep(seconds)`` instead.
         """
         if in_workflow_body():
+            if _running_loop():
+                raise DurableError(
+                    "Durable.sleep() cannot run on an event loop; use "
+                    "`await Durable.asleep(seconds)`."
+                )
             load_dbos().DBOS.sleep(seconds)
             return
         if in_workflow():
@@ -1203,6 +1245,21 @@ class Durable:
         import time
 
         time.sleep(seconds)
+
+    @classmethod
+    async def asleep(cls, seconds: float) -> None:
+        """Async variant of :meth:`sleep`."""
+        if in_workflow_body():
+            await load_dbos().DBOS.sleep_async(seconds)
+            return
+        if in_workflow():
+            raise DurableError(
+                "Durable.asleep() must run at workflow level, not inside a "
+                "checkpointed step; move the sleep out of the tool body"
+            )
+        import asyncio
+
+        await asyncio.sleep(seconds)
 
     @classmethod
     def queue(

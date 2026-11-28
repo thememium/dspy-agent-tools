@@ -290,8 +290,27 @@ def emit(event_type: EventType | str, **data: Any) -> Event | None:
 def set_pending(request: dict[str, Any] | None, *, removing: str | None = None) -> None:
     """Publish the workflow's pending human requests as a DBOS event."""
     current = state()
+    _update_pending(current, request, removing)
+    load_dbos().DBOS.set_event(PENDING_EVENT, list(current.pending.values()))
+
+
+async def set_pending_async(
+    request: dict[str, Any] | None, *, removing: str | None = None
+) -> None:
+    """Async variant of :func:`set_pending`."""
+    current = state()
+    _update_pending(current, request, removing)
+    await load_dbos().DBOS.set_event_async(
+        PENDING_EVENT, list(current.pending.values())
+    )
+
+
+def _update_pending(
+    current: WorkflowState,
+    request: dict[str, Any] | None,
+    removing: str | None,
+) -> None:
     if request is not None:
         current.pending[request["id"]] = request
     if removing is not None:
         current.pending.pop(removing, None)
-    load_dbos().DBOS.set_event(PENDING_EVENT, list(current.pending.values()))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import logging
@@ -21,11 +22,18 @@ from .context import (
     in_workflow_body,
     next_human_id,
     set_pending,
+    set_pending_async,
 )
 from .events import ApprovalRequest, EventType, QuestionRequest
 from .exceptions import HumanInputRequired, HumanTimeout, NotInWorkflow
 from .runtime import runtime
-from .tool import call_tool, summarize, tool_name
+from .tool import (
+    _running_loop,
+    call_tool,
+    call_tool_async,
+    summarize,
+    tool_name,
+)
 
 if TYPE_CHECKING:
     from dspy import Tool
@@ -137,6 +145,48 @@ def _wait_for_human(
     return request, response
 
 
+async def _wait_for_human_async(
+    kind: str,
+    event: EventType,
+    message: str,
+    *,
+    tool: str | None = None,
+    arguments: dict[str, Any] | None = None,
+    choices: list[str] | None = None,
+    reason: str | None = None,
+    timeout: float = _DEFAULT_TIMEOUT,
+) -> tuple[dict[str, Any], Any]:
+    """Async variant of :func:`_wait_for_human` for event-loop callers."""
+    if not in_workflow_body():
+        raise NotInWorkflow("human requests require a durable workflow")
+    request = _request(
+        kind,
+        event,
+        message,
+        tool=tool,
+        arguments=arguments,
+        choices=choices,
+        reason=reason,
+        request_id=next_human_id(),
+    )
+    emit(event, request=request)
+    await set_pending_async(request)
+    from ._dbos import load_dbos
+
+    response = await load_dbos().DBOS.recv_async(
+        topic=f"human:{request['id']}", timeout_seconds=timeout
+    )
+    await set_pending_async(None, removing=request["id"])
+    emit(
+        EventType.APPROVAL_RESOLVED
+        if kind == "approval"
+        else EventType.QUESTION_RESOLVED,
+        request_id=request["id"],
+        response=response,
+    )
+    return request, response
+
+
 def _prompt(message: str, request: dict[str, Any]) -> str:
     if not _can_prompt():
         raise HumanInputRequired(request)
@@ -166,13 +216,16 @@ def ask_human(
     question: str,
     choices: list[str] | None = None,
     timeout: float = _DEFAULT_TIMEOUT,
-) -> str:
+) -> Any:
     """Ask the user a question and wait for their answer.
 
     Inside a durable workflow the wait is persisted and survives a restart.
     Outside one it prompts the terminal (when interactive) or raises
-    :class:`HumanInputRequired`.
+    :class:`HumanInputRequired`. On a running event loop this returns an
+    awaitable; use ``await Human.ask(...)``.
     """
+    if _running_loop():
+        return ask_human_async(question, choices=choices, timeout=timeout)
     if in_workflow_body():
         request, response = _wait_for_human(
             "question",
@@ -190,8 +243,39 @@ def ask_human(
     return _prompt(question, request)
 
 
-def ask_human_approval(message: str, *, timeout: float = _DEFAULT_TIMEOUT) -> bool:
-    """Ask the user to approve an action and wait for the decision."""
+async def ask_human_async(
+    question: str,
+    choices: list[str] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT,
+) -> str:
+    """Async variant of :func:`ask_human`."""
+    if in_workflow_body():
+        request, response = await _wait_for_human_async(
+            "question",
+            EventType.QUESTION_REQUESTED,
+            question,
+            choices=choices,
+            timeout=timeout,
+        )
+        if response is None:
+            raise HumanTimeout(request, timeout)
+        return str(response.get("answer", ""))
+    request = _request(
+        "question", EventType.QUESTION_REQUESTED, question, choices=choices
+    )
+    return await asyncio.to_thread(_prompt, question, request)
+
+
+def ask_human_approval(
+    message: str, *, timeout: float = _DEFAULT_TIMEOUT
+) -> Any:
+    """Ask the user to approve an action and wait for the decision.
+
+    On a running event loop this returns an awaitable; use
+    ``await Human.approve(...)``.
+    """
+    if _running_loop():
+        return ask_human_approval_async(message, timeout=timeout)
     if in_workflow_body():
         request, response = _wait_for_human(
             "approval", EventType.APPROVAL_REQUESTED, message, timeout=timeout
@@ -199,6 +283,19 @@ def ask_human_approval(message: str, *, timeout: float = _DEFAULT_TIMEOUT) -> bo
         return bool(response is not None and response.get("approved"))
     request = _request("approval", EventType.APPROVAL_REQUESTED, message)
     return _confirm(message, request)
+
+
+async def ask_human_approval_async(
+    message: str, *, timeout: float = _DEFAULT_TIMEOUT
+) -> bool:
+    """Async variant of :func:`ask_human_approval`."""
+    if in_workflow_body():
+        request, response = await _wait_for_human_async(
+            "approval", EventType.APPROVAL_REQUESTED, message, timeout=timeout
+        )
+        return bool(response is not None and response.get("approved"))
+    request = _request("approval", EventType.APPROVAL_REQUESTED, message)
+    return await asyncio.to_thread(_confirm, message, request)
 
 
 vars(ask_human)["__human__"] = {"name": "ask_human", "when": None, "message": None}
@@ -389,6 +486,17 @@ def _approval_wrapper(
 ) -> Callable[..., Any]:
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if _running_loop():
+            return _approval_async(
+                fn,
+                name,
+                when=when,
+                message=message,
+                timeout=timeout,
+                already_durable=already_durable,
+                args=args,
+                kwargs=kwargs,
+            )
         if when is not None and not _matches(when, fn, args, kwargs):
             return _execute(fn, args, kwargs, name, already_durable)
         prompt = message or f"The agent wants to run {name}."
@@ -427,6 +535,45 @@ def _approval_wrapper(
     return wrapper
 
 
+async def _approval_async(
+    fn: Callable[..., Any],
+    name: str,
+    *,
+    when: Callable[..., bool] | None,
+    message: str | None,
+    timeout: float,
+    already_durable: bool,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    if when is not None and not await _matches_async(when, fn, args, kwargs):
+        return await _execute_async(fn, args, kwargs, name, already_durable)
+    prompt = message or f"The agent wants to run {name}."
+    if in_workflow_body():
+        request, response = await _wait_for_human_async(
+            "approval",
+            EventType.APPROVAL_REQUESTED,
+            prompt,
+            tool=name,
+            arguments=dict(kwargs),
+            timeout=timeout,
+        )
+        approved = bool(response is not None and response.get("approved"))
+        if not approved:
+            return _approval_rejection(response, None)
+        return await _execute_async(fn, args, kwargs, name, already_durable)
+    request = _request(
+        "approval",
+        EventType.APPROVAL_REQUESTED,
+        prompt,
+        tool=name,
+        arguments=dict(kwargs),
+    )
+    if not await asyncio.to_thread(_confirm, prompt, request):
+        return _approval_rejection(request, None)
+    return await _execute_async(fn, args, kwargs, name, already_durable)
+
+
 def _execute(
     fn: Callable[..., Any],
     args: tuple[Any, ...],
@@ -437,6 +584,21 @@ def _execute(
     if already_durable:
         return fn(*args, **kwargs)
     return call_tool(fn, args, kwargs, name=name)
+
+
+async def _execute_async(
+    fn: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    name: str,
+    already_durable: bool,
+) -> Any:
+    if already_durable:
+        result = fn(*args, **kwargs)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+    return await call_tool_async(fn, args, kwargs, name=name)
 
 
 def _matches(
@@ -452,3 +614,21 @@ def _matches(
         return bool(predicate(*bound.args, **bound.kwargs))
     except TypeError:
         return bool(predicate(*args, **kwargs))
+
+
+async def _matches_async(
+    predicate: Callable[..., Any],
+    fn: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> bool:
+    """Async variant of :func:`_matches`; awaits an async predicate."""
+    try:
+        signature = inspect.signature(fn)
+        bound = signature.bind_partial(*args, **kwargs)
+        result = predicate(*bound.args, **bound.kwargs)
+    except TypeError:
+        result = predicate(*args, **kwargs)
+    if inspect.isawaitable(result):
+        result = await result
+    return bool(result)
