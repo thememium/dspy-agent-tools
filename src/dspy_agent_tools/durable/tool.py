@@ -14,6 +14,7 @@ from typing import Any
 from .context import (
     check_pause,
     emit,
+    has_workflow_state,
     in_workflow_body,
     next_operation_id,
     operation_scope,
@@ -171,14 +172,18 @@ def call_tool(
 
     step_name = name or tool_name(fn)
     check_pause()
-    operation_id = next_operation_id()
+    # A host DBOS application may call a Durable step from its own workflow.
+    # Checkpoint it, but leave Durable's operation IDs and event stream alone.
+    managed = has_workflow_state()
+    operation_id = next_operation_id() if managed else None
     input_data = {"args": args, "kwargs": kwargs}
-    emit(
-        EventType.TOOL_STARTED,
-        tool=step_name,
-        input=summarize(input_data),
-        arguments=summarize(kwargs),
-    )
+    if managed:
+        emit(
+            EventType.TOOL_STARTED,
+            tool=step_name,
+            input=summarize(input_data),
+            arguments=summarize(kwargs),
+        )
     try:
         if inspect.iscoroutinefunction(fn):
 
@@ -203,16 +208,18 @@ def call_tool(
 
             result = _run_sync_step(step_name, body, retries, retry_on)
     except BaseException as exc:
-        emit(
-            EventType.TOOL_FAILED,
-            tool=step_name,
-            input=summarize(input_data),
-            error=f"{type(exc).__name__}: {exc}",
-        )
+        if managed:
+            emit(
+                EventType.TOOL_FAILED,
+                tool=step_name,
+                input=summarize(input_data),
+                error=f"{type(exc).__name__}: {exc}",
+            )
         raise
     if isinstance(result, dict) and result.get(_TOOL_CHECKPOINT) is True:
         result = result["output"]
-    emit(EventType.TOOL_COMPLETED, tool=step_name, output=summarize(result))
+    if managed:
+        emit(EventType.TOOL_COMPLETED, tool=step_name, output=summarize(result))
     return result
 
 
