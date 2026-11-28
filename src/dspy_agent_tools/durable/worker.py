@@ -193,6 +193,9 @@ def _lookup(registry: dict[str, Any], name: str) -> Any:
 
 
 def _scheduled_workflow_name(target: Any) -> str:
+    registered = getattr(target, "_scheduled_workflow_name", None)
+    if isinstance(registered, str):
+        return registered
     version = getattr(target, "version", None)
     if isinstance(target, DurableAgent):
         base = f"dspy-agent:{target.name}"
