@@ -914,7 +914,7 @@ def test_async_tool_and_step_on_event_loop():
     async def run() -> tuple[int, int]:
         return (
             await Durable.tool(double_async)(2),
-            await Durable.tool(double_sync)(2),
+            await Durable.tool(double_sync)(2),  # ty: ignore[invalid-await]
         )
 
     assert asyncio.run(run()) == (4, 4)
@@ -933,7 +933,7 @@ def test_durable_step_inside_foreign_async_workflow():
 
     @DBOS.workflow(name=unique_name("foreign-async-flow"))
     async def host(value: int) -> int:
-        return await sync_double(value) + await async_triple(value)
+        return await sync_double(value) + await async_triple(value)  # ty: ignore[invalid-await]
 
     assert DBOS.start_workflow(host, 2).get_result() == 10
 
@@ -956,7 +956,7 @@ def test_async_managed_workflow_steps_and_failure():
     @Durable.workflow(name=unique_name("async-steps"))
     async def main(*, value: int) -> int:
         await Durable.asleep(0)
-        return await sync_step(value) + await async_step(value)
+        return await sync_step(value) + await async_step(value)  # ty: ignore[invalid-await]
 
     run = main.start(value=3)
     assert run.result() == 6
@@ -1094,7 +1094,7 @@ def test_async_pause_and_sleep_guards():
 
     @Durable.workflow(name=unique_name("async-asleep-step-flow"))
     async def step_flow() -> None:
-        await step_sleep()
+        await step_sleep()  # ty: ignore[invalid-await]
 
     with pytest.raises(AgentExecutionError, match="workflow level"):
         step_flow.start().result()

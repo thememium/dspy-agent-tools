@@ -834,7 +834,46 @@ def test_async_matches_falls_back_when_binding_fails():
     def tool(one: int, two: int) -> int:
         return one + two
 
-    assert asyncio.run(human_module._matches_async(predicate, tool, (1,), {})) is True
+    assert (
+        asyncio.run(human_module._matches_async(predicate, tool, (1, 2, 3), {})) is True
+    )
+
+
+def test_async_wait_for_human_requires_workflow():
+    with pytest.raises(NotInWorkflow):
+        asyncio.run(
+            human_module._wait_for_human_async(
+                "question", EventType.QUESTION_REQUESTED, "q"
+            )
+        )
+
+
+def test_matches_supports_async_predicate():
+    async def predicate(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    def tool() -> None:
+        return None
+
+    assert human_module._matches(predicate, tool, (), {}) is True
+    assert asyncio.run(human_module._matches_async(predicate, tool, (), {})) is True
+
+
+def test_async_approval_wrapper_outside_workflow(monkeypatch):
+    monkeypatch.setattr(human_module, "_can_prompt", lambda: True)
+
+    def deploy() -> str:
+        return "deployed"
+
+    wrapped = Human(deploy)
+
+    async def call() -> Any:
+        return await wrapped()
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert asyncio.run(call()) == "deployed"
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    assert asyncio.run(call())["status"] == "rejected"
 
 
 def test_human_tool_and_predicate():
