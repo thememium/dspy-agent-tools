@@ -164,9 +164,11 @@ run = main.start(url="https://example.com")  # background, returns Run
 `Durable.workflow(...)` returns a `DurableFunction`, so `start`, `enqueue`,
 and `schedule` work as they do for `Durable(fn)`. `Durable.step` checkpoints
 the call's inputs and output when it runs inside a durable workflow; outside
-one it calls the function normally. Workflow bodies take keyword arguments
-only. Both decorators accept the same options as their call-form equivalents
-(`name`, `retries`, `queue`, ...).
+one it calls the function normally. It also works inside a workflow owned by
+another DBOS application: the call is checkpointed through DBOS, but Durable's
+event stream and operation IDs are not written. Workflow bodies take keyword
+arguments only. Both decorators accept the same options as their call-form
+equivalents (`name`, `retries`, `queue`, ...).
 
 ## Human approvals and questions
 
@@ -237,8 +239,20 @@ researcher.schedule(
     cron="0 8 * * *",
     inputs={"question": "What is new in AI research?"},
     name="daily-ai-research",
+    # on_conflict="if-changed",  # error | ignore | if-changed | replace
+    # automatic_backfill=True,
+    # application_name="researcher-worker",  # owner; defaults to this app
 )
 ```
+
+Schedules are safe to declare on every startup. `on_conflict="if-changed"`
+(the default) leaves an identical registration untouched, including its
+`PAUSED` status and last-fired time, and updates the definition when the cron
+expression, context, timezone, queue, or backfill setting changes.
+`on_conflict="error"` restores strict duplicate errors, `"ignore"` leaves an
+existing row alone, and `"replace"` always updates the definition. A schedule
+name is unique across applications sharing a system database; a conflicting
+owner raises instead of silently taking the name over.
 
 Plain functions become queued workers:
 
@@ -269,10 +283,47 @@ Durable.sleep(3600)  # persisted inside a workflow
 Durable.operation_id()  # stable idempotency key in a step
 ```
 
-Queues and schedules are declared before `DBOS.launch()` / the first run in a
-server. `Durable.launch()` and `Durable.shutdown()` make the lifecycle
-explicit; standalone scripts launch automatically on first use. When another
-DBOS application owns the process, use `Durable.configure(manage_runtime=False)`.
+Queues and schedules are declared before the first run in a server.
+`Durable.launch()` and `Durable.shutdown()` make the lifecycle explicit;
+standalone scripts launch automatically on first use.
+
+## Sharing a DBOS runtime
+
+DBOS is a process-wide singleton. If the application already constructed
+`DBOS`, Durable adopts that instance instead of creating one: the live
+application name, system database, serializer, and launched state win, and
+Durable never launches or destroys it. Do not pass `database_url=` in that
+case; a conflicting value raises rather than silently pointing the control
+plane at another database. Queues declared with `Durable.queue(...)` and
+schedules created with `.schedule(...)` are registered on the live instance
+and owned by its application name.
+
+```python
+DBOS(config={...})
+DBOS.launch()
+
+Durable.configure()  # adopt the live runtime; no name= or database_url=
+```
+
+`Durable.configure(manage_runtime=False)` additionally asserts that the
+existing instance is already launched; otherwise Durable raises instead of
+silently skipping queue registration. `Durable.shutdown()` leaves an adopted
+runtime running. Durable also leaves the host's DBOS log level alone unless
+you pass `verbose=True` or an explicit `log_level=`.
+
+If the host application must round-trip DSPy predictions, give its `DBOS`
+configuration the same serializer Durable uses:
+
+```python
+from dspy_agent_tools import CloudpickleSerializer
+
+DBOS(config={..., "serializer": CloudpickleSerializer()})
+```
+
+Queue and schedule names are unique across applications sharing one system
+database, not just within an application. Use distinct names in a multi-app
+deployment, and note that the DBOS scheduler only fires schedules owned by the
+application name of the running executor.
 
 ## Exposing workers to an LLM
 
