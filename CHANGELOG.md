@@ -1,5 +1,84 @@
 # Changelog
 
+## Unreleased
+
+### 🚀 Enhancements
+
+- **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
+  functions, with checkpointed predictions and tool calls, crash recovery,
+  persisted `Human` approvals/questions, `Run` control and event streams,
+  queues, schedules, and allowlisted worker tools. Install with
+  `dspy-agent-tools[dbos]`.
+- **durable**: adopt an existing process-wide DBOS runtime instead of
+  constructing a second one. The live application name, system database,
+  serializer, and launched state are used; queues and schedules are registered
+  on it; `Durable.shutdown()` leaves it running; and
+  `manage_runtime=False` fails loudly when no launched runtime exists.
+  `Durable.step`/`Durable.tool` now also checkpoint inside workflows owned by
+  another DBOS application.
+- **durable**: make `schedule()` idempotent across restarts with
+  `on_conflict="if-changed"` (the default) plus `error`/`ignore`/`replace`
+  policies, and expose `automatic_backfill=` and `application_name=`.
+  Identical registrations preserve the schedule ID, status, and last fire.
+- **durable**: export `CloudpickleSerializer` for host applications that share
+  the DBOS system database.
+- **durable**: sync/async parity. `Durable.tool`/`Durable.step` wrappers return
+  an awaitable on a running event loop and checkpoint through async DBOS
+  steps; add `Durable.asleep`, `aenqueue` on agents/functions, and async Human
+  ask/approve/tool paths. `Durable.sleep` and `Durable.pause_point` now raise
+  on a loop instead of blocking it.
+- **durable**: type the public API (`Durable(...)` overloads,
+  `DurableAgent`/`DurableFunction`/`Run` returns, `WorkerHandle`) and add code
+  examples to the class docstrings.
+- **durable**: quiet logging by default. `Durable.configure(verbose=True)` or
+  `Durable(..., verbose=True)` restores DBOS INFO output and DSPy warnings.
+- **durable**: checkpoint exact tool inputs and outputs, plus predictor inputs,
+  plain prediction fields, and raw LM responses. `Run.steps()` now loads
+  outputs by default and the event stream carries summarized inputs/outputs.
+- **durable**: record the full agent/function workflow input and result in
+  `run.started`/`run.completed`, and write events directly to the DBOS stream
+  with deterministic IDs so `DBOS.writeStream` no longer appears as an empty
+  step.
+- **durable**: publish `agent.input`/`agent.output`/`agent.error` workflow
+  events (and `function.*` equivalents) without step rows, so DBOS Argus shows
+  workflow arguments and results in its Events panel.
+- **durable**: add `@Durable.workflow` and `@Durable.step` as the DBOS-style
+  decorator spelling of `Durable(fn)` and `Durable.tool(fn)`, for wrapping
+  plain scripts and their side effects.
+
+- **durable**: instrument RLM sandbox sub-agent predictors and tools instead
+  of wrapping the whole sub-agent in one step, so nested predictions, tool
+  calls, and approvals keep independent checkpoints. Each `llm_query_batched`
+  prompt is also its own step; async predictor paths use DBOS async steps, and
+  speculation is disabled when `dspy-rlm-hooks` is present.
+- **durable**: add cooperative `Run.pause()`/`Run.resume()` and
+  `Durable.pause_point()`; every predictor and tool boundary checks for a
+  persisted pause message.
+- **durable**: add tenant-scoped human requests and a
+  `Durable.configure(..., authorizer=...)` control-plane hook that gates
+  approve/reject/respond.
+- **durable**: browser sessions can checkpoint tabs, cookies, and local/session
+  storage to `state_path` and restore them on recovery; MCP connections can
+  restart a closed transport session.
+- **durable**: Toolbox discovery runs the resolved catalog tool as the step
+  instead of checkpointing the generic `call_tool` dispatcher.
+- **durable**: add opt-in session recovery for browser tabs and MCP
+  connections, plus `recover=` hooks on `Durable.tool` and `Durable.agent`.
+- **durable**: add agent/function `version=` names, `@Durable.agent` factories,
+  enqueue delay/priority/deduplication/workflow-ID options, `Run` timeouts,
+  fork/retry/listing, configurable retry classifiers, and the `dspy-durable`
+  worker CLI. Worker tool schedules are scoped to the allowlist.
+
+### 🐛 Bug Fixes
+
+- **durable**: run `Worker` handles and orchestration tools at workflow level
+  instead of inside a DBOS step, so `worker_tools` can start child workflows
+  without tripping DBOS's "not in a step" assertion.
+- **durable**: reject `Durable.sleep()` inside a checkpointed step with an
+  actionable error instead of reaching DBOS's workflow-only sleep assertion.
+- **durable**: treat `MAX_RECOVERY_ATTEMPTS_EXCEEDED` as terminal so
+  `Run.is_active()` and `Run.events()` stop instead of polling forever.
+
 ## v0.1.18 (2026-11-22)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.17...v0.1.18)

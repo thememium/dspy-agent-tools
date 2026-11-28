@@ -23,6 +23,7 @@
   <ol>
     <li><a href="#about">About</a></li>
     <li><a href="#quick-start">Quick Start</a></li>
+    <li><a href="#durable-execution">Durable Execution</a></li>
     <li><a href="#usage">Usage</a></li>
     <li><a href="#tool-reference">Tool Reference</a></li>
     <li><a href="#development">Development</a></li>
@@ -51,6 +52,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Patch** — add tools to a built agent and inject one guidance section per tool family. See [docs/patch.md](docs/patch.md).
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
 - **Toolbox** — mix MCP servers, tools, and functions; optional progressive discovery.
+- **Durable** (optional) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
 
 Tools are just Python functions, exactly as
 [DSPy's docs describe](https://dspy.ai/current/getting-started/react-and-tools/#tools-are-just-python-functions):
@@ -108,7 +110,22 @@ The MCP bridge pulls in DSPy, `httpx2`, and MCP SDK 2.x:
 uv add "dspy-agent-tools[mcp]"
 ```
 
-To install every optional bridge at once, use `all` (browser, ffmpeg, and MCP):
+<a name="durable-execution"></a>
+
+`Durable` turns an existing DSPy agent into a DBOS workflow: predictor and
+tool calls become checkpointed steps, so a crashed process resumes from the
+last completed operation instead of paying for the same LLM and tool calls
+again.
+
+```bash
+uv add "dspy-agent-tools[dbos]"
+```
+
+See [docs/durable.md](docs/durable.md) for configuration, captured inputs and
+outputs, the workflow and step decorators, human approvals, workers, queues,
+schedules, run control, and what is and is not checkpointed.
+
+To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, and MCP):
 
 ```bash
 uv add 'dspy-agent-tools[all]'
@@ -117,8 +134,6 @@ uv add 'dspy-agent-tools[all]'
 
 Ready to build an agent? [Usage](#usage) shows complete `dspy.ReAct` and
 `dspy.RLM` examples.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- USAGE -->
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast, get_args
+from typing import Any, cast
 
 import dspy
 import pytest
@@ -10,7 +10,7 @@ from dspy.utils.dummies import DummyLM
 
 from dspy_agent_tools import Patch, Skills, bash_exec, read_file, write_file
 
-from .helpers import QA, SKILLS, react_instructions, rlm_instructions
+from .helpers import QA, REACT_INTERNAL, SKILLS, react_instructions, rlm_instructions
 
 
 class TestModules:
@@ -20,12 +20,9 @@ class TestModules:
         returned = Patch(agent, tools=read_file)
 
         assert returned is agent
-        assert set(cast(Any, agent.tools)) == {"read_file", "finish"}
+        assert set(cast(Any, agent.tools)) == {"read_file"} | REACT_INTERNAL
         assert agent.max_iters == 3
-        choices = get_args(
-            agent.react.signature.output_fields["next_tool_name"].annotation
-        )
-        assert "read_file" in choices
+        assert "read_file" in react_instructions(agent)
 
     def test_patches_react_v2(self):
         agent = dspy.ReActV2(QA, tools=[])
@@ -163,8 +160,11 @@ class TestBehavior:
 
         agent = dspy.ReAct(QA, tools=[], max_iters=3)
         Patch(agent, tools=read_file)
-        lm = DummyLM(
-            [
+        # ReAct through 3.4 selects one tool per textual turn; 3.5 grants a
+        # native `tool_calls` field and a `submit` call for the outputs.
+        legacy = "next_tool_name" in cast(Any, agent.react.signature).output_fields
+        if legacy:
+            answers = [
                 {
                     "next_thought": "read the file",
                     "next_tool_name": "read_file",
@@ -177,12 +177,36 @@ class TestBehavior:
                 },
                 {"reasoning": "read it", "answer": "patched in"},
             ]
-        )
+        else:
+            answers = [
+                {
+                    "next_thought": "read the file",
+                    "tool_calls": {
+                        "tool_calls": [
+                            {"name": "read_file", "args": {"path": str(target)}}
+                        ]
+                    },
+                },
+                {
+                    "next_thought": "done",
+                    "tool_calls": {
+                        "tool_calls": [
+                            {"name": "submit", "args": {"answer": "patched in"}}
+                        ]
+                    },
+                },
+            ]
+        lm = DummyLM(answers)
 
         with dspy.context(lm=lm):
             prediction = agent(question="what is in notes.txt?")
 
-        content, _snapshot = prediction.trajectory["observation_0"]
+        if legacy:
+            content, _snapshot = prediction.trajectory["observation_0"]
+        else:
+            results = prediction.history.messages[0]["tool_calls"].tool_call_results
+            value = results.tool_call_results[0].value
+            content = value[0] if isinstance(value, tuple) else value
         assert "patched in" in content
         assert prediction.answer == "patched in"
 
@@ -204,7 +228,7 @@ class TestDrop:
 
         Patch(agent, drop="bash_exec")
 
-        assert set(cast(Any, agent.tools)) == {"read_file", "finish"}
+        assert set(cast(Any, agent.tools)) == {"read_file"} | REACT_INTERNAL
         text = react_instructions(agent)
         assert "## Shell" not in text
         assert "## Files" in text
@@ -214,7 +238,7 @@ class TestDrop:
 
         Patch(agent, drop=[read_file, "write_file"])
 
-        assert set(cast(Any, agent.tools)) == {"bash_exec", "finish"}
+        assert set(cast(Any, agent.tools)) == {"bash_exec"} | REACT_INTERNAL
 
     def test_unknown_drop_names_warn_and_change_nothing(self, caplog):
         agent = dspy.ReAct(QA, tools=[bash_exec])
@@ -225,7 +249,7 @@ class TestDrop:
             Patch(agent, drop="bash_exce")
 
         assert "no tool named bash_exce" in caplog.text
-        assert set(cast(Any, agent.tools)) == {"bash_exec", "finish"}
+        assert set(cast(Any, agent.tools)) == {"bash_exec"} | REACT_INTERNAL
         assert react_instructions(agent) == before
 
     def test_dropping_the_same_tool_twice_is_harmless(self, caplog):
@@ -248,7 +272,7 @@ class TestDrop:
         agent = dspy.ReAct(QA, tools=[read_file])
 
         with pytest.raises(ValueError, match="cannot be dropped"):
-            Patch(agent, drop="finish")
+            Patch(agent, drop=next(iter(REACT_INTERNAL)))
 
 
 class TestManagedRegion:
