@@ -9,6 +9,19 @@
   persisted `Human` approvals/questions, `Run` control and event streams,
   queues, schedules, and allowlisted worker tools. Install with
   `dspy-agent-tools[dbos]`.
+- **durable**: adopt an existing process-wide DBOS runtime instead of
+  constructing a second one. The live application name, system database,
+  serializer, and launched state are used; queues and schedules are registered
+  on it; `Durable.shutdown()` leaves it running; and
+  `manage_runtime=False` fails loudly when no launched runtime exists.
+  `Durable.step`/`Durable.tool` now also checkpoint inside workflows owned by
+  another DBOS application.
+- **durable**: make `schedule()` idempotent across restarts with
+  `on_conflict="if-changed"` (the default) plus `error`/`ignore`/`replace`
+  policies, and expose `automatic_backfill=` and `application_name=`.
+  Identical registrations preserve the schedule ID, status, and last fire.
+- **durable**: export `CloudpickleSerializer` for host applications that share
+  the DBOS system database.
 - **durable**: type the public API (`Durable(...)` overloads,
   `DurableAgent`/`DurableFunction`/`Run` returns, `WorkerHandle`) and add code
   examples to the class docstrings.
