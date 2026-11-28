@@ -165,10 +165,51 @@ run = main.start(url="https://example.com")  # background, returns Run
 and `schedule` work as they do for `Durable(fn)`. `Durable.step` checkpoints
 the call's inputs and output when it runs inside a durable workflow; outside
 one it calls the function normally. It also works inside a workflow owned by
-another DBOS application: the call is checkpointed through DBOS, but Durable's
-event stream and operation IDs are not written. Workflow bodies take keyword
+another DBOS application, including an async one. Workflow bodies take keyword
 arguments only. Both decorators accept the same options as their call-form
 equivalents (`name`, `retries`, `queue`, ...).
+
+## Sync and async
+
+Sync callers use everything as written above. Async callers get matching
+methods:
+
+- `await agent.acall(...)`, `agent.astart(...)`, `await agent.aenqueue(...)`
+  (the same on `DurableFunction`).
+- `await run.aresult(...)` and `async for event in run.aevents()`.
+- `await Durable.asleep(seconds)` inside async workflows. `Durable.sleep()`
+  raises on a running event loop instead of blocking it.
+- `await Durable.pause_point_async()`; `Durable.pause_point()` raises on a
+  running event loop.
+- `await Human.ask(...)`, `await Human.approve(...)`, and
+  `await Human(tool)(...)` inside async workflows. The pending request is
+  persisted with DBOS's async event API.
+
+`Durable.tool` and `Durable.step` wrappers are context-adaptive: a normal call
+returns the value, as before, while a call from a running event loop returns an
+awaitable. Inside an async workflow they checkpoint through DBOS async steps;
+inside a sync workflow the same wrapper blocks and checkpoints through a sync
+step. That keeps one decorated function usable from both styles:
+
+```python
+@Durable.step
+def sync_lookup(key: str) -> str:
+    return cache[key]
+
+
+@Durable.step
+async def async_lookup(key: str) -> str:
+    return await client.get(key)
+
+
+@Durable.workflow(name="lookup")
+async def main(*, key: str) -> str:
+    return await sync_lookup(key) or await async_lookup(key)
+```
+
+Starting a run still performs DBOS's short registration write synchronously;
+`aenqueue`, `aresult`, `aevents`, and the async Human paths move blocking
+database work off the event loop.
 
 ## Human approvals and questions
 
