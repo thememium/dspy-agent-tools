@@ -13,6 +13,10 @@ class QA(dspy.Signature):
     answer: str = dspy.OutputField()
 
 
+#: The tools DSPy's ReAct adds by itself: ``finish`` through 3.4, ``submit`` on 3.5+.
+REACT_INTERNAL = frozenset(dspy.ReAct(QA, tools=[]).tools)
+
+
 def react_instructions(agent: Any) -> str:
     return agent.react.signature.instructions
 
