@@ -844,6 +844,45 @@ def test_schedule_lifecycle():
         schedule.info()
 
 
+def test_schedule_registration_is_idempotent():
+    @Durable.worker(name=unique_name("tick"))
+    def tick() -> str:
+        """Tick."""
+        return "ok"
+
+    name = unique_name("schedule")
+    first = tick.schedule(cron="0 0 0 1 1 *", name=name)
+    first.pause()
+
+    again = tick.schedule(cron="0 0 0 1 1 *", name=name)
+    assert again.name == name
+    assert again.info()["status"] == "PAUSED"
+
+    changed = tick.schedule(cron="0 0 0 2 1 *", name=name)
+    info = changed.info()
+    assert info["schedule"] == "0 0 0 2 1 *"
+    # Updating a definition preserves the schedule ID, status, and last fire.
+    assert info["status"] == "PAUSED"
+
+    with pytest.raises(DurableError, match="already exists"):
+        tick.schedule(cron="0 0 0 3 1 *", name=name, on_conflict="error")
+
+    changed.delete()
+
+
+def test_durable_step_inside_foreign_workflow():
+    @Durable.step(name=unique_name("foreign-step"))
+    def double(value: int) -> int:
+        """Double a value."""
+        return value * 2
+
+    @DBOS.workflow(name=unique_name("foreign-flow"))
+    def host(value: int) -> int:
+        return double(value)
+
+    assert DBOS.start_workflow(host, 3).get_result() == 6
+
+
 def test_conditional_tool_approval_outside_workflow(monkeypatch):
     monkeypatch.setattr(human_module, "_can_prompt", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _prompt: "n")

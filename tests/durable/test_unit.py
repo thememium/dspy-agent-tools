@@ -208,11 +208,13 @@ def test_context_outside_workflow():
 
 
 def test_runtime_helpers(monkeypatch):
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
     rt = runtime_module._Runtime()
     assert rt.name == runtime_module.DEFAULT_APP_NAME
     assert rt.resolve_database_url().endswith(".sqlite")
     rt.configure(manage_runtime=False)
-    rt.ensure_launched()
+    with pytest.raises(DurableError, match="existing DBOS"):
+        rt.ensure_launched()
     assert rt.launched is False
 
     conflict = runtime_module._Runtime()
@@ -280,6 +282,38 @@ def test_runtime_helpers(monkeypatch):
     )
     quiet.launch()
     assert "log_level" not in verbose_created["config"]
+
+
+def test_runtime_adopts_existing_dbos():
+    live = runtime_module._live_instance()
+    assert live is not None
+    live_config = live._config
+
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(name="different-app")
+    )
+    rt.ensure_launched()
+    assert rt.launched is True
+    assert rt.adopted is True
+    assert rt.name == live_config["name"]
+    assert rt.resolve_database_url() == live_config["system_database_url"]
+
+    queue = unique_name("adopted-queue")
+    rt.register_queue(queue, concurrency=1)
+    persisted = load_dbos().DBOS.list_queues(application_name=rt.name)
+    assert queue in {item.name for item in persisted}
+
+    rt.shutdown()
+    assert runtime_module._live_instance() is live
+
+    mismatch = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(
+            name="different-app",
+            database_url="sqlite:///elsewhere.sqlite",
+        )
+    )
+    with pytest.raises(DurableError, match="already configured"):
+        mismatch.ensure_launched()
 
 
 def test_auto_names_and_duplicate_guards():
