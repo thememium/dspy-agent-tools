@@ -110,16 +110,6 @@ The MCP bridge pulls in DSPy, `httpx2`, and MCP SDK 2.x:
 uv add "dspy-agent-tools[mcp]"
 ```
 
-To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, and MCP):
-
-```bash
-uv add 'dspy-agent-tools[all]'
-# or: pip install 'dspy-agent-tools[all]'
-```
-
-Ready to build an agent? [Usage](#usage) shows complete `dspy.ReAct` and
-`dspy.RLM` examples.
-
 <!-- DURABLE -->
 
 ## Durable Execution
@@ -138,6 +128,16 @@ outputs, the workflow and step decorators, human approvals, workers, queues,
 schedules, run control, and what is and is not checkpointed.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, and MCP):
+
+```bash
+uv add 'dspy-agent-tools[all]'
+# or: pip install 'dspy-agent-tools[all]'
+```
+
+Ready to build an agent? [Usage](#usage) shows complete `dspy.ReAct` and
+`dspy.RLM` examples.
 
 <!-- USAGE -->
 
