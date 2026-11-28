@@ -20,7 +20,7 @@ from .context import (
 from .events import EventType
 from .exceptions import AgentExecutionError, DurableError
 from .runtime import runtime
-from .schedule import Schedule
+from .schedule import Schedule, ScheduleConflict, register
 from .tool import jsonable, tool_name
 
 if TYPE_CHECKING:
@@ -69,9 +69,8 @@ class DurableFunction:
                 f"Durable() expected a callable, got {type(function).__name__}"
             )
         load_dbos()
-        runtime().set_verbose(
-            verbose if verbose is not None else runtime().config.verbose
-        )
+        if verbose is not None:
+            runtime().set_verbose(verbose)
         self.function: Callable[..., Any] = function
         self.name = _function_name(function, name)
         self.version = version
@@ -105,15 +104,18 @@ class DurableFunction:
         base = f"dspy-agent:fn:{self.name}"
         if self.version:
             base = f"{base}@{self.version}"
+        scheduled_name = f"{base}:scheduled"
 
         @DBOS.workflow(name=base)
         def run(**inputs: Any) -> Any:
             return self._execute(**inputs)
 
-        @DBOS.workflow(name=f"{base}:scheduled")
+        @DBOS.workflow(name=scheduled_name)
         def scheduled(_scheduled_at: datetime, context: dict[str, Any]) -> Any:
             return self._execute(**(context or {}))
 
+        self._run_workflow_name = base
+        self._scheduled_workflow_name = scheduled_name
         self._run_workflow = run
         self._scheduled_workflow = scheduled
 
@@ -257,21 +259,30 @@ class DurableFunction:
         name: str | None = None,
         timezone: str | None = None,
         queue: str | None = None,
+        automatic_backfill: bool = False,
+        on_conflict: ScheduleConflict = "if-changed",
+        application_name: str | None = None,
         **schedule_inputs: Any,
     ) -> Schedule:
-        """Register a recurring durable execution."""
-        runtime().ensure_launched()
+        """Register a recurring durable execution.
+
+        Safe to call on every startup: identical registrations are kept,
+        changed ones replace the existing row, and an explicit
+        ``on_conflict="error"`` restores the strict behavior.
+        """
         schedule_name = name or f"{self.name}:schedule"
         context = {**(inputs or {}), **schedule_inputs}
-        load_dbos().DBOS.create_schedule(
-            schedule_name=schedule_name,
-            workflow_fn=self._scheduled_workflow,
-            schedule=cron,
+        return register(
+            name=schedule_name,
+            workflow_name=self._scheduled_workflow_name,
+            cron=cron,
             context=context,
-            cron_timezone=timezone,
-            queue_name=queue or self.queue,
+            timezone=timezone,
+            queue=queue or self.queue,
+            automatic_backfill=automatic_backfill,
+            on_conflict=on_conflict,
+            application_name=application_name,
         )
-        return Schedule(schedule_name)
 
     def __repr__(self) -> str:
         return f"DurableFunction(name={self.name!r})"
