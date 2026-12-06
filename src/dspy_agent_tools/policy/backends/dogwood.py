@@ -27,6 +27,7 @@ from ..models import (
     PolicyScope,
 )
 from .base import BackendSession
+from .context import runtime_bundle
 
 _QUOTED_ACTION = re.compile(r'^(.*::)"([^"]*)"$')
 
@@ -49,6 +50,7 @@ class DogwoodBackend:
         *,
         principal_type: str = "Agent::Principal",
         resource_type: str = "Agent::Resource",
+        context_group: str = "auto",
     ) -> None:
         for value in (principal_type, resource_type):
             if not isinstance(value, str) or not value or '"' in value:
@@ -58,6 +60,7 @@ class DogwoodBackend:
                 )
         self.principal_type = principal_type
         self.resource_type = resource_type
+        self.context_group = context_group
 
     def default_action(self, tool: str) -> str:
         """Map a tool name to Cypher-free Cedar action syntax used at runtime."""
@@ -65,6 +68,7 @@ class DogwoodBackend:
 
     def validate(self, bundle: PolicyBundle) -> tuple[str, ...]:
         """Lower and validate the whole policy set once."""
+        bundle = runtime_bundle(bundle, self.context_group)
         native = _native()
         names = {name for name, _ in bundle.extras}
         if "providers.json" in names:
@@ -89,6 +93,7 @@ class DogwoodBackend:
 
     def open(self, bundle: PolicyBundle, scope: PolicyScope) -> BackendSession:
         """Create an isolated native authorizer for one trusted scope."""
+        bundle = runtime_bundle(bundle, self.context_group)
         native = _native()
         try:
             authorizer = native.NativeAuthorizer(

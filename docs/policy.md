@@ -250,6 +250,14 @@ policy = Policy.from_directory(
   submit response or error events. Policies that depend on completion must
   encode that state in the request payload (for example a `status` field), or
   use a backend that supports `observe()`.
+- `dogwood-py` places request input under the context group `input`, so native
+  policies address `context.input.<field>`. Generic Dogwood policies use flat
+  `context.<field>` attributes. The backend projects a flat schema and policy
+  set into `context.input` before validation and authorization
+  (`context_group="auto"` by default); a schema that already declares an
+  `input` record is left unchanged. Pass
+  `backend_options={"context_group": "name"}` to force a group or
+  `context_group=""` to disable projection.
 - Native diagnostics are not fully exposed; `reasons`/`diagnostics` may be
   empty while `decision` is still authoritative.
 - The Python fallback interpreter is not used for enforcement. A schema-less

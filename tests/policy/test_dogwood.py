@@ -369,3 +369,62 @@ def test_default_action_naming_is_backend_owned():
         resource='Agent::Gateway::"trading"',
     ):
         assert tool(20) == 20
+
+
+FLAT_SCHEMA = """entity User; entity Resource;
+action "Transfer" appliesTo {
+  principal: [User],
+  resource: [Resource],
+  context: {
+    amount: Long
+  }
+};
+"""
+FLAT_TRANSFER = (
+    'permit (principal, action == Action::"Transfer", resource) '
+    "when { context.amount <= 40 };\n"
+)
+
+
+def flat_policy(**options: Any) -> Policy:
+    options.setdefault("action", "Transfer")
+    options.setdefault(
+        "backend_options",
+        {"principal_type": "User", "resource_type": "Resource"},
+    )
+    return Policy.from_source(FLAT_TRANSFER, policy_schema=FLAT_SCHEMA, **options)
+
+
+def test_flat_context_is_projected_for_native_enforcement():
+    calls: list[int] = []
+    policy = flat_policy()
+
+    def transfer(amount: int) -> int:
+        calls.append(amount)
+        return amount
+
+    tool = policy.wrap(transfer)
+    with policy.session("s", principal="u", resource="r"):
+        assert tool(40) == 40
+        with pytest.raises(PolicyDenied):
+            tool(41)
+    assert calls == [40]
+
+
+def test_explicit_context_group_projects_flat_schema():
+    policy = flat_policy(
+        backend_options={
+            "principal_type": "User",
+            "resource_type": "Resource",
+            "context_group": "input",
+        }
+    )
+    tool = policy.wrap(lambda amount: amount)
+    with policy.session("s", principal="u", resource="r"):
+        with pytest.raises(PolicyDenied):
+            tool(41)
+
+
+def test_invalid_context_group_is_configuration_error():
+    with pytest.raises(PolicyConfigurationError, match="Cedar identifier"):
+        flat_policy(backend_options={"context_group": "not-a-group"})
