@@ -730,6 +730,19 @@ wheels = [
 ]
 
 [[package]]
+name = "dogwood-py"
+version = "0.0.12"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/90/3c/04f580639bea989dc62abe6bcbb6b4ccecd6501bc1afc37626476cb2020a/dogwood_py-0.0.12.tar.gz", hash = "sha256:f37162e10b1e8d931b7d54003216cb0acc63536a82347554142334639d4ab20b", size = 42528, upload-time = "2026-09-12T20:52:36.183Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/b9/1b090141debdd842ae7b4509281a31413defbd96319265bc03ab1f2644a3/dogwood_py-0.0.12-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:96fbd4f09b458ee50e100b5ca63f37a2ed2f00abb8d5521aaa6917769adeeeb0", size = 5583517, upload-time = "2026-09-12T20:52:25.933Z" },
+    { url = "https://files.pythonhosted.org/packages/90/fb/eae7011e5fd5e1f33acaa8cc39503d37de961f04041190dfd87bfe75ee44/dogwood_py-0.0.12-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:22b6611b6e9288bc39b304ccbb74460d3a4d1caf05ddf65b05fc638c5fc6d642", size = 5346546, upload-time = "2026-09-12T20:52:28.286Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/d5/14424466d334fae25c94811a807739a9f96f629cab7518404fdddc4b253f/dogwood_py-0.0.12-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:812188289e313b13671142e9e0db6e4fc7304e04606ae6044636eb8b23481a84", size = 5964947, upload-time = "2026-09-12T20:52:30.179Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/2b/350dd5f0eeb42938e4f1770a79d21b6bafb5cc98bcdb20a1f009185bd88d/dogwood_py-0.0.12-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:8f24d851fbb33278073d04eee7250d300189dfb30b448c98dab562c5dc6fb432", size = 6164226, upload-time = "2026-09-12T20:52:32.063Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/93/b42584d6d1cdbee6a2fe2601652ff762fe426783be7ae5d04ca439b312da/dogwood_py-0.0.12-cp310-abi3-win_amd64.whl", hash = "sha256:ad7f71f3b705e49bf5efb86f09547179692b358fc1b95c13470635518476d447", size = 5418924, upload-time = "2026-09-12T20:52:34.511Z" },
+]
+
+[[package]]
 name = "dspy"
 version = "3.4.1"
 source = { registry = "https://pypi.org/simple" }
@@ -775,6 +788,7 @@ dependencies = [
 all = [
     { name = "cloudpickle" },
     { name = "dbos" },
+    { name = "dogwood-py" },
     { name = "dspy" },
     { name = "httpx2" },
     { name = "imageio-ffmpeg" },
@@ -798,12 +812,16 @@ mcp = [
     { name = "httpx2" },
     { name = "mcp" },
 ]
+policy = [
+    { name = "dogwood-py" },
+]
 
 [package.dev-dependencies]
 dev = [
     { name = "bandit" },
     { name = "dbos" },
     { name = "deptry" },
+    { name = "dogwood-py" },
     { name = "dspy" },
     { name = "httpx2" },
     { name = "isort" },
@@ -826,6 +844,8 @@ requires-dist = [
     { name = "dbos", marker = "extra == 'all'", specifier = ">=3.6.0,<3.7" },
     { name = "dbos", marker = "extra == 'dbos'", specifier = ">=3.6.0,<3.7" },
     { name = "ddgs", specifier = ">=9.16.0" },
+    { name = "dogwood-py", marker = "extra == 'all'", specifier = ">=0.0.12" },
+    { name = "dogwood-py", marker = "extra == 'policy'", specifier = ">=0.0.12" },
     { name = "dspy", marker = "extra == 'all'", specifier = ">=3.4.1" },
     { name = "dspy", marker = "extra == 'browser'", specifier = ">=3.1" },
     { name = "dspy", marker = "extra == 'dbos'", specifier = ">=3.4.1" },
@@ -845,13 +865,14 @@ requires-dist = [
     { name = "rgapi", specifier = ">=0.2.3" },
     { name = "tree-sitter-language-pack", specifier = ">=1.22.1" },
 ]
-provides-extras = ["browser", "dbos", "ffmpeg", "mcp", "all"]
+provides-extras = ["browser", "dbos", "ffmpeg", "mcp", "policy", "all"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "bandit", specifier = ">=1.9.4" },
     { name = "dbos", specifier = ">=3.6.0,<3.7" },
     { name = "deptry", specifier = ">=0.25.1" },
+    { name = "dogwood-py", specifier = ">=0.0.12" },
     { name = "dspy", specifier = ">=3.4.1" },
     { name = "httpx2", specifier = ">=2.10" },
     { name = "isort", specifier = ">=9.0.2" },

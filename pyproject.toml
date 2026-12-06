@@ -33,11 +33,15 @@ browser = ["dspy>=3.1", "pydoll-python>=3.0.1"]
 dbos = ["cloudpickle>=3.0.0", "dbos>=3.6.0,<3.7", "dspy>=3.4.1"]
 ffmpeg = ["imageio-ffmpeg>=0.8.1"]
 mcp = ["dspy>=3.4.1", "httpx2>=2.10", "mcp>=2"]
+# Runtime policy enforcement. dogwood-py is experimental and platform-wheel
+# dependent; importing Policy does not load it until the backend is used.
+policy = ["dogwood-py>=0.0.12"]
 # Every optional bridge in one install. Extras cannot reference each other,
-# so the dependencies are the union of browser, dbos, ffmpeg, and mcp.
+# so the dependencies are the union of browser, dbos, ffmpeg, mcp, and policy.
 all = [
   "cloudpickle>=3.0.0",
   "dbos>=3.6.0,<3.7",
+  "dogwood-py>=0.0.12",
   "dspy>=3.4.1",
   "httpx2>=2.10",
   "imageio-ffmpeg>=0.8.1",
@@ -54,6 +58,7 @@ dev = [
   "bandit>=1.9.4",
   "dbos>=3.6.0,<3.7",
   "deptry>=0.25.1",
+  "dogwood-py>=0.0.12",
   "dspy>=3.4.1",
   "httpx2>=2.10",
   "isort>=9.0.2",
@@ -75,12 +80,15 @@ known_first_party = ["dspy_agent_tools"]
 # browser/ imports pydoll lazily so the package works without the extra;
 # TYPE_CHECKING imports still describe symbols used at runtime.
 "src/dspy_agent_tools/browser/*.py" = ["TC004"]
+# Policy tests deliberately nest a trusted session and an exception assertion.
+"tests/policy/*.py" = ["SIM117"]
 
 [tool.deptry.per_rule_ignores]
 # Imported dynamically only when the optional [ffmpeg] extra is installed.
 DEP002 = ["imageio-ffmpeg"]
 
 [tool.deptry.package_module_name_map]
+dogwood-py = "dogwood"
 imageio-ffmpeg = "imageio_ffmpeg"
 
 [tool.isort]
