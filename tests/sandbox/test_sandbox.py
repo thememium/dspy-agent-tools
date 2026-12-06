@@ -48,6 +48,13 @@ def not_serializable():
     return threading.Lock()
 
 
+def cloudpickle_origin() -> str:
+    """Report where the guest imported cloudpickle from."""
+    import cloudpickle
+
+    return cloudpickle.__file__
+
+
 class FakeFs:
     def __init__(self, root: Path, *, fail_remove: bool = False) -> None:
         self.files: dict[str, bytes] = {}
@@ -96,21 +103,18 @@ class FakeSandbox:
         self.execs.append({"cmd": cmd, "args": args, "cwd": cwd, "timeout": timeout})
         if self.exec_error is not None:
             raise self.exec_error
-        request_path, response_path = args[-2], args[-1]
+        response_path = args[-2]
         local: dict[str, Path] = {}
         for guest, data in self.fs.files.items():
             target = self.root / f"file-{Path(guest).name}"
             target.write_bytes(data)
             local[guest] = target
         local.setdefault(response_path, self.root / f"file-{Path(response_path).name}")
+        guest_args = [
+            str(local[value]) if value in local else value for value in args[2:]
+        ]
         proc = subprocess.run(  # noqa: ASYNC221
-            [
-                sys.executable,
-                "-c",
-                args[1],
-                str(local[request_path]),
-                str(local[response_path]),
-            ],
+            [sys.executable, "-c", args[1], *guest_args],
             capture_output=True,
             text=True,
             check=False,
@@ -183,7 +187,18 @@ def test_sync_call_runs_in_sandbox(tmp_path):
     assert tools[0](a=2, b=3) == 5
     assert handle.execs[0]["cmd"] == "python3"
     assert handle.execs[0]["cwd"] == "/workspace"
-    assert handle.fs.files == {}
+    assert handle.execs[0]["args"][-1] == tools._cloudpickle_path
+    assert set(handle.fs.files) == {tools._cloudpickle_path}
+    assert handle.fs.files[tools._cloudpickle_path].startswith(b"PK")
+
+
+def test_guest_imports_uploaded_cloudpickle(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([cloudpickle_origin], sandbox=handle, path=tmp_path)
+
+    origin = tools[0]()
+
+    assert ".zip/cloudpickle/__init__.py" in origin
 
 
 def test_async_call_runs_in_sandbox(tmp_path):

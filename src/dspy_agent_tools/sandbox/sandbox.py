@@ -5,19 +5,23 @@ and JSON schema) but replaces every function with a proxy. A proxy serializes
 the call with cloudpickle, writes it into the guest, runs the guest bootstrap
 with the sandbox's Python interpreter, and reads the pickled result back.
 
-The guest image therefore needs a working Python interpreter at ``python``,
-``cloudpickle``, and every dependency of the wrapped tools. The host folder
-supplied as ``path`` is bind-mounted at ``workspace`` and used as the working
-directory for every call.
+The guest image therefore needs a working Python interpreter at ``python`` and
+every dependency of the wrapped tools. The wrapper ships its own pure-Python
+``cloudpickle`` into the guest, so the image needs no pip, network access, or
+preinstalled cloudpickle. The host folder supplied as ``path`` is bind-mounted
+at ``workspace`` and used as the working directory for every call.
 """
 
 from __future__ import annotations
 
 import asyncio
+import io
 import pickle
 import posixpath
+import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import uuid4
@@ -33,6 +37,20 @@ _DEFAULT_IMAGE = "python:3.13"
 _DEFAULT_WORKSPACE = "/workspace"
 _DEFAULT_PYTHON = "python3"
 
+
+@lru_cache(maxsize=1)
+def _cloudpickle_archive() -> bytes:
+    """Zip the host's pure-Python cloudpickle for the guest to import."""
+    import cloudpickle
+
+    root = Path(cloudpickle.__file__).parent
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(root.rglob("*.py")):
+            archive.write(path, f"cloudpickle/{path.relative_to(root).as_posix()}")
+    return buffer.getvalue()
+
+
 # Runs inside the guest. argv[1] is the request pickle, argv[2] the response.
 # The result envelope is a plain dict so stdlib pickle can always read it back.
 _GUEST = r"""
@@ -43,6 +61,8 @@ import sys
 import traceback
 
 request_path, response_path = sys.argv[1], sys.argv[2]
+if len(sys.argv) > 3:
+    sys.path.insert(0, sys.argv[3])
 try:
     import cloudpickle
 
@@ -178,8 +198,8 @@ class Sandbox(Toolbox):
     handle the caller owns the VM and must have configured the same mounts.
 
     Tool calls run in the guest's Python interpreter. Install the optional
-    extra on the host and keep ``cloudpickle`` and the wrapped tools'
-    dependencies in the guest image.
+    extra on the host and keep the wrapped tools' dependencies in the guest
+    image; the wrapper uploads its own ``cloudpickle`` copy automatically.
 
     Example:
         >>> from dspy_agent_tools import Sandbox, bash_exec, read_file
@@ -230,6 +250,8 @@ class Sandbox(Toolbox):
         self._handle: Any = None
         self._owned = False
         self._name = name
+        self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{uuid4().hex}.zip"
+        self._cloudpickle_ready = False
         self._stop_requested = False
         self._close_task: asyncio.Task[None] | None = None
         self._lock: asyncio.Lock | None = None
@@ -296,6 +318,16 @@ class Sandbox(Toolbox):
             self._lock = asyncio.Lock()
         return self._lock
 
+    async def _ensure_cloudpickle(self, handle: Any) -> None:
+        """Upload the guest's cloudpickle once per sandbox."""
+        if self._cloudpickle_ready:
+            return
+        async with self._get_lock():
+            if self._cloudpickle_ready:
+                return
+            await handle.fs.write(self._cloudpickle_path, _cloudpickle_archive())
+            self._cloudpickle_ready = True
+
     async def _ensure_handle(self) -> Any:
         if self._handle is not None:
             return self._handle
@@ -356,6 +388,7 @@ class Sandbox(Toolbox):
             return
         handle, name = self._handle, self._name
         self._handle = None
+        self._cloudpickle_ready = False
         try:
             await handle.stop()
         finally:
@@ -396,13 +429,6 @@ class Sandbox(Toolbox):
         return posixpath.join(self._workspace, relative.as_posix())
 
     async def _invoke(self, func: Any, kwargs: dict[str, Any], name: str) -> Any:
-        handle = await self._ensure_handle()
-        if self._rewrite_paths:
-            kwargs = {
-                key: self._rewrite(value) if isinstance(value, str) else value
-                for key, value in kwargs.items()
-            }
-
         try:
             import cloudpickle
         except ImportError as exc:  # pragma: no cover - environment specific
@@ -410,6 +436,14 @@ class Sandbox(Toolbox):
                 "dspy_agent_tools.Sandbox requires cloudpickle. "
                 "Install it with: uv add 'dspy-agent-tools[sandbox]'"
             ) from exc
+
+        handle = await self._ensure_handle()
+        await self._ensure_cloudpickle(handle)
+        if self._rewrite_paths:
+            kwargs = {
+                key: self._rewrite(value) if isinstance(value, str) else value
+                for key, value in kwargs.items()
+            }
 
         token = uuid4().hex
         request_path = f"/tmp/dspy-agent-tools-{token}.request.pkl"
@@ -426,7 +460,13 @@ class Sandbox(Toolbox):
             try:
                 output = await handle.exec(
                     self._python,
-                    ["-c", _GUEST, request_path, response_path],
+                    [
+                        "-c",
+                        _GUEST,
+                        request_path,
+                        response_path,
+                        self._cloudpickle_path,
+                    ],
                     cwd=self._workspace,
                     timeout=self._timeout,
                 )
