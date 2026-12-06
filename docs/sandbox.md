@@ -181,6 +181,85 @@ With a live handle, mounts and the image are the caller's responsibility.
 Passing `mounts` together with a live handle raises `ValueError`, because
 microsandbox fixes mounts at creation time.
 
+## Dockerfiles
+
+Pass `dockerfile=` instead of `sandbox=` to build an image locally and import
+it into microsandbox's cache:
+
+```python
+tools = Sandbox(
+    [bash_exec, read_file],
+    dockerfile="./docker/Dockerfile",
+    build_context=".",
+    build_args={"UV_VERSION": "0.13"},
+    build_target="runtime",
+    build_platform="linux/arm64",
+    path="./project",
+)
+```
+
+On the first call the wrapper:
+
+1. computes a content-derived tag (`dspy-sandbox:<12 hex>`) from the
+   Dockerfile, context path, build args, target, and platform;
+2. reuses the image when `Image.get(tag)` finds it cached;
+3. otherwise runs `docker build`, `docker save`, and `Image.load(..., tag=tag)`;
+4. boots the sandbox from that local tag.
+
+`build_no_cache=True` skips the microsandbox image cache and Docker's layer
+cache. `build_tag=` overrides the derived tag. The tag covers the Dockerfile
+bytes, context path, build args, target, and platform; set `build_tag=` or
+`build_no_cache=True` when other context files change. The Docker CLI must be on `PATH`. `dockerfile=` cannot be combined
+with `sandbox=` — the built image is the sandbox image.
+
+## External registries
+
+Any OCI reference works: Docker Hub, AWS ECR, GCP Artifact Registry, GHCR,
+Azure ACR, or a self-hosted registry. Credentials are resolved in this order:
+
+1. an explicit `registry_auth=`:
+   - `(username, password)`
+   - `{"username": ..., "password": ...}`
+   - a `microsandbox.RegistryAuth`
+   - `"auto"` to force Docker-config discovery
+2. for non-Docker-Hub references, Docker's own configuration:
+   - `credHelpers[host]` or `credsStore` (including
+     `docker-credential-ecr-login`, `docker-credential-gcloud`, and the Docker
+     Desktop/keychain helpers)
+   - `auths` entries in `~/.docker/config.json` (honoring `DOCKER_CONFIG`)
+3. anonymous access.
+
+```python
+# AWS ECR: after `aws ecr get-login-password | docker login ...`
+Sandbox(
+    [bash_exec], sandbox="123456789.dkr.ecr.us-east-1.amazonaws.com/app:1", path="."
+)
+
+# GCP Artifact Registry
+Sandbox([bash_exec], sandbox="us-docker.pkg.dev/project/repo:1", path=".")
+
+# Explicit credentials
+Sandbox(
+    [bash_exec],
+    sandbox="registry.example.com/app:1",
+    registry_auth=("user", "password"),
+    path=".",
+)
+
+# Plain-HTTP self-hosted registry
+Sandbox(
+    [bash_exec],
+    sandbox="localhost:5050/app:1",
+    registry_insecure=True,
+    registry_ca_certs=[b"-----BEGIN CERTIFICATE-----..."],
+    path=".",
+)
+```
+
+`registry_auth`, `registry_insecure`, and `registry_ca_certs` are reserved
+top-level options; `sandbox_options` carries everything else from
+`SandboxConfig`.
+
 ## Full SDK access
 
 `await tools.ensure_sandbox()` returns the live
@@ -273,3 +352,9 @@ uv run poe test-integration-browser
 
 It launches a longer, network-heavy run. Point `DSPY_AGENT_TOOLS_SANDBOX_IMAGE`
 at Docker Hub with `msb registry login` if you prefer the upstream image.
+
+A Dockerfile build is covered by:
+
+```bash
+uv run poe test-integration-docker
+```

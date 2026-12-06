@@ -531,7 +531,7 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 
 | Tool | Use it for |
 | --- | --- |
-| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (an image reference or a live handle), `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, `packages=`/`system_packages=`/`extras=`/`setup=` for guest additions, plus `python=` (default `"auto"`), `timeout=`, and `sandbox_options=`. |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (any OCI reference or a live handle), `dockerfile=` to build locally, `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, `packages=`/`system_packages=`/`extras=`/`setup=` for guest additions, `registry_auth=`/`registry_insecure=` for private registries, plus `python=` (default `"auto"`), `timeout=`, and `sandbox_options=`. |
 | **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
 
 ```python
