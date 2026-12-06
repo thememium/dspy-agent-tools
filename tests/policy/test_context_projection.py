@@ -95,7 +95,7 @@ action "x" appliesTo {
 
 def test_resolve_group_rejects_non_string_and_unknown_shapes():
     with pytest.raises(PolicyConfigurationError):
-        resolve_group(FLAT_SCHEMA, None)  # type: ignore[arg-type]
+        resolve_group(FLAT_SCHEMA, None)  # ty: ignore[invalid-argument-type]
     assert resolve_group(FLAT_SCHEMA, "") is None
     with pytest.raises(PolicyConfigurationError, match="already nests"):
         resolve_group(NESTED_SCHEMA, "other")

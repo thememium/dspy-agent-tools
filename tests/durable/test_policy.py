@@ -407,9 +407,15 @@ def test_call_tool_async_restores_policy_checkpoint_from_replay(monkeypatch):
     async def tool() -> str:
         return "original"
 
+    async def invoke_once() -> tuple[str, dict[str, Any] | None]:
+        output = await first_policy.wrap(tool)()
+        # The checkpoint is a ContextVar set by the async policy path, so it
+        # must be read in the same context that ran the tool.
+        return output, first_policy._checkpoint()
+
     with first_policy.session("s", principal="dev", resource="repo"):
-        assert asyncio.run(first_policy.wrap(tool)()) == "original"
-    checkpoint = first_policy._checkpoint()
+        output, checkpoint = asyncio.run(invoke_once())
+    assert output == "original"
     assert checkpoint is not None
 
     replay_backend = FakeBackend()

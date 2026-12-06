@@ -1129,6 +1129,9 @@ def test_durable_step_inside_foreign_workflow():
     def host(value: int) -> int:
         return double(value)
 
+    # This test starts a workflow through DBOS directly, so the Durable
+    # runtime has not necessarily launched yet.
+    Durable.launch()
     assert DBOS.start_workflow(host, 3).get_result() == 6
 
 
