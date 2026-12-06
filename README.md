@@ -531,7 +531,7 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 
 | Tool | Use it for |
 | --- | --- |
-| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (an image reference or a live handle), `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, `packages=`/`extras=`/`setup=` for guest additions, plus `python=` (default `"auto"`), `timeout=`, and `sandbox_options=`. |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (an image reference or a live handle), `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, `packages=`/`system_packages=`/`extras=`/`setup=` for guest additions, plus `python=` (default `"auto"`), `timeout=`, and `sandbox_options=`. |
 | **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
 
 ```python
@@ -564,9 +564,14 @@ On the first call the wrapper runs `setup=` commands, then uploads
 `cloudpickle` and the host's `dspy_agent_tools` source, and pip-installs the
 package's core requirements pinned to the host versions plus extras inferred
 from the wrapped tools. `packages=` adds more pip requirements;
-`install_package=False` / `install_dependencies=False` disable the automatic
-parts. Any image with a compatible Python works — `setup` runs first, so it can
-install Python or system tools.
+`system_packages=` adds distro packages. Bash tools install shell/ripgrep
+dependencies, and browser tools install Chromium, ffmpeg, fonts, and a
+`/usr/bin/google-chrome` link (with a Playwright fallback). Tool calls run with
+`DSPY_AGENT_TOOLS_SANDBOX=1`, so Chrome adds `--no-sandbox` inside the microVM.
+`install_package=False` / `install_dependencies=False` /
+`install_system_dependencies=False` disable the automatic parts. Any image
+with a compatible Python works — `setup` runs first, so it can install Python
+or system tools.
 
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to

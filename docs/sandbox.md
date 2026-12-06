@@ -59,10 +59,11 @@ On the first call the wrapper:
 2. resolves the guest Python as described above;
 3. uploads its `cloudpickle` and the exact host `dspy_agent_tools` source as
    zip files and prepends them to `sys.path`;
-4. pip-installs the package's core requirements pinned to the host versions
+4. installs system packages for the detected tool families (see below);
+5. pip-installs the package's core requirements pinned to the host versions
    (`rgapi==...`, `tree-sitter-language-pack==...`, and so on), plus extras
    inferred from the wrapped tools (`mcp`, `browser`, `dbos`);
-5. pip-installs any `packages=` you provide.
+6. pip-installs any `packages=` you provide.
 
 ```python
 tools = Sandbox(
@@ -84,6 +85,33 @@ package's own requirements. `install_package=False` skips the source upload;
 extra explicitly. Pinning top-level requirements keeps the guest API
 compatible with the host, which matters for packages whose major versions
 change behavior (for example `tree-sitter-language-pack`).
+
+## System packages
+
+System dependencies are detected from the wrapped tool modules and installed
+with the guest's package manager (`apt-get`, `apk`, `dnf`, `microdnf`, or
+`yum`):
+
+| Family | Packages |
+| --- | --- |
+| Bash tools (`dspy_agent_tools.bash`) | `bash`, `curl`, `ca-certificates`, `grep`, `findutils`, `coreutils`, `ripgrep`, `fd` |
+| Browser tools (`dspy_agent_tools.browser`) | `chromium`, `ffmpeg`, fonts |
+
+Browser provisioning also:
+
+- pip-installs `pydoll-python`, `dspy`, and `imageio-ffmpeg` (a bundled ffmpeg
+  fallback for recording);
+- creates `/usr/bin/google-chrome` from the installed Chromium so pydoll's
+  hard-coded Linux lookup succeeds;
+- falls back to `playwright install --with-deps chromium` when the distro has
+  no usable Chromium (for example Ubuntu's snap-only package);
+- sets `DSPY_AGENT_TOOLS_SANDBOX=1` for tool calls, which makes the browser
+  session add `--no-sandbox` (the microVM is the isolation boundary).
+
+Add your own system packages with `system_packages=["git", "jq"]` (installed
+by whichever manager the image provides). Set
+`install_system_dependencies=False` to skip the automatic family packages
+while keeping explicit `system_packages`.
 
 ## What gets mounted
 
@@ -118,6 +146,12 @@ Absolute string arguments under `path` are rewritten to the guest workspace
 (`/Users/me/project/a.py` → `/workspace/a.py`) before serialization.
 `rewrite_paths=False` disables that. Relative paths pass through unchanged and
 resolve against the workspace.
+
+Tool calls run in a persistent guest worker, not a fresh Python process per
+call. Stateful tools therefore keep their state between calls: a `Browser`
+session opens Chrome once and reuses the same tabs, cookies, and page across
+`browser_open`, `browser`, and `browser_snapshot`. The worker is created after
+provisioning and stops with the sandbox.
 
 ## Supplying a sandbox
 
@@ -230,5 +264,12 @@ DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integrat
 Override the image with `DSPY_AGENT_TOOLS_SANDBOX_IMAGE` (default
 `mirror.gcr.io/library/python:3.13-slim`, Google's public pull-through cache).
 The test exercises automatic provisioning, package injection, and a real
-`read_file` tool call. Point it at Docker Hub with `msb registry login` if you
-prefer the upstream image.
+`read_file` tool call. A separate opt-in test installs Chromium/ffmpeg and
+opens a page:
+
+```bash
+uv run poe test-integration-browser
+```
+
+It launches a longer, network-heavy run. Point `DSPY_AGENT_TOOLS_SANDBOX_IMAGE`
+at Docker Hub with `msb registry login` if you prefer the upstream image.
