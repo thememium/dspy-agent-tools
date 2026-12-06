@@ -570,8 +570,9 @@ install Python or system tools.
 
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to
-guest paths. An image reference is created lazily and stopped/removed by
-`aclose()`/`close()`; a live handle is caller-owned. `await tools.ensure_sandbox()`
+guest paths. An image reference is created lazily with the SDK's
+`ephemeral=True` and `workdir=workspace` defaults and released with
+`destroy()` by `aclose()`/`close()`; a live handle is caller-owned. `await tools.ensure_sandbox()`
 returns the live `microsandbox.Sandbox` for execution, filesystem, SSH,
 snapshots, services, networking, and the rest of the SDK. See
 [docs/sandbox.md](docs/sandbox.md).

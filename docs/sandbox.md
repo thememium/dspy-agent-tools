@@ -134,10 +134,14 @@ tools = Sandbox([bash_exec], sandbox=vm, path="./project")
 With an image reference the wrapper creates the VM lazily on the first tool
 call and owns its lifecycle. The default image is
 `mirror.gcr.io/library/python:{host major}.{host minor}-slim`, which matches
-the host Python. It also accepts
-`name=`, `sandbox_options=` (extra fields for `Sandbox.create`, such as
-`cpus`, `memory`, `network`, `secrets`, `ports`, or `services`), `python=`, and
-`timeout=`.
+the host Python.
+
+Owned VMs use the SDK's `SandboxConfig` fields directly: the wrapper passes
+`ephemeral=True` (the default; `ephemeral=False` keeps stopped state) and
+`workdir=workspace`, and forwards `sandbox_options=` to `Sandbox.create` for
+the rest (`cpus`, `memory`, `max_memory`, `network`, `secrets`, `ports`,
+`max_duration`, `idle_timeout`, `detached`, and so on). `image`, `volumes`,
+and `ephemeral` are reserved because the wrapper manages them.
 
 With a live handle, mounts and the image are the caller's responsibility.
 Passing `mounts` together with a live handle raises `ValueError`, because
@@ -164,10 +168,13 @@ returned handle is reachable directly.
 
 ## Lifecycle
 
-An owned VM is stopped and removed by `await tools.aclose()`, `async with`, or
-`tools.close()`. `close()` runs the stop immediately when no event loop is
-running; inside a loop it schedules the stop as a task. A supplied handle is
-never stopped.
+An owned VM is released by `await tools.aclose()`, `async with`, or
+`tools.close()`. Cleanup calls the SDK's `Sandbox.destroy()`, which performs a
+graceful stop and removes that exact run, so it can never delete a same-name
+replacement. With `ephemeral=True` (the default), stopped state is removed by
+the SDK as well. `close()` runs cleanup immediately when no event loop is
+running; inside a loop it schedules cleanup as a task. A supplied handle is
+never stopped or destroyed.
 
 ```python
 async with Sandbox([bash_exec], sandbox="python:3.13", path=".") as tools:
