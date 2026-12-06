@@ -20,6 +20,7 @@ from .constants import (
     _BROWSER_LINK,
     _EXTRA_MARKER,
     _HOST_VERSION,
+    _NETWORK_ISOLATION_PROBE,
     _PLAYWRIGHT_LINK,
     _SATISFIED_PACKAGES,
     _SYSTEM_PACKAGES,
@@ -71,14 +72,19 @@ class ProvisioningMixin:
                 await self._pip_install(handle, packages)
             if "browser" in self._families:
                 await self._ensure_browser(handle)
+            if self._network_isolated:
+                await self._check_network_isolation(handle)
             self._worker_root = f"/tmp/dspy-agent-tools-worker-{uuid4().hex}"
             await handle.fs.mkdir(self._worker_root)
+            env = {"DSPY_AGENT_TOOLS_SANDBOX": "1"}
+            if self._network_isolated:
+                env["DSPY_AGENT_TOOLS_ISOLATE_NETWORK"] = "1"
             try:
                 self._worker_job = await handle.exec_detached(
                     self._python,
                     ["-c", _WORKER, self._worker_root, *self._guest_paths],
                     cwd=self._workspace,
-                    env={"DSPY_AGENT_TOOLS_SANDBOX": "1"},
+                    env=env,
                 )
             except Exception as exc:
                 raise SandboxError(
@@ -88,6 +94,23 @@ class ProvisioningMixin:
             self._sent_tools = set()
             await self._register_tools(handle)
             self._prepared = True
+
+    async def _check_network_isolation(self: Any, handle: Any) -> None:
+        """Fail fast when the guest cannot enter a private network namespace."""
+        output = await handle.exec(
+            self._python,
+            ["-c", _NETWORK_ISOLATION_PROBE],
+            cwd=self._workspace,
+            timeout=self._setup_timeout,
+        )
+        if output.exit_code == 0:
+            return
+        detail = (output.stderr_text or output.stdout_text).strip()
+        raise SandboxError(
+            "Sandbox network isolation is unavailable"
+            + (f":\n{detail}" if detail else "")
+            + "\nPass network=True to allow tool network access."
+        )
 
     async def _install_system_packages(self: Any, handle: Any) -> None:
         """Install family-specific system packages with the guest's manager."""

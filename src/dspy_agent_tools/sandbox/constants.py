@@ -98,5 +98,21 @@ for spec in sys.argv[1:]:
         raise SystemExit(1)
 """
 _VERSION_PROBE = "import sys; print('%d.%d' % sys.version_info[:2])"
+_NETWORK_ISOLATION_PROBE = r"""
+import fcntl
+import os
+import socket
+import struct
+import sys
+
+if not sys.platform.startswith("linux") or not hasattr(os, "unshare"):
+    raise SystemExit("network isolation requires Linux and os.unshare")
+os.unshare(os.CLONE_NEWNET)
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+request = struct.pack("16sH", b"lo", 0)
+flags = struct.unpack("16sH", fcntl.ioctl(sock, 0x8913, request))[1]
+fcntl.ioctl(sock, 0x8914, struct.pack("16sH", b"lo", flags | 0x1))
+sock.close()
+"""
 _EXTRA_MARKER = re.compile(r"""extra\s*==\s*['"]([^'"]+)['"]""")
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")

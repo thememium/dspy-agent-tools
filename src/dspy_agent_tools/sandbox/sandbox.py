@@ -38,6 +38,7 @@ from .constants import (
 from .errors import SandboxError, SandboxToolError
 from .images import ImageMixin
 from .mounts import Mount, _normalized_guest, _resolve_mounts
+from .network import _network_option
 from .provisioning import ProvisioningMixin
 from .proxy import _proxied
 from .registry import _docker_registry_auth, _registry_host
@@ -71,6 +72,17 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
 
     Any image with a compatible ``python`` works; ``setup`` runs first so an
     image can install Python or system tools before provisioning.
+
+    ``network=False`` (the default) blocks network access for tool calls:
+    provisioning still uses the microVM's default network, then the worker
+    starts in a private network namespace with only loopback. ``network=True``
+    allows public internet and DNS, which is what search and browse tools
+    need. Pass a ``microsandbox.Network`` (or a profile name, profile, or
+    sequence of profiles such as ``"private"`` or ``["public", "private"]``)
+    to configure the VM policy directly. ``"none"`` disables the VM network
+    entirely, so the image must already contain the guest dependencies;
+    ``"all"`` allows everything. A live handle keeps its own network; only the
+    default worker isolation applies to it.
 
     Example:
         >>> from dspy_agent_tools import Sandbox, bash_exec, read_file
@@ -106,6 +118,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         mounts: Sequence[Any] = (),
         workspace: str = _DEFAULT_WORKSPACE,
         readonly: bool = False,
+        network: Any = False,
         python: str = _DEFAULT_PYTHON,
         allow_python_mismatch: bool = False,
         packages: Sequence[str] = (),
@@ -130,6 +143,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._workspace = _normalized_guest(workspace)
         self._mounts = _resolve_mounts(mounts, self._workspace)
         self._readonly = bool(readonly)
+        self._network = network
+        self._network_isolated = network is False
         self._python_request = python
         self._python = python
         self._allow_python_mismatch = bool(allow_python_mismatch)
@@ -183,6 +198,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             "image",
             "volumes",
             "ephemeral",
+            "network",
             "registry_auth",
             "registry_insecure",
             "registry_ca_certs",
@@ -231,6 +247,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 raise ValueError(
                     "mounts can only be applied when Sandbox creates the microVM; "
                     "pass an image reference instead of a live sandbox handle"
+                )
+            if network is not False and network is not None:
+                raise ValueError(
+                    "network can only be applied when Sandbox creates the microVM; "
+                    "configure it on the live sandbox handle instead"
                 )
             self._image = None
             self._handle = sandbox
@@ -317,6 +338,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             if self._handle is not None:
                 return self._handle
             try:
+                from microsandbox import Network, NetworkProfile
                 from microsandbox import Sandbox as Microsandbox
                 from microsandbox import Volume
             except ImportError as exc:  # pragma: no cover - environment specific
@@ -338,6 +360,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 await self._build_local_image()
             assert self._image is not None  # only image-backed sandboxes get here
             options = dict(self._options)
+            resolved_network = _network_option(
+                self._network, Network, NetworkProfile
+            )
+            if resolved_network is not None:
+                options["network"] = resolved_network
             if "registry_auth" not in options and self._dockerfile_path is None:
                 auth = self._image_registry_auth(self._image)
                 if auth is not None:

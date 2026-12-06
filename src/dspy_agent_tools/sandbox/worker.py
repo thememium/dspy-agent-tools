@@ -22,6 +22,20 @@ import sys
 import time
 import traceback
 
+if os.environ.get("DSPY_AGENT_TOOLS_ISOLATE_NETWORK") == "1":
+    if not sys.platform.startswith("linux") or not hasattr(os, "unshare"):
+        raise SystemExit("network isolation requires Linux and os.unshare")
+    os.unshare(os.CLONE_NEWNET)
+    import fcntl
+    import socket
+    import struct
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    request = struct.pack("16sH", b"lo", 0)
+    flags = struct.unpack("16sH", fcntl.ioctl(sock, 0x8913, request))[1]
+    fcntl.ioctl(sock, 0x8914, struct.pack("16sH", b"lo", flags | 0x1))
+    sock.close()
+
 root = sys.argv[1]
 for path in reversed(sys.argv[2:]):
     sys.path.insert(0, path)
