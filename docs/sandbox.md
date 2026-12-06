@@ -171,4 +171,6 @@ DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integrat
 ```
 
 Override the image with `DSPY_AGENT_TOOLS_SANDBOX_IMAGE` (default
-`python:3.13-slim`). Pulling the image may require `msb registry login`.
+`mirror.gcr.io/library/python:3.13-slim`, Google's public pull-through cache).
+Point it at Docker Hub with `msb registry login` if you prefer the upstream
+image.
