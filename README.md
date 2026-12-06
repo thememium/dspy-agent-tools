@@ -173,10 +173,30 @@ policy = Policy(
 )
 ```
 
-`session=` also accepts a `PolicyScope` or an existing `PolicySession`; a
-`PolicySession` contributes its trusted scope, while the new `Policy` opens its
-own backend session. `session_id=`, `session_principal=`, `session_resource=`,
-`tenant_id=`, and `scope=` are equivalent constructor forms.
+`session=` also accepts a `PolicyScope` or an existing `PolicySession`. A
+`PolicySession` is reused directly: its trusted scope and backend state are
+shared, and `Policy.close()` does not close it. `session_id=`,
+`session_principal=`, `session_resource=`, `tenant_id=`, and `scope=` are the
+other constructor forms.
+
+Open a session once and reuse it across policies without a `with` block:
+
+```python
+session = policy.open_session(
+    "conversation-1",
+    principal="developer-42",
+    resource="workspace-7",
+)
+try:
+    first = Policy(directory="./policies", tools=[read_file], session=session)
+    second = Policy(directory="./policies", tools=[edit_file], session=session)
+    first.tools[0]()
+    second.tools[0]()
+finally:
+    session.release()  # or policy.close_session(session)
+```
+
+The owner policy keeps the session alive; borrowed policies do not close it.
 
 The constructors install a local single-user scope, so no session block is
 needed. For production identity, pass `scope=PolicyScope(...)` (or

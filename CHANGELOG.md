@@ -40,7 +40,9 @@
   pass `default_scope=None` to require an explicit session.
   `Policy(directory=..., files=..., source=..., tools=...)` now loads the
   policy and wraps tools directly; the policy is iterable and exposes `.tools`.
-  `session=` accepts a session id, `PolicyScope`, or `PolicySession`.
+  `session=` accepts a session id, `PolicyScope`, or `PolicySession`; a passed
+  session is reused, including its backend state. `open_session`/`close_session`
+  (and `PolicySession.release`) support session reuse without a `with` block.
 
 - **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
 - **durable**: adopt an existing process-wide DBOS runtime instead of
