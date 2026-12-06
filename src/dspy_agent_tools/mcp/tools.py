@@ -55,6 +55,18 @@ class MCPTools(list):
         # that this list did not catalogue.
         self.entries: tuple[CatalogEntry, ...] = tuple(entries)
 
+    def clone(
+        self,
+        tools: Any,
+        entries: Sequence[CatalogEntry] | None = None,
+    ) -> MCPTools:
+        """Return a new list sharing this server session.
+
+        Used by ``Policy.wrap`` so wrapping tools does not drop the live MCP
+        connection.
+        """
+        return MCPTools(list(tools), self._connections, entries or ())
+
     def recover(self) -> None:
         """Reconnect every closed server owned by this list."""
         for connection in self._connections:
@@ -122,6 +134,7 @@ def _build_tools(
     result_mode: Literal["text", "structured"],
     retry_timeout: float = DEFAULT_TOOL_RETRY_TIMEOUT,
     failures: _HTTPFailures | None = None,
+    policy: Any = None,
 ) -> MCPTools:
     """Connect a transport, list its tools, and build the owning list."""
     Tool, ClientSession = _load()
@@ -186,6 +199,16 @@ def _build_tools(
                     tool=tool,
                 )
             )
+        if policy is not None:
+            entries = [
+                CatalogEntry(
+                    name=entry.name,
+                    description=entry.description,
+                    schema=entry.schema,
+                    tool=policy.wrap(entry.tool, name=entry.name),
+                )
+                for entry in entries
+            ]
         tools = [entry.tool for entry in entries]
     except BaseException:
         connection.close()
@@ -321,6 +344,7 @@ def MCP(
     name_prefix: str = "",
     result_mode: Literal["text", "structured"] = "text",
     retry_timeout: float = DEFAULT_TOOL_RETRY_TIMEOUT,
+    policy: Any = None,
 ) -> MCPTools:
     """Connect to an MCP server and return its tools as DSPy tools.
 
@@ -386,6 +410,9 @@ def MCP(
             work such as an index reconcile is still running. The last payload
             is returned unchanged once the budget runs out; ``0`` disables the
             replay. Tools without the annotation are never replayed.
+        policy: Optional :class:`~dspy_agent_tools.Policy` protecting every
+            advertised MCP tool. The live session is retained; see
+            ``Toolbox(MCP(...), policy=policy)`` for progressive discovery.
 
     Returns:
         An :class:`MCPTools` list of ``dspy.Tool`` owning the live session.
@@ -451,4 +478,5 @@ def MCP(
         result_mode=result_mode,
         retry_timeout=retry_timeout,
         failures=failures,
+        policy=policy,
     )
