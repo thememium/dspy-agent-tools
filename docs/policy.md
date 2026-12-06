@@ -60,10 +60,22 @@ with policy.session(
     ...
 ```
 
-`resource=` is required unless `default_scope=` was configured on the policy.
-That default is intended for single-user development; production integrations
-should pass a trusted scope per conversation or run. Standalone tool calls with
-no session and no default scope raise `PolicySessionError`. `tenant_id` is
+`Policy.from_directory`, `Policy.from_files`, and `Policy.from_source` install a
+local single-user scope (`PolicyScope("default", "local", "local")`) unless you
+pass `scope=` or `default_scope=`. The direct `Policy(...)` constructor uses the
+same default. That keeps the minimal setup free of a `with` block:
+
+```python
+policy = Policy.from_directory("./policies")
+agent = dspy.RLM("task -> answer", tools=Toolbox([read_file], policy=policy))
+agent(task="...")
+```
+
+The local scope is intended for single-user development. Production
+integrations should pass a trusted `scope=PolicyScope(...)` or
+`default_scope=PolicyScope(...)`, or use `policy.session(...)` for
+per-conversation/per-run isolation. Pass `default_scope=None` to require an
+explicit session and fail closed otherwise. `tenant_id` is
 available to input/principal/resource resolvers and backends; a policy language
 sees it only if the input mapper includes it in the authorized payload.
 
@@ -98,6 +110,26 @@ If present, the manifest must cover exactly the files in the directory; a
 mismatch or extra file is an error. `require_manifest=True` makes it mandatory.
 Protect the bundle and manifest from agent write access.
 
+## Wrap tools directly
+
+The policy owns its tools, so no separate `Toolbox` is required:
+
+```python
+from dspy_agent_tools import Policy, read_file, edit_file, delete_file
+
+policy = Policy(
+    directory="./policies",
+    tools=[read_file, edit_file, delete_file],
+)
+agent = dspy.RLM("task -> answer", tools=policy)
+result = agent(task="Refactor the service")
+```
+
+`Policy` accepts `directory=`, `files=[...]`, or `source=` with
+`policy_schema=`. The wrapped tools are available as `policy.tools`; iteration
+makes `tools=policy` work directly. A single tool, list, callable, or `Toolbox`
+can be passed as `tools=`.
+
 ## Toolbox
 
 Pass `policy=` to `Toolbox`; the resolved leaf is authorized in eager,
@@ -110,10 +142,11 @@ from dspy_agent_tools import CLI, Policy, Toolbox, read_file
 policy = Policy.from_directory("./policies")
 tools = Toolbox([read_file, CLI("git")], mode="code", policy=policy)
 agent = dspy.RLM("task -> answer", tools=tools)
-
-with policy.session("run-1", principal="dev-42", resource="repo"):
-    result = agent(task="Summarize the diff")
+result = agent(task="Summarize the diff")
 ```
+
+Pass `scope=PolicyScope(...)` to the factory, or use `policy.session(...)` when
+one process must serve several identities or runs.
 
 `policy.wrap(toolbox)` returns an equivalent policy-aware `Toolbox`, preserving
 its mode. Wrapping the same tool twice with the same policy is idempotent; a
