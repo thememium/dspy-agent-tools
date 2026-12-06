@@ -166,6 +166,12 @@ under the workspace at `/workspace/<folder name>`. Host paths are resolved and
 must be directories; guest paths must be absolute. Duplicate destinations and
 collisions with the workspace raise `ValueError`.
 
+`path` defaults to `None`: no host folder is mounted. `/workspace` is still
+the working directory, created inside the guest root filesystem and discarded
+with the VM; tool writes stay in the sandbox and nothing on the host is
+reachable through the workspace. Pass `path="./project"` to bind-mount a host
+folder, or extra `mounts` for additional folders.
+
 Absolute string arguments under `path` are rewritten to the guest workspace
 (`/Users/me/project/a.py` → `/workspace/a.py`) before serialization.
 `rewrite_paths=False` disables that. Relative paths pass through unchanged and

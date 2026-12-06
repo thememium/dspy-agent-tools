@@ -141,3 +141,42 @@ def test_workspace_and_path_validation(tmp_path):
             path=tmp_path,
             sandbox_options={"ephemeral": True},
         )
+
+
+def test_path_none_mounts_nothing(fake_msb, tmp_path):
+    tools = Sandbox(
+        [echo],
+        sandbox="python:3.13",
+        path=None,
+        install_package=False,
+        install_dependencies=False,
+        install_system_dependencies=False,
+    )
+    assert tools.mounts == ()
+
+    value = str(tmp_path / "file.txt")
+    assert tools[0](value=value) == value
+    assert fake_msb.created[-1]["volumes"] == {}
+    assert fake_msb.created[-1]["workdir"] == "/"
+
+
+def test_path_none_creates_the_workspace_in_the_guest(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=None)
+
+    assert tools[0](a=1, b=2) == 3
+    assert asyncio.run(handle.fs.exists("/workspace"))
+
+
+def test_default_mounts_nothing(fake_msb):
+    tools = Sandbox(
+        [add],
+        sandbox="python:3.13",
+        install_package=False,
+        install_dependencies=False,
+        install_system_dependencies=False,
+    )
+
+    assert tools.mounts == ()
+    assert tools[0](a=1, b=2) == 3
+    assert fake_msb.created[-1]["volumes"] == {}

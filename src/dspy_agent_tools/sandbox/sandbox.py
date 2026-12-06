@@ -49,9 +49,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
 
     ``sandbox`` is either a live ``microsandbox.Sandbox`` handle or an OCI
     image reference (for example ``"python:3.13"``). With an image the
-    wrapper creates the VM on the first tool call, mounts ``path`` at
-    ``workspace`` (default ``/workspace``) plus every entry in ``mounts``,
-    and stops and removes it from :meth:`aclose` / :meth:`close`. With a live
+    wrapper creates the VM on the first tool call and stops and removes it
+    from :meth:`aclose` / :meth:`close`. By default it mounts nothing;
+    ``workspace`` (default ``/workspace``) is created inside the guest root
+    filesystem and discarded with the VM. Pass ``path=`` to bind-mount a host
+    folder there, and ``mounts=`` for additional host folders. With a live
     handle the caller owns the VM and must have configured the same mounts.
 
     Python is resolved after the VM starts. ``python="auto"`` (the default)
@@ -88,7 +90,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         tools: Any = (),
         *,
         sandbox: Any = None,
-        path: str | Path = ".",
+        path: str | Path | None = None,
         image: str = _DEFAULT_IMAGE,
         dockerfile: str | Path | None = None,
         build_context: str | Path | None = None,
@@ -121,10 +123,10 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         mode: Literal["search", "code"] | None = None,
         name_prefix: str = "",
     ) -> None:
-        host = Path(path).expanduser().resolve()
-        if not host.is_dir():
+        host = None if path is None else Path(path).expanduser().resolve()
+        if host is not None and not host.is_dir():
             raise ValueError(f"Sandbox workspace path is not a directory: {host}")
-        self._host = str(host)
+        self._host = str(host) if host is not None else None
         self._workspace = _normalized_guest(workspace)
         self._mounts = _resolve_mounts(mounts, self._workspace)
         self._readonly = bool(readonly)
@@ -194,7 +196,9 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         if registry_ca_certs:
             self._options["registry_ca_certs"] = list(registry_ca_certs)
         self._options.setdefault("ephemeral", self._ephemeral)
-        self._options.setdefault("workdir", self._workspace)
+        self._options.setdefault(
+            "workdir", "/" if self._host is None else self._workspace
+        )
 
         self._handle: Any = None
         self._owned = False
@@ -263,13 +267,18 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
 
     @property
     def workspace(self) -> str:
-        """Guest path of the mounted workspace and the calls' working dir."""
+        """Guest path used as the calls' working directory."""
         return self._workspace
 
     @property
     def mounts(self) -> tuple[Mount, ...]:
-        """Resolved bind mounts, workspace included as the first entry."""
-        return (Mount(self._host, self._workspace, self._readonly), *self._mounts)
+        """Resolved bind mounts, with the workspace first when it is mounted."""
+        workspace = (
+            (Mount(self._host, self._workspace, self._readonly),)
+            if self._host is not None
+            else ()
+        )
+        return (*workspace, *self._mounts)
 
     @property
     def sandbox(self) -> Any:
@@ -316,9 +325,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                     "Install it with: uv add 'dspy-agent-tools[sandbox]'"
                 ) from exc
 
-            volumes = {
-                self._workspace: Volume.bind(self._host, readonly=self._readonly)
-            }
+            volumes = {}
+            if self._host is not None:
+                volumes[self._workspace] = Volume.bind(
+                    self._host, readonly=self._readonly
+                )
             for mount in self._mounts:
                 guest = mount.guest
                 assert guest is not None  # resolved in _parse_mount
@@ -393,7 +404,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     # -- call path ---------------------------------------------------------
 
     def _rewrite(self, value: str) -> str:
-        if not value.startswith(("/", "~")):
+        if self._host is None or not value.startswith(("/", "~")):
             return value
         try:
             candidate = Path(value).expanduser().resolve()

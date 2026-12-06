@@ -41,6 +41,8 @@ class ProvisioningMixin:
         async with self._get_lock():
             if self._prepared:
                 return
+            if not await handle.fs.exists(self._workspace):
+                await handle.fs.mkdir(self._workspace)
             for command in self._setup:
                 output = await handle.shell(
                     command, cwd=self._workspace, timeout=self._setup_timeout
