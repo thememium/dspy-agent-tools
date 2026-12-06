@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from dspy_agent_tools import PolicyDenied, Toolbox
-from dspy_agent_tools.policy import BackendDecision
+from dspy_agent_tools import Policy, PolicyDenied, Toolbox
+from dspy_agent_tools.policy import BackendDecision, PolicyScope
 
 from .conftest import FakeBackend, make_policy
 
@@ -115,6 +115,21 @@ def test_policy_wrap_toolbox_preserves_mode():
         assert (
             by_name(wrapped)["call_tool"](name="add", arguments={"a": 1, "b": 1}) == 2
         )
+
+
+def test_factory_policy_calls_without_a_session_block():
+    backend = FakeBackend(allow)
+    policy = Policy.from_source(
+        "permit (principal, action, resource);",
+        policy_schema="namespace Agent {}",
+        backend=backend,
+    )
+    box = Toolbox([add], mode="code", policy=policy)
+
+    assert by_name(box)["call_tool"](name="add", arguments={"a": 1, "b": 2}) == 3
+    assert backend.sessions[0].requests[0].scope == PolicyScope(
+        "default", "local", "local"
+    )
 
 
 def test_nested_toolbox_with_same_policy_authorizes_once():

@@ -177,7 +177,7 @@ def test_durable_rejects_policy_applied_after_checkpointing():
 
 
 def test_durable_requires_trusted_policy_identity():
-    policy = make_policy(FakeBackend())
+    policy = make_policy(FakeBackend(), default_scope=None)
     with pytest.raises(PolicyConfigurationError, match="policy_principal"):
         Durable(
             _react("question -> answer", [get_weather]),

@@ -101,13 +101,23 @@ def test_log_only_executes_and_reports_would_have_denied():
 
 
 def test_missing_session_fails_closed():
-    policy = make_policy()
+    policy = make_policy(default_scope=None)
 
     def read() -> str:
         return "x"
 
     with pytest.raises(PolicySessionError, match="trusted identity"):
         policy.wrap(read)()
+
+
+def test_constructor_defaults_to_local_scope():
+    backend = FakeBackend()
+    policy = make_policy(backend)
+
+    assert policy.wrap(lambda: 1)() == 1
+    assert backend.sessions[0].requests[0].scope == PolicyScope(
+        "default", "local", "local"
+    )
 
 
 def test_default_scope_enables_standalone_calls():
@@ -136,7 +146,7 @@ def test_default_scope_supplies_session_resource():
 
 
 def test_resource_is_required_without_default_scope():
-    policy = make_policy()
+    policy = make_policy(default_scope=None)
     with pytest.raises(PolicyConfigurationError, match="requires resource"):
         with policy.session("s", principal="alice"):
             pass
@@ -744,6 +754,129 @@ def test_from_source_and_from_directory_constructors(tmp_path: Path):
     (tmp_path / "schema.cedarschema").write_text("namespace Agent {}")
     policy = Policy.from_directory(tmp_path, backend=FakeBackend())
     assert policy.describe()["policies"] == ["a.dw"]
+
+
+def test_factory_constructors_supply_a_local_scope():
+    backend = FakeBackend()
+    policy = Policy.from_source(
+        "permit (principal, action, resource);",
+        policy_schema="namespace Agent {}",
+        backend=backend,
+    )
+
+    assert policy.wrap(lambda: 1)() == 1
+    request = backend.sessions[0].requests[0]
+    assert request.scope == PolicyScope("default", "local", "local")
+
+
+def test_from_directory_defaults_to_local_scope(tmp_path: Path):
+    backend = FakeBackend()
+    (tmp_path / "a.dw").write_text("permit (principal, action, resource);")
+    (tmp_path / "schema.cedarschema").write_text("namespace Agent {}")
+    policy = Policy.from_directory(tmp_path, backend=backend)
+
+    assert policy.wrap(lambda: 1)() == 1
+    assert backend.sessions[0].requests[0].scope == PolicyScope(
+        "default", "local", "local"
+    )
+
+
+def test_constructor_accepts_tools_and_source_directly():
+    backend = FakeBackend()
+    policy = Policy(
+        source="permit (principal, action, resource);",
+        policy_schema="namespace Agent {}",
+        tools=[lambda: 1],
+        backend=backend,
+    )
+
+    assert len(policy) == 1
+    assert next(iter(policy))() == 1
+    assert backend.sessions[0].requests[0].scope == PolicyScope(
+        "default", "local", "local"
+    )
+
+
+def test_constructor_accepts_tools_and_directory_directly(tmp_path: Path):
+    (tmp_path / "a.dw").write_text("permit (principal, action, resource);")
+    (tmp_path / "schema.cedarschema").write_text("namespace Agent {}")
+    policy = Policy(
+        directory=tmp_path,
+        tools=[lambda: 2],
+        backend=FakeBackend(),
+    )
+
+    assert policy.tools[0]() == 2
+
+
+def test_constructor_accepts_files_directly(tmp_path: Path):
+    (tmp_path / "a.dw").write_text("permit (principal, action, resource);")
+    (tmp_path / "schema.cedarschema").write_text("namespace Agent {}")
+    policy = Policy(
+        files=[tmp_path / "a.dw"],
+        policy_schema=tmp_path / "schema.cedarschema",
+        tools=[lambda: 3],
+        backend=FakeBackend(),
+    )
+
+    assert policy[0]() == 3
+
+
+def test_constructor_scope_alias_and_conflict():
+    backend = FakeBackend()
+    scope = PolicyScope("conversation-1", "developer-42", "workspace-7")
+    policy = Policy(make_bundle(), backend=backend, scope=scope)
+    policy.wrap(lambda: 1)()
+    assert backend.sessions[0].requests[0].scope == scope
+
+    with pytest.raises(PolicyConfigurationError, match="scope= or default_scope"):
+        Policy(
+            make_bundle(),
+            backend=backend,
+            scope=scope,
+            default_scope=PolicyScope("other", "a", "r"),
+        )
+
+
+def test_constructor_source_and_files_validation(tmp_path: Path):
+    with pytest.raises(PolicyConfigurationError, match="source= requires"):
+        Policy(source="permit (principal, action, resource);")
+    with pytest.raises(PolicyConfigurationError, match="files= must contain"):
+        Policy(files=[], policy_schema="namespace Agent {}")
+    with pytest.raises(PolicyConfigurationError, match="files= requires"):
+        Policy(files=[tmp_path / "a.dw"])
+
+
+def test_constructor_requires_exactly_one_policy_source(tmp_path: Path):
+    with pytest.raises(PolicyConfigurationError, match="exactly one"):
+        Policy(tools=[])
+    with pytest.raises(PolicyConfigurationError, match="exactly one"):
+        Policy(make_bundle(), directory=tmp_path)
+
+
+def test_factory_scope_override_uses_trusted_identity():
+    backend = FakeBackend()
+    scope = PolicyScope("conversation-1", "developer-42", "workspace-7")
+    policy = Policy.from_source(
+        "permit (principal, action, resource);",
+        policy_schema="namespace Agent {}",
+        backend=backend,
+        scope=scope,
+    )
+
+    assert policy.wrap(lambda: 1)() == 1
+    assert backend.sessions[0].requests[0].scope == scope
+
+
+def test_factory_rejects_scope_and_default_scope_together():
+    with pytest.raises(PolicyConfigurationError, match="scope= or default_scope"):
+        Policy.from_source(
+            "permit (principal, action, resource);",
+            policy_schema="namespace Agent {}",
+            backend=FakeBackend(),
+            scope=PolicyScope("s", "a", "r"),
+            default_scope=PolicyScope("d", "b", "q"),
+        )
 
 
 def test_default_scope_reuses_one_session():

@@ -60,13 +60,20 @@ class FakeBackend:
         return session
 
 
-def make_policy(backend: FakeBackend | None = None) -> Policy:
+def make_policy(
+    backend: FakeBackend | None = None,
+    *,
+    require_session: bool = False,
+) -> Policy:
     return Policy(
         PolicyBundle.from_source(
             "permit (principal, action, resource);",
             policy_schema="namespace Agent { entity Principal; entity Resource; }",
         ),
         backend=backend or FakeBackend(),
+        default_scope=None
+        if require_session
+        else PolicyScope("default", "local", "local"),
     )
 
 
@@ -90,7 +97,7 @@ def tools(agent: Any) -> dict[str, Any]:
 
 
 def test_patch_wraps_new_tools_and_requires_session():
-    policy = make_policy()
+    policy = make_policy(require_session=True)
     agent = dspy.ReAct(QA, tools=[])
 
     Patch(agent, tools=echo, policy=policy)
