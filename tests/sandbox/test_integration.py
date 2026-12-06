@@ -162,6 +162,9 @@ def test_browser_inside_real_microvm(tmp_path):
             Browser(),
             sandbox=cached if cached is not None else IMAGE,
             path=workspace,
+            # A restored handle keeps its own network; skip the default worker
+            # isolation there. Image-created guests opt into public egress.
+            network=None if cached is not None else True,
             name=f"dspy-browser-{os.getpid()}",
         )
         by_name = {tool.name: tool for tool in tools}
