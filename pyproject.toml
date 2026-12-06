@@ -127,7 +127,9 @@ test-cov = "sh -c 'PYTEST_XDIST_AUTO_NUM_WORKERS=$(( ($(getconf _NPROCESSORS_ONL
 # Starts a real microVM. Set DSPY_AGENT_TOOLS_SANDBOX_IMAGE to override the
 # default mirror.gcr.io/library/python:3.13-slim image (public, no login).
 test-integration = "sh -c 'DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integration.py -v $@' --"
-# Installs Chromium/ffmpeg in the guest and opens a page: slow, network-heavy.
+# Installs Chromium/ffmpeg and opens a page. The first run captures a
+# microsandbox snapshot; later runs restore it instead of reinstalling
+# (DSPY_AGENT_TOOLS_SANDBOX_BROWSER_SNAPSHOT=0 disables the cache).
 test-integration-browser = "sh -c 'DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 DSPY_AGENT_TOOLS_SANDBOX_BROWSER=1 uv run pytest tests/sandbox/test_integration.py::test_browser_inside_real_microvm -v $@' --"
 # Requires a working Docker daemon; builds and loads a local image.
 test-integration-docker = "sh -c 'DSPY_AGENT_TOOLS_SANDBOX_DOCKER=1 uv run pytest tests/sandbox/test_integration.py::test_dockerfile_is_built_and_used -v $@' --"
