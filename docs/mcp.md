@@ -102,6 +102,7 @@ Validation is strict:
 | `name_prefix` | `""` | Prepended to every tool name. |
 | `result_mode` | `"text"` | `"text"` flattens MCP text content to strings; `"structured"` returns the server's `structuredContent` when it provides it. |
 | `retry_timeout` | `30` | Seconds to replay a read-only tool while it answers with an error payload; `0` disables the replay. |
+| `policy` | `None` | A `Policy` protecting every advertised tool; the live MCP session and catalog entries are retained. |
 
 ### Remote transports
 
@@ -158,6 +159,25 @@ catalog = Toolbox(MCP(url="https://example.com/mcp"), mode="search")
 
 `MCPTools.entries` keeps the exact `CatalogEntry` metadata, including the
 server's JSON input schema, for `Toolbox`.
+
+## Policy enforcement
+
+Pass a `Policy` to protect every advertised tool:
+
+```python
+from dspy_agent_tools import MCP, Policy, Toolbox
+
+policy = Policy.from_directory("./policies")
+tools = MCP(url="https://example.com/mcp", policy=policy)
+
+# Progressive discovery protects the resolved leaf.
+catalog = Toolbox(MCP(url="https://example.com/mcp"), mode="search", policy=policy)
+```
+
+`policy.wrap(MCP(...))` also returns an `MCPTools` list sharing the live
+session and exact catalog metadata. MCP tools keep their sync and async call
+paths. The catalog is fixed at connection time; reconnect and re-wrap to pick
+up newly advertised tools. See [docs/policy.md](policy.md).
 
 ## Startup retries
 

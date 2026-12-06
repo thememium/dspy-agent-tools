@@ -104,6 +104,33 @@ Patch(
 | `drop` | `()` | Tools to remove, by name, tool, or function. Unknown names warn and are ignored, so a conditional drop stays idempotent; a name in both `tools` and `drop`, or an internal tool such as ReAct's `finish`, raises `ValueError`. |
 | `guide` | `None` | Your text, placed before the family sections. Use it for project rules no tool family knows. Omitted, the agent keeps its last guide; `guide=""` clears it. |
 | `describe` | `True` | Inject the family sections. `False` appends tools (and `guide`) only. |
+| `policy` | `None` | A `Policy` protecting every tool the agent holds. Later patches reuse it automatically; `policy=False` stops applying it to future additions. |
+
+Policy enforcement is separate from prompt guidance:
+
+```python
+from dspy_agent_tools import Patch, Policy, read_file
+
+policy = Policy.from_directory("./policies")
+Patch(agent, tools=read_file, policy=policy)
+Patch(agent, tools=bash_exec)          # read_file's policy is reused
+Patch(agent, tools=new_tool, policy=False)  # stop applying it to additions
+
+with policy.session("run-1", principal="dev-42", resource="repo"):
+    result = agent(question="...")
+```
+
+`Patch` wraps every tool it keeps, so existing tools are covered too. The policy
+is remembered on the agent across later calls. A different policy on an already
+protected tool, a `Human(tool)` without a policy leaf, or a tool checkpointed
+before policy wrapping fails closed with `ValueError`; use
+`policy.require_human(tool)` for approval-then-authorization. A `Toolbox` source
+is rebuilt with the policy so discovery facades resolve to protected leaves
+rather than authorizing the facade twice. Passing `policy=False` clears the
+remembered policy for future additions; tools already wrapped stay wrapped.
+
+`guide` is prompt text, not enforcement. It cannot authorize or deny a call;
+use `policy=` and a trusted session for that.
 
 Removing a tool removes its section too, since the region is recomputed from
 the tools that remain:

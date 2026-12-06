@@ -20,6 +20,22 @@
 
 ### 🚀 Enhancements
 
+- **policy**: add `Policy`, a provider-neutral runtime authorization wrapper
+  for sync and async tools and `Toolbox` catalogs, with trusted sessions,
+  Dogwood enforcement, enforce/log-only modes, structured denials, and JSONL
+  audit events.
+- **durable**: bind `Policy` sessions to workflow ids, checkpoint policy
+  requests/decisions, replay request history on recovery, and fail closed on
+  policy, mode, backend, or scope changes.
+- **durable**: add `Policy.require_human()` / approval-then-authorization
+  composition and host-only `Policy.observe_event()` evidence submission.
+- **patch**: add `policy=` so rebuilt agents keep every tool protected across
+  later patches, with Toolbox leaves, Human ordering, Durable re-instrumentation,
+  and `policy=False` rollback for future additions.
+- **mcp**: add `MCP(..., policy=...)` and session-preserving
+  `policy.wrap(MCPTools)` protection, with `Toolbox` leaf authorization for
+  progressive MCP discovery.
+
 - **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
 - **durable**: adopt an existing process-wide DBOS runtime instead of
 - **durable**: make `schedule()` idempotent across restarts with

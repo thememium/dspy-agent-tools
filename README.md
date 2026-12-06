@@ -24,6 +24,7 @@
     <li><a href="#about">About</a></li>
     <li><a href="#quick-start">Quick Start</a></li>
     <li><a href="#durable-execution">Durable Execution</a></li>
+    <li><a href="#policy-enforcement">Policy Enforcement</a></li>
     <li><a href="#usage">Usage</a></li>
     <li><a href="#tool-reference">Tool Reference</a></li>
     <li><a href="#development">Development</a></li>
@@ -53,6 +54,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
 - **Toolbox** — mix MCP servers, tools, and functions; optional progressive discovery.
 - **Durable** (optional) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
+- **Policy** (optional) — load Dogwood policy files and enforce them before tools execute, with trusted sessions, shadow mode, audit events, and a provider-neutral backend protocol. See [docs/policy.md](docs/policy.md).
 
 Tools are just Python functions, exactly as
 [DSPy's docs describe](https://dspy.ai/current/getting-started/react-and-tools/#tools-are-just-python-functions):
@@ -125,7 +127,74 @@ See [docs/durable.md](docs/durable.md) for configuration, captured inputs and
 outputs, the workflow and step decorators, human approvals, workers, queues,
 schedules, run control, and what is and is not checkpointed.
 
-To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, and MCP):
+<a name="policy-enforcement"></a>
+
+`Policy` loads Dogwood (`.dw`) policy files and authorizes the exact tool call
+before it executes. Wrapping preserves signatures, defaults, docstrings, and
+`dspy.Tool` schemas; sync and async tools work unchanged.
+
+```bash
+uv add "dspy-agent-tools[policy]"
+```
+
+```python
+import dspy
+from dspy_agent_tools import Policy, Toolbox, edit_file, read_file
+
+policy = Policy.from_directory("./policies")
+tools = Toolbox([read_file, edit_file], mode="code", policy=policy)
+
+with policy.session("conversation-1", principal="developer-42", resource="workspace-7"):
+    agent = dspy.RLM("task -> answer", tools=tools)
+    agent(task="Refactor the authentication service")
+```
+
+`on_denied="return"` returns a structured observation instead of raising.
+`mode="log_only"` records `would_have_denied` and lets the call proceed while
+you review a rollout. The default is `mode="enforce"`. Backend failures fail
+closed. Pass `audit="./policy-audit.jsonl"` for policy-grade JSONL events.
+
+Policy integrates with durable execution and human approval:
+
+```python
+from dspy_agent_tools import Durable, Policy, Toolbox, delete_file
+
+policy = Policy.from_directory("./policies")
+approved = policy.require_human(delete_file, message="Delete the workspace?")
+agent = Durable(
+    dspy.RLM("task -> answer", tools=Toolbox([approved], policy=policy)),
+    name="operator",
+    policy=policy,
+    policy_principal="developer-42",
+    policy_resource="workspace-7",
+)
+```
+
+The durable session id is the stable workflow id. Policy tool steps checkpoint
+their request, decision, and outcome evidence; recovery replays completed
+requests into a fresh backend, verifies the recorded decision, and fails closed
+on policy, mode, backend, or scope changes. Approval always happens before
+authorization. The backend protocol is independent of Dogwood: pass a backend
+object or publish a `dspy_agent_tools.policy.backends` entry point to add
+another engine without changing tool code. See [docs/policy.md](docs/policy.md)
+for sessions, bundle manifests, Durable/Human details, Dogwood caveats, audit
+behavior, concurrency, and a provider example.
+
+MCP servers can be protected at connection time or at discovery:
+
+```python
+from dspy_agent_tools import MCP, Policy, Toolbox
+
+policy = Policy.from_directory("./policies")
+files = MCP(command="npx", args=["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], policy=policy)
+catalog = Toolbox(MCP(url="https://example.com/mcp"), mode="search", policy=policy)
+```
+
+`policy.wrap(MCP(...))` preserves the live session and exact MCP catalog
+entries. Newly advertised server tools require a new connection; unknown names
+resolved through `Toolbox` are denied.
+
+To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, MCP, and policy enforcement):
 
 ```bash
 uv add 'dspy-agent-tools[all]'
@@ -359,7 +428,7 @@ existing agent](#patching-an-existing-agent) to add them to a built agent.
 
 ### Patching an existing agent
 
-`Patch(agent, tools=..., guide=None, drop=..., describe=True)` extends an agent
+`Patch(agent, tools=..., guide=None, drop=..., describe=True, policy=None)` extends an agent
 that was already built: it adds the tools, removes the ones you revoke, and
 rewrites one policy section per tool family in the instructions. It returns the
 same agent, so it chains, and it works for `dspy.ReAct`, `dspy.ReActV2`, and
@@ -396,6 +465,7 @@ URL-reading tools the agent actually has.
 | `drop` | `()` | Tools to remove, by name, tool, or function. Unknown names warn and are ignored; a name in both `tools` and `drop`, or an internal tool (ReAct's `finish`, ReActV2's `submit`), raises `ValueError`. Dropping a tool removes its section too. |
 | `guide` | `None` | Your own policy, placed before the family sections. Omitted, the agent keeps its last guide; `guide=""` clears it. |
 | `describe` | `True` | Inject the family sections. `False` appends tools and `guide` only. |
+| `policy` | `None` | Protect every tool the agent holds; later patches reuse it. `policy=False` stops applying it to future additions. |
 
 Everything Patch adds lives in one delimited region and is recomputed on every
 call, so repeated patching converges instead of growing the prompt:
@@ -416,6 +486,13 @@ Never commit.
   skipped, so hand-written policy wins; source sections such as the skill
   catalog are always injected.
 - Your own text outside the region is never touched.
+
+`Patch(..., policy=policy)` is runtime enforcement, not guidance: it wraps every
+kept tool, remembers the policy for later patches, rebuilds `Toolbox` sources so
+leaves are protected, and rejects unsafe combinations such as `Human(tool)`
+without a protected leaf or a tool checkpointed before policy wrapping. Use
+`policy=False` to stop applying it to future additions. `guide=` remains prompt
+text only.
 
 Patching twice with the same arguments changes nothing: the same function is one
 tool whether it arrives as a function or a `dspy.Tool`. Two other edges matter:

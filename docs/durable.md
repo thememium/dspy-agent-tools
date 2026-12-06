@@ -261,6 +261,43 @@ shell = Durable.tool(
 Python calls: inside a workflow they persist; outside one they prompt the
 terminal when it is interactive, and raise `HumanInputRequired` otherwise.
 
+## Policy enforcement
+
+`Policy` can be bound to the workflow so every tool call runs inside one
+trusted, temporally ordered session:
+
+```python
+from dspy_agent_tools import Durable, Policy, Toolbox, read_file
+
+policy = Policy.from_directory("./policies")
+agent = Durable(
+    dspy.RLM("task -> answer", tools=Toolbox([read_file], policy=policy)),
+    name="coder",
+    policy=policy,
+    policy_principal="developer-42",
+    policy_resource="workspace-7",
+    tenant="tenant-a",
+)
+```
+
+The session id is the workflow id, which is stable across recovery. Policy tool
+steps checkpoint their request, decision, and outcome evidence; on replay the
+request is re-submitted into a fresh backend to rebuild request-only history,
+then the recorded decision is verified. Policy hash, mode, backend, or scope
+changes fail closed. Backends must advertise `replayable`; Dogwood does.
+
+Use `policy.require_human(tool)` (or `Human(policy.wrap(tool))`) so approval
+happens before authorization and remains a workflow-body wait:
+
+```python
+approved = policy.require_human(read_file, message="Read the secrets file?")
+agent = Durable(dspy.RLM("task -> answer", tools=[approved]), policy=policy, ...)
+```
+
+See [Policy enforcement](policy.md#durable-execution) for identity requirements,
+unsafe-ordering errors, approval evidence (`policy.observe_event`), and
+recovery semantics.
+
 ## Workers, queues, and schedules
 
 ```python
