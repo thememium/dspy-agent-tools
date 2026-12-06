@@ -152,6 +152,11 @@ class Policy:
     other source forms. Wrapped tools are available as ``policy.tools`` and
     through iteration, so the policy itself can be passed as ``tools=policy``.
 
+    Trusted identity is optional on the constructor: ``session=`` accepts a
+    session id or ``PolicyScope``, with ``session_principal=``,
+    ``session_resource=``, and ``tenant_id=`` filling in the scope; ``scope=``
+    and ``default_scope=`` accept the scope object directly.
+
     A ``Policy`` is reusable across sessions. The backend is validated once at
     construction; each trusted :meth:`session` opens an isolated stateful
     backend session. Wrapping is provider-neutral: swap ``backend=`` to change
@@ -173,6 +178,11 @@ class Policy:
         event_schema: str | Path | None = None,
         require_manifest: bool = False,
         tools: Any = (),
+        session: str | PolicyScope | None = None,
+        session_id: str | None = None,
+        session_principal: str | None = None,
+        session_resource: str | None = None,
+        tenant_id: str | None = None,
         scope: PolicyScope | None = None,
         backend: Any = "dogwood",
         backend_options: Mapping[str, Any] | None = None,
@@ -195,6 +205,62 @@ class Policy:
         if on_denied not in _ON_DENIED:
             raise PolicyConfigurationError(
                 f"unknown on_denied {on_denied!r}: expected 'raise' or 'return'"
+            )
+        if isinstance(session, PolicyScope):
+            if any(
+                value is not None
+                for value in (
+                    session_id,
+                    session_principal,
+                    session_resource,
+                    tenant_id,
+                )
+            ):
+                raise PolicyConfigurationError(
+                    "session=PolicyScope cannot be combined with identity arguments"
+                )
+            if scope is not None:
+                raise PolicyConfigurationError("pass session= or scope=, not both")
+            scope = session
+            session = None
+        if session is not None and not isinstance(session, str):
+            raise PolicyConfigurationError(
+                "session must be a session id or PolicyScope"
+            )
+        if session is not None and session_id is not None and session != session_id:
+            raise PolicyConfigurationError("session= and session_id= disagree")
+        if (
+            session is not None
+            or session_id is not None
+            or session_principal is not None
+            or session_resource is not None
+            or tenant_id is not None
+        ):
+            if scope is not None:
+                raise PolicyConfigurationError("pass session= or scope=, not both")
+            if (
+                session_principal is not None
+                and isinstance(principal, str)
+                and principal != session_principal
+            ):
+                raise PolicyConfigurationError(
+                    "principal= and session_principal= disagree"
+                )
+            if (
+                session_resource is not None
+                and isinstance(resource, str)
+                and resource != session_resource
+            ):
+                raise PolicyConfigurationError(
+                    "resource= and session_resource= disagree"
+                )
+            scope = PolicyScope(
+                session if isinstance(session, str) else (session_id or "default"),
+                session_principal
+                or (principal if isinstance(principal, str) else "local"),
+                session_resource
+                or (resource if isinstance(resource, str) else "local"),
+                tenant_id,
             )
         if scope is not None:
             if default_scope is not _LOCAL_SCOPE:
