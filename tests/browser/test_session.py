@@ -328,9 +328,8 @@ def test_session_pickle_round_trip_resets_runtime_state(fake_chrome):
         assert isinstance(restored._lock, type(threading.RLock()))
         assert isinstance(restored._watch, browser_session.watch._PageWatch)
 
-        assert restored.browser("navigate", value="https://restored.example")[
-            "status"
-        ] == ("ok")
+        result = restored.browser("navigate", value="https://restored.example")
+        assert result["status"] == "ok"
         assert len(fake_chrome.instances) == 2
         BrowserSession.close(restored)
     finally:
