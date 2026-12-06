@@ -294,6 +294,7 @@ class Sandbox(Toolbox):
         setup: Sequence[str] = (),
         install_package: bool = True,
         install_dependencies: bool = True,
+        ephemeral: bool = True,
         setup_timeout: float = _DEFAULT_SETUP_TIMEOUT,
         timeout: float | None = None,
         rewrite_paths: bool = True,
@@ -316,15 +317,18 @@ class Sandbox(Toolbox):
         self._setup = tuple(setup)
         self._install_package = bool(install_package)
         self._install_dependencies = bool(install_dependencies)
+        self._ephemeral = bool(ephemeral)
         self._setup_timeout = setup_timeout
         self._timeout = timeout
         self._rewrite_paths = rewrite_paths
         self._options = dict(sandbox_options or {})
-        for reserved in ("image", "volumes"):
+        for reserved in ("image", "volumes", "ephemeral"):
             if reserved in self._options:
                 raise ValueError(
                     f"Pass {reserved!r} to Sandbox directly, not sandbox_options."
                 )
+        self._options.setdefault("ephemeral", self._ephemeral)
+        self._options.setdefault("workdir", self._workspace)
 
         self._handle: Any = None
         self._owned = False
@@ -591,23 +595,14 @@ class Sandbox(Toolbox):
     async def _stop_owned(self) -> None:
         if not self._owned or self._handle is None:
             return
-        handle, name = self._handle, self._name
+        handle = self._handle
         self._handle = None
         self._prepared = False
         self._guest_paths = []
         self._python = self._python_request
-        try:
-            await handle.stop()
-        finally:
-            try:
-                from microsandbox import Sandbox as Microsandbox
-            except ImportError:  # pragma: no cover - handle implies the install
-                return
-            if name is not None:
-                try:
-                    await Microsandbox.remove(name)
-                except Exception:  # noqa: BLE001  # pragma: no cover
-                    return
+        # The SDK's destroy() stops and removes this exact run, so it cannot
+        # delete a same-name replacement.
+        await handle.destroy()
 
     def __enter__(self) -> Self:
         return self

@@ -100,6 +100,7 @@ class FakeSandbox:
         self.pip_calls: list[list[str]] = []
         self.events: list[tuple] = []
         self.stopped = False
+        self.destroyed = False
         self.drop_response = drop_response
         self.corrupt_response = corrupt_response
         self.exec_error = exec_error
@@ -199,6 +200,10 @@ class FakeSandbox:
     async def stop(self) -> None:
         self.stopped = True
 
+    async def destroy(self) -> None:
+        self.destroyed = True
+        self.stopped = True
+
 
 class FakeVolume:
     def __init__(self, host: str, readonly: bool) -> None:
@@ -212,7 +217,6 @@ class FakeVolume:
 
 class FakeMicrosandbox:
     created: ClassVar[list[dict]] = []
-    removed: ClassVar[list[str]] = []
 
     @classmethod
     async def create(cls, name: str, **kwargs) -> FakeSandbox:
@@ -220,15 +224,10 @@ class FakeMicrosandbox:
         cls.created.append({"name": name, **kwargs, "handle": handle})
         return handle
 
-    @classmethod
-    async def remove(cls, name: str) -> None:
-        cls.removed.append(name)
-
 
 @pytest.fixture
 def fake_msb(monkeypatch, tmp_path):
     FakeMicrosandbox.created = []
-    FakeMicrosandbox.removed = []
     module = types.ModuleType("microsandbox")
     fake_module = cast(Any, module)
     fake_module.Sandbox = FakeMicrosandbox
@@ -403,6 +402,8 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     assert created["name"] == "worker"
     assert created["image"] == "python:3.13"
     assert created["cpus"] == 2
+    assert created["ephemeral"] is True
+    assert created["workdir"] == "/workspace"
     volumes = created["volumes"]
     assert set(volumes) == {"/workspace", "/workspace/cache", "/data"}
     assert volumes["/workspace"].host == str(workspace.resolve())
@@ -411,8 +412,13 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     assert "timeout" not in created
 
     asyncio.run(tools.aclose())
-    assert created["handle"].stopped is True
-    assert fake_msb.removed == ["worker"]
+    assert created["handle"].destroyed is True
+
+
+def test_ephemeral_can_be_disabled(fake_msb, tmp_path):
+    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path, ephemeral=False)
+    assert tools[0](a=1, b=2) == 3
+    assert fake_msb.created[-1]["ephemeral"] is False
 
 
 def test_sync_close_stops_owned_sandbox(fake_msb, tmp_path):
@@ -421,7 +427,7 @@ def test_sync_close_stops_owned_sandbox(fake_msb, tmp_path):
     handle = fake_msb.created[-1]["handle"]
 
     tools.close()
-    assert handle.stopped is True
+    assert handle.destroyed is True
     tools.close()  # second close is a no-op
 
     assert fake_msb.created[-1]["name"].startswith("dspy-sandbox-")
@@ -435,7 +441,7 @@ def test_close_inside_running_loop_schedules_stop(fake_msb, tmp_path):
         tools.close()
         assert tools._close_task is not None
         await tools._close_task
-        assert handle.stopped is True
+        assert handle.destroyed is True
 
     asyncio.run(scenario())
 
@@ -445,7 +451,7 @@ def test_async_context_manager_stops_owned_sandbox(fake_msb, tmp_path):
         async with Sandbox([add], sandbox="python:3.13", path=tmp_path) as tools:
             assert await tools[0].acall(a=2, b=2) == 4
         handle = fake_msb.created[-1]["handle"]
-        assert handle.stopped is True
+        assert handle.destroyed is True
 
     asyncio.run(scenario())
 
@@ -457,7 +463,7 @@ def test_supplied_handle_is_never_stopped(tmp_path):
     asyncio.run(tools.aclose())
     tools.close()
 
-    assert handle.stopped is False
+    assert handle.destroyed is False
 
 
 def test_live_handle_rejects_mounts(tmp_path):
@@ -507,6 +513,13 @@ def test_workspace_and_path_validation(tmp_path):
             sandbox="python:3.13",
             path=tmp_path,
             sandbox_options={"volumes": {}},
+        )
+    with pytest.raises(ValueError, match="Pass 'ephemeral'"):
+        Sandbox(
+            [add],
+            sandbox="python:3.13",
+            path=tmp_path,
+            sandbox_options={"ephemeral": True},
         )
 
 
