@@ -93,3 +93,18 @@ def test_queued_worker_executes(tmp_path: Path):
     result = _run("queue_app.py", "run", tmp_path, app)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines()[-1] == "42"
+
+
+def test_policy_history_is_reconstructed_during_replay(tmp_path: Path):
+    app = f"policy-{uuid.uuid4().hex[:10]}"
+    first = _run("policy_recovery_app.py", "first", tmp_path, app)
+    assert first.returncode == 17, first.stderr
+
+    recovered = _run("policy_recovery_app.py", "recover", tmp_path, app)
+    assert recovered.returncode == 0, recovered.stderr
+    assert "denied" in recovered.stdout
+
+    calls = _lines(tmp_path / "calls.txt")
+    assert calls.count("first") == 1
+    assert calls.count("crash") == 2
+    assert calls.count("final") == 0
