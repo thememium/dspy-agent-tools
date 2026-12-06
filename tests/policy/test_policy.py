@@ -839,7 +839,68 @@ def test_constructor_accepts_session_identity():
     )
 
 
-def test_constructor_accepts_policy_session():
+def test_open_session_reuses_one_backend_across_policies():
+    source_backend = FakeBackend()
+    source = make_policy(source_backend, default_scope=None)
+    session = source.open_session(
+        "conversation-1", principal="developer-42", resource="workspace-7"
+    )
+    try:
+        first = Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session=session,
+            tools=[lambda: 1],
+        )
+        second = Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session=session,
+            tools=[lambda: 2],
+        )
+
+        assert first.tools[0]() == 1
+        assert second.tools[0]() == 2
+        assert len(source_backend.sessions) == 1
+        assert len(source_backend.sessions[0].requests) == 2
+        first.close()
+        assert second.tools[0]() == 2
+    finally:
+        source.close_session(session)
+
+    assert session._closed
+    with pytest.raises(PolicySessionError, match="closed"):
+        second.tools[0]()
+
+
+def test_open_session_release_and_validation():
+    source_backend = FakeBackend()
+    source = make_policy(source_backend, default_scope=None)
+    session = source.open_session("run-1", principal="dev", resource="repo")
+    session.release()
+    assert session._closed
+    assert source.status()["sessions"] == []
+
+    with pytest.raises(PolicyConfigurationError, match="requires resource"):
+        source.open_session("run-2", principal="dev")
+    with pytest.raises(PolicyConfigurationError):
+        source.open_session(" ", principal="dev", resource="repo")
+    with pytest.raises(PolicyConfigurationError, match="requires a PolicySession"):
+        source.close_session(object())  # ty: ignore[invalid-argument-type]
+
+    local = make_policy(FakeBackend())
+    local_session = local.open_session("run-3", principal="dev")
+    assert local_session.scope.resource == "local"
+    local.close_session(local_session)
+
+    other = make_policy(FakeBackend(), default_scope=None)
+    other_session = other.open_session("other", principal="dev", resource="repo")
+    with pytest.raises(PolicyConfigurationError, match="different Policy"):
+        source.close_session(other_session)
+    other.close_session(other_session)
+
+
+def test_constructor_accepts_policy_session_and_reuses_backend():
     source_backend = FakeBackend()
     source = make_policy(source_backend, default_scope=None)
     with source.session(
@@ -853,8 +914,15 @@ def test_constructor_accepts_policy_session():
             tools=[lambda: 1],
         )
 
-    assert policy.tools[0]() == 1
-    assert backend.sessions[0].requests[0].scope == session.scope
+        assert policy.tools[0]() == 1
+        assert policy.tools[0]() == 1
+        assert backend.sessions == []
+        assert source_backend.sessions[0].requests[0].scope == session.scope
+        assert len(source_backend.sessions[0].requests) == 2
+        policy.close()
+        assert not session._closed
+        with pytest.raises(PolicySessionError, match="closed"):
+            policy.tools[0]()
 
     with pytest.raises(PolicyConfigurationError, match="PolicySession"):
         Policy(
