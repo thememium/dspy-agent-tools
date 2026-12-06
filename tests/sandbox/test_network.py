@@ -3,14 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from microsandbox import (
-    DnsConfig,
-    Network,
-    NetworkProfile,
-    OutboundProxy,
-    TlsConfig,
-)
-from microsandbox.types import DnsConfig as DnsConfigType
+from microsandbox import Network, NetworkProfile, OutboundProxy, TlsConfig
+from microsandbox.types import DnsConfig
 
 from dspy_agent_tools import Sandbox
 from dspy_agent_tools.sandbox import SandboxError
@@ -130,7 +124,7 @@ def test_network_mapping_accepts_dns_tls_proxy_and_policy_fields():
     assert isinstance(network, Network)
     assert network.policy is not None
     assert network.deny_domains == ("ads.example.com",)
-    assert isinstance(network.dns, DnsConfigType)
+    assert isinstance(network.dns, DnsConfig)
     assert network.dns.nameservers == ("1.1.1.1",)
     assert network.dns.query_timeout_ms == 3000
     assert isinstance(network.tls, TlsConfig)
@@ -152,6 +146,7 @@ def test_network_mapping_accepts_instances_and_proxy_credentials():
         NetworkProfile,
     )
 
+    assert network is not None
     assert network.dns is dns
     assert network.tls is tls
     assert options["proxy"] is proxy
@@ -172,6 +167,53 @@ def test_network_mapping_accepts_instances_and_proxy_credentials():
     assert credential_options["proxy"].password is not None
 
 
+def test_network_mapping_reaches_create_options(monkeypatch, tmp_path):
+    import microsandbox
+
+    created: dict[str, object] = {}
+
+    async def create(name: str, **kwargs: object) -> FakeSandbox:
+        created.update(kwargs)
+        return FakeSandbox(tmp_path)
+
+    monkeypatch.setattr(microsandbox.Sandbox, "create", staticmethod(create))
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        network={
+            "profile": "public",
+            "proxy": "socks5://127.0.0.1:1080",
+            "intercept_tls": True,
+        },
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    assert isinstance(created["network"], Network)
+    assert isinstance(created["proxy"], OutboundProxy)
+    assert created["proxy"].protocol == "socks5"
+    assert created["intercept_tls"] is True
+
+
+def test_network_mapping_conflicts_with_sandbox_options(monkeypatch, tmp_path):
+    import microsandbox
+
+    async def create(name: str, **kwargs: object) -> FakeSandbox:
+        return FakeSandbox(tmp_path)
+
+    monkeypatch.setattr(microsandbox.Sandbox, "create", staticmethod(create))
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        network={"proxy": "socks5://127.0.0.1:1080"},
+        sandbox_options={"proxy": OutboundProxy.socks5("127.0.0.1:1081")},
+    )
+
+    with pytest.raises(ValueError, match="not both"):
+        tools[0](a=1, b=2)
+
+
 def test_network_mapping_rejects_unknown_keys():
     with pytest.raises(ValueError, match="Unknown Sandbox network"):
         _network_option({"dnsx": {}}, Network, NetworkProfile)
@@ -185,4 +227,3 @@ def test_network_mapping_rejects_unknown_keys():
             Network,
             NetworkProfile,
         )
-
