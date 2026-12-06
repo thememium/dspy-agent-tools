@@ -1,16 +1,24 @@
 # Changelog
 
-## v0.1.19 (2026-11-28)
+## v0.1.20 (2026-12-06)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.19...v0.1.20)
+
+### 🏡 Chore
+
+- **files**: add tree‑sitter dependency and compatibility layer ([074ab9f](https://github.com/thememium/dspy-agent-tools/commit/074ab9f875fa0bb82f414bbb050d95b2edc392d5))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
+## v0.1.19 (2026-12-06)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.18...v0.1.19)
 
-### 🚀 Enhancements
+### 🏡 Chore
 
-- **durable**: add tool and agent wrapper (#20) ([d32631d](https://github.com/thememium/dspy-agent-tools/commit/d32631d04c4b9f30ee831e84058e28eaa35fd074))
-
-### 🩹 Fixes
-
-- file edit line number (#19) ([1901b40](https://github.com/thememium/dspy-agent-tools/commit/1901b403a05b1d2f1272aa0f5472e052e732ee6b))
+- **files**: add tree‑sitter dependency and compatibility layer ([074ab9f](https://github.com/thememium/dspy-agent-tools/commit/074ab9f875fa0bb82f414bbb050d95b2edc392d5))
 
 ### Contributors
 

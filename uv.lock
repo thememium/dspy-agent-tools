@@ -758,7 +758,7 @@ wheels = [
 
 [[package]]
 name = "dspy-agent-tools"
-version = "0.1.19"
+version = "0.1.20"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -768,6 +768,7 @@ dependencies = [
     { name = "plumbum" },
     { name = "pyyaml" },
     { name = "rgapi" },
+    { name = "tree-sitter" },
     { name = "tree-sitter-language-pack" },
 ]
 
@@ -853,6 +854,7 @@ requires-dist = [
     { name = "pydoll-python", marker = "extra == 'browser'", specifier = ">=3.0.1" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rgapi", specifier = ">=0.2.3" },
+    { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-language-pack", specifier = ">=1.22.1" },
 ]
 provides-extras = ["browser", "dbos", "ffmpeg", "mcp", "sandbox", "all"]
