@@ -163,6 +163,15 @@ class PolicySession:
         finally:
             lock.release()
 
+    def release(self) -> None:
+        """Release this session from the policy that opened it."""
+        policy = self.policy
+        close_session = getattr(policy, "close_session", None)
+        if callable(close_session):
+            close_session(self)
+        else:  # pragma: no cover - defensive for custom PolicySession owners
+            self.close()
+
     def close(self) -> None:
         """Close the backend session once."""
         with self._state_lock:

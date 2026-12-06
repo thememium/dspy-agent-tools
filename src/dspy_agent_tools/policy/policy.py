@@ -153,10 +153,11 @@ class Policy:
     through iteration, so the policy itself can be passed as ``tools=policy``.
 
     Trusted identity is optional on the constructor: ``session=`` accepts a
-    session id, ``PolicyScope``, or ``PolicySession`` (whose trusted scope is
-    copied), with ``session_principal=``, ``session_resource=``, and
-    ``tenant_id=`` filling in the scope; ``scope=`` and ``default_scope=``
-    accept the scope object directly.
+    session id, ``PolicyScope``, or ``PolicySession``. A passed
+    ``PolicySession`` is pinned and reuses its backend state; this policy does
+    not close it. ``session_principal=``, ``session_resource=``, and
+    ``tenant_id=`` fill in a new scope; ``scope=`` and ``default_scope=`` accept
+    the scope object directly.
 
     A ``Policy`` is reusable across sessions. The backend is validated once at
     construction; each trusted :meth:`session` opens an isolated stateful
@@ -207,6 +208,7 @@ class Policy:
             raise PolicyConfigurationError(
                 f"unknown on_denied {on_denied!r}: expected 'raise' or 'return'"
             )
+        pinned_session: PolicySession | None = None
         if isinstance(session, PolicySession):
             if any(
                 value is not None
@@ -222,6 +224,7 @@ class Policy:
                 )
             if scope is not None:
                 raise PolicyConfigurationError("pass session= or scope=, not both")
+            pinned_session = session
             session = session.scope
         if isinstance(session, PolicyScope):
             if any(
@@ -322,6 +325,7 @@ class Policy:
         self._sessions: dict[tuple[str, str, str, str], _SessionEntry] = {}
         self._lock = threading.RLock()
         self._closed = False
+        self._pinned_session = pinned_session
         wrapped_tools = self.wrap(tools) if tools is not None else ()
         self._tools = (
             wrapped_tools
@@ -451,6 +455,48 @@ class Policy:
             _CURRENT.reset(token)
             self._release(session)
 
+    def open_session(
+        self,
+        session_id: str,
+        *,
+        principal: str,
+        resource: str | None = None,
+        tenant_id: str | None = None,
+    ) -> PolicySession:
+        """Open a session that stays open until ``close_session``/``release``.
+
+        Unlike :meth:`session`, this returns immediately and does not use a
+        ``with`` block. The returned session may be passed to several
+        ``Policy(..., session=session)`` instances; the owner policy remains
+        responsible for closing it.
+        """
+        self._ensure_open()
+        if resource is None:
+            if self._default_scope is None:
+                raise PolicyConfigurationError(
+                    "policy.open_session() requires resource= unless "
+                    "default_scope was configured"
+                )
+            resource = self._default_scope.resource
+        try:
+            scope = PolicyScope(
+                session_id=session_id,
+                principal=principal,
+                resource=resource,
+                tenant_id=tenant_id,
+            )
+        except ValueError as exc:
+            raise PolicyConfigurationError(str(exc)) from exc
+        return self._acquire(scope)
+
+    def close_session(self, session: PolicySession) -> None:
+        """Release a session opened by :meth:`open_session`."""
+        if not isinstance(session, PolicySession):
+            raise PolicyConfigurationError("close_session requires a PolicySession")
+        if session.policy is not self:
+            raise PolicyConfigurationError("session belongs to a different Policy")
+        self._release(session)
+
     def _acquire(self, scope: PolicyScope) -> PolicySession:
         key = scope.key()
         with self._lock:
@@ -505,6 +551,9 @@ class Policy:
             if session.policy is self:
                 session.ensure_healthy()
                 return session
+        if self._pinned_session is not None:
+            self._pinned_session.ensure_healthy()
+            return self._pinned_session
         if self._default_scope is not None:
             session = self._default_session()
             session.ensure_healthy()
@@ -1318,7 +1367,11 @@ class Policy:
         return {"closed": self._closed, "sessions": sessions}
 
     def close(self) -> None:
-        """Close every open backend session. Wrapped tools then fail closed."""
+        """Close every session opened by this policy.
+
+        A borrowed ``PolicySession`` passed to the constructor is not closed;
+        its owner remains responsible for its lifecycle.
+        """
         with self._lock:
             if self._closed:
                 return
