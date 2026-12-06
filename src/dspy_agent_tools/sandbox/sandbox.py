@@ -20,6 +20,7 @@ import logging
 import pickle
 import posixpath
 import re
+import shlex
 import sys
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -48,11 +49,76 @@ _DEFAULT_IMAGE = (
 _DEFAULT_WORKSPACE = "/workspace"
 _DEFAULT_PYTHON = "auto"
 _DEFAULT_SETUP_TIMEOUT = 600.0
+_WORKER_READY_TIMEOUT = 30.0
 _EXTRA_MODULES = (
     ("dspy_agent_tools.mcp", "mcp"),
     ("dspy_agent_tools.browser", "browser"),
     ("dspy_agent_tools.durable", "dbos"),
 )
+_FAMILY_MODULES = (
+    ("dspy_agent_tools.bash", "bash"),
+    ("dspy_agent_tools.browser", "browser"),
+)
+# Package-manager specific system packages per tool family.
+_SYSTEM_PACKAGES = {
+    "bash": {
+        "apt": (
+            "bash",
+            "ca-certificates",
+            "coreutils",
+            "curl",
+            "fd-find",
+            "findutils",
+            "grep",
+            "ripgrep",
+        ),
+        "apk": (
+            "bash",
+            "ca-certificates",
+            "coreutils",
+            "curl",
+            "fd",
+            "findutils",
+            "grep",
+            "ripgrep",
+        ),
+        "rpm": (
+            "bash",
+            "ca-certificates",
+            "coreutils",
+            "curl",
+            "fd-find",
+            "findutils",
+            "grep",
+            "ripgrep",
+        ),
+    },
+    "browser": {
+        "apt": ("chromium", "ffmpeg", "fonts-liberation"),
+        "apk": ("chromium", "ffmpeg", "font-liberation"),
+        "rpm": ("chromium", "ffmpeg", "liberation-fonts"),
+    },
+}
+_BROWSER_LINK = r"""
+set -e
+if [ -x /usr/bin/google-chrome ] || [ -x /usr/bin/google-chrome-stable ]; then
+  exit 0
+fi
+for name in chromium chromium-browser google-chrome-stable google-chrome; do
+  p=$(command -v "$name" 2>/dev/null) || continue
+  case "$p" in *snap*) continue;; esac
+  "$p" --version >/dev/null 2>&1 || continue
+  ln -sf "$p" /usr/bin/google-chrome
+  exit 0
+done
+exit 1
+"""
+_PLAYWRIGHT_LINK = r"""
+set -e
+chrome=$(find /root/.cache/ms-playwright /home -path '*/chrome-linux/chrome' -type f 2>/dev/null | head -n 1)
+[ -n "$chrome" ] || exit 1
+ln -sf "$chrome" /usr/bin/google-chrome
+"""
 _VERSION_PROBE = "import sys; print('%d.%d' % sys.version_info[:2])"
 _EXTRA_MARKER = re.compile(r"""extra\s*==\s*['"]([^'"]+)['"]""")
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
@@ -101,49 +167,75 @@ def _package_archive() -> bytes:
     return buffer.getvalue()
 
 
-# Runs inside the guest. argv[1] is the request pickle, argv[2] the response.
-# The result envelope is a plain dict so stdlib pickle can always read it back.
-_GUEST = r"""
+# The guest worker stays alive for the sandbox's lifetime so stateful tool
+# closures (browser sessions, caches) survive between calls. Requests and
+# responses are pickled files in a shared /tmp directory.
+_WORKER = r"""
 import asyncio
 import inspect
+import os
 import pickle
 import sys
+import time
 import traceback
 
-request_path, response_path = sys.argv[1], sys.argv[2]
-for path in reversed(sys.argv[3:]):
+root = sys.argv[1]
+for path in reversed(sys.argv[2:]):
     sys.path.insert(0, path)
 try:
     import cloudpickle
+except ImportError:  # pragma: no cover - the wrapper ships it
+    cloudpickle = pickle
 
-    with open(request_path, "rb") as stream:
-        func, args, kwargs = cloudpickle.load(stream)
-    value = func(*args, **kwargs)
-    if inspect.isawaitable(value):
-        value = asyncio.run(value)
-    payload = {"ok": True, "value": value}
-except BaseException as exc:
-    payload = {
-        "ok": False,
-        "error": f"{type(exc).__name__}: {exc}",
-        "traceback": traceback.format_exc(),
-    }
+os.makedirs(root, exist_ok=True)
+with open(os.path.join(root, ".ready"), "wb"):
+    pass
 
-try:
-    import cloudpickle
-
-    with open(response_path, "wb") as stream:
-        cloudpickle.dump(payload, stream)
-except BaseException:
-    with open(response_path, "wb") as stream:
-        pickle.dump(
-            {
+cache = {}
+while True:
+    try:
+        names = os.listdir(root)
+    except OSError:
+        names = []
+    for name in names:
+        if not name.endswith(".request.pkl"):
+            continue
+        path = os.path.join(root, name)
+        request_id = name[: -len(".request.pkl")]
+        try:
+            with open(path, "rb") as stream:
+                key, func, kwargs = cloudpickle.load(stream)
+            if func is not None:
+                cache[key] = func
+            value = cache[key](**kwargs)
+            if inspect.isawaitable(value):
+                value = asyncio.run(value)
+            payload = {"ok": True, "value": value}
+        except BaseException as exc:
+            payload = {
                 "ok": False,
-                "error": "tool result is not serializable",
+                "error": f"{type(exc).__name__}: {exc}",
                 "traceback": traceback.format_exc(),
-            },
-            stream,
-        )
+            }
+        response = os.path.join(root, request_id + ".response.pkl")
+        try:
+            with open(response, "wb") as stream:
+                cloudpickle.dump(payload, stream)
+        except BaseException:
+            with open(response, "wb") as stream:
+                pickle.dump(
+                    {
+                        "ok": False,
+                        "error": "tool result is not serializable",
+                        "traceback": traceback.format_exc(),
+                    },
+                    stream,
+                )
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    time.sleep(0.005)
 """
 
 
@@ -290,10 +382,12 @@ class Sandbox(Toolbox):
         python: str = _DEFAULT_PYTHON,
         allow_python_mismatch: bool = False,
         packages: Sequence[str] = (),
+        system_packages: Sequence[str] = (),
         extras: Sequence[str] = (),
         setup: Sequence[str] = (),
         install_package: bool = True,
         install_dependencies: bool = True,
+        install_system_dependencies: bool = True,
         ephemeral: bool = True,
         setup_timeout: float = _DEFAULT_SETUP_TIMEOUT,
         timeout: float | None = None,
@@ -313,10 +407,13 @@ class Sandbox(Toolbox):
         self._python = python
         self._allow_python_mismatch = bool(allow_python_mismatch)
         self._packages = tuple(packages)
+        self._system_packages = tuple(system_packages)
         self._extras = set(extras)
+        self._families: set[str] = set()
         self._setup = tuple(setup)
         self._install_package = bool(install_package)
         self._install_dependencies = bool(install_dependencies)
+        self._install_system_dependencies = bool(install_system_dependencies)
         self._ephemeral = bool(ephemeral)
         self._setup_timeout = setup_timeout
         self._timeout = timeout
@@ -337,6 +434,9 @@ class Sandbox(Toolbox):
         self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{token}.zip"
         self._package_path = f"/tmp/dspy-agent-tools-package-{token}.zip"
         self._guest_paths: list[str] = []
+        self._worker_root = ""
+        self._worker_job: Any = None
+        self._sent_tools: set[str] = set()
         self._prepared = False
         self._stop_requested = False
         self._close_task: asyncio.Task[None] | None = None
@@ -373,6 +473,9 @@ class Sandbox(Toolbox):
             for prefix, extra in _EXTRA_MODULES:
                 if module.startswith(prefix):
                     self._extras.add(extra)
+            for prefix, family in _FAMILY_MODULES:
+                if module.startswith(prefix):
+                    self._families.add(family)
         proxied = [_proxied(entry.tool, entry.name, self._invoke) for entry in entries]
         super().__init__(proxied, mode=mode, name_prefix="")
         self._sources.extend(sources)
@@ -434,11 +537,139 @@ class Sandbox(Toolbox):
                 self._guest_paths.append(self._package_path)
                 await handle.fs.write(self._package_path, _package_archive())
 
+            await self._install_system_packages(handle)
+
             packages = self._requirements() if self._install_dependencies else []
             packages.extend(self._packages)
+            if "browser" in self._families:
+                packages.append(_pin_requirement("imageio-ffmpeg"))
             if packages:
                 await self._pip_install(handle, packages)
+            if "browser" in self._families:
+                await self._ensure_browser(handle)
+            self._worker_root = f"/tmp/dspy-agent-tools-worker-{uuid4().hex}"
+            await handle.fs.mkdir(self._worker_root)
+            try:
+                self._worker_job = await handle.exec_detached(
+                    self._python,
+                    ["-c", _WORKER, self._worker_root, *self._guest_paths],
+                    cwd=self._workspace,
+                    env={"DSPY_AGENT_TOOLS_SANDBOX": "1"},
+                )
+            except Exception as exc:
+                raise SandboxError(
+                    f"Could not start the sandbox worker: {exc}"
+                ) from exc
+            await self._wait_worker_ready(handle)
+            self._sent_tools = set()
             self._prepared = True
+
+    async def _wait_worker_ready(self, handle: Any) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _WORKER_READY_TIMEOUT
+        ready = f"{self._worker_root}/.ready"
+        while loop.time() < deadline:
+            try:
+                await handle.fs.read(ready)
+                return
+            except Exception:  # noqa: BLE001 - not written yet
+                await asyncio.sleep(0.05)
+        raise SandboxError(
+            "Sandbox worker did not start"
+            + self._worker_logs_suffix(await self._worker_logs())
+        )
+
+    async def _worker_logs(self) -> str:
+        try:
+            entries = await self._worker_job.logs(tail=20)
+        except Exception:  # noqa: BLE001 - diagnostics are best-effort
+            return ""
+        return "\n".join(
+            entry.data.decode(errors="replace")
+            for entry in entries
+            if getattr(entry, "data", b"")
+        ).strip()
+
+    @staticmethod
+    def _worker_logs_suffix(logs: str) -> str:
+        return f":\n{logs}" if logs else ""
+
+    async def _install_system_packages(self, handle: Any) -> None:
+        """Install family-specific system packages with the guest's manager."""
+        apt = set(self._system_packages)
+        apk = set(self._system_packages)
+        rpm = set(self._system_packages)
+        if self._install_system_dependencies:
+            for family in self._families:
+                spec = _SYSTEM_PACKAGES.get(family, {})
+                apt.update(spec.get("apt", ()))
+                apk.update(spec.get("apk", ()))
+                rpm.update(spec.get("rpm", ()))
+        blocks = [
+            (
+                "apt-get",
+                apt,
+                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends",
+            ),
+            ("apk", apk, "apk add --no-cache"),
+            ("dnf", rpm, "dnf install -y"),
+            ("microdnf", rpm, "microdnf install -y"),
+            ("yum", rpm, "yum install -y"),
+        ]
+        commands: list[str] = []
+        for manager, packages, install in blocks:
+            if not packages:
+                continue
+            quoted = " ".join(shlex.quote(name) for name in sorted(packages))
+            commands.append(
+                f"if command -v {manager} >/dev/null 2>&1; then\n"
+                f"  {install} {quoted}\n"
+                f"  exit 0\n"
+                f"fi"
+            )
+        if not commands:
+            return
+        script = (
+            "set -e\n"
+            + "\n".join(commands)
+            + (
+                '\necho "No supported package manager (apt-get, apk, dnf, microdnf, yum)" >&2\nexit 127'
+            )
+        )
+        output = await handle.shell(
+            script, cwd=self._workspace, timeout=self._setup_timeout
+        )
+        if output.exit_code != 0:
+            detail = (output.stderr_text or output.stdout_text).strip()
+            raise SandboxError(
+                "Installing guest system packages failed"
+                + (f":\n{detail}" if detail else "")
+            )
+
+    async def _ensure_browser(self, handle: Any) -> None:
+        """Make pydoll's hard-coded Chrome path resolve to a real browser."""
+        output = await handle.shell(
+            _BROWSER_LINK, cwd=self._workspace, timeout=self._setup_timeout
+        )
+        if output.exit_code == 0:
+            return
+        await self._pip_install(handle, ("playwright",))
+        fallback = await handle.shell(
+            f"{shlex.quote(self._python)} -m playwright install --with-deps chromium",
+            cwd=self._workspace,
+            timeout=self._setup_timeout * 3,
+        )
+        if fallback.exit_code != 0:
+            detail = (fallback.stderr_text or fallback.stdout_text).strip()
+            raise SandboxError(
+                "Could not install Chrome/Chromium in the sandbox"
+                + (f":\n{detail}" if detail else "")
+            )
+        linked = await handle.shell(
+            _PLAYWRIGHT_LINK, cwd=self._workspace, timeout=self._setup_timeout
+        )
+        if linked.exit_code != 0:
+            raise SandboxError("Could not link the Playwright Chromium binary")
 
     async def _resolve_python(self, handle: Any) -> str:
         """Find a guest interpreter matching the host, or raise."""
@@ -599,6 +830,9 @@ class Sandbox(Toolbox):
         self._handle = None
         self._prepared = False
         self._guest_paths = []
+        self._worker_root = ""
+        self._worker_job = None
+        self._sent_tools = set()
         self._python = self._python_request
         # The SDK's destroy() stops and removes this exact run, so it cannot
         # delete a same-name replacement.
@@ -630,6 +864,35 @@ class Sandbox(Toolbox):
             return self._workspace
         return posixpath.join(self._workspace, relative.as_posix())
 
+    async def _wait_response(self, handle: Any, response_path: str, name: str) -> bytes:
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        last_check = 0.0
+        while True:
+            raw = await _read_optional(handle, response_path)
+            if raw is not None:
+                return raw
+            now = loop.time()
+            if self._timeout and now - started > self._timeout:
+                raise SandboxError(
+                    f"{name} timed out after {self._timeout}s in the sandbox"
+                )
+            if self._worker_job is not None and now - last_check >= 0.5:
+                last_check = now
+                try:
+                    info = await self._worker_job.inspect()
+                except Exception:  # noqa: BLE001 - inspect is diagnostic
+                    info = None
+                state = getattr(info, "state", None)
+                state = getattr(state, "value", state)
+                if state in {"exited", "failed", "lost"}:
+                    logs = await self._worker_logs()
+                    raise SandboxError(
+                        f"Sandbox worker stopped while running {name}"
+                        + self._worker_logs_suffix(logs)
+                    )
+            await asyncio.sleep(0.01)
+
     async def _invoke(self, func: Any, kwargs: dict[str, Any], name: str) -> Any:
         try:
             import cloudpickle
@@ -648,10 +911,11 @@ class Sandbox(Toolbox):
             }
 
         token = uuid4().hex
-        request_path = f"/tmp/dspy-agent-tools-{token}.request.pkl"
-        response_path = f"/tmp/dspy-agent-tools-{token}.response.pkl"
+        request_path = f"{self._worker_root}/{token}.request.pkl"
+        response_path = f"{self._worker_root}/{token}.response.pkl"
+        sent = name in self._sent_tools
         try:
-            payload = cloudpickle.dumps((func, (), kwargs))
+            payload = cloudpickle.dumps((name, None if sent else func, kwargs))
         except Exception as exc:
             raise SandboxError(
                 f"{name} could not be serialized for the sandbox"
@@ -660,33 +924,11 @@ class Sandbox(Toolbox):
         try:
             await handle.fs.write(request_path, payload)
             try:
-                output = await handle.exec(
-                    self._python,
-                    [
-                        "-c",
-                        _GUEST,
-                        request_path,
-                        response_path,
-                        *self._guest_paths,
-                    ],
-                    cwd=self._workspace,
-                    timeout=self._timeout,
-                )
-                try:
-                    raw = await handle.fs.read(response_path)
-                except Exception as exc:
-                    detail = (
-                        getattr(output, "stderr_text", "")
-                        or getattr(output, "stdout_text", "")
-                        or ""
-                    ).strip()
-                    raise SandboxError(
-                        f"{name} failed in the sandbox"
-                        + (f": {detail}" if detail else "")
-                    ) from exc
+                raw = await self._wait_response(handle, response_path, name)
             finally:
                 await _discard(handle, request_path)
                 await _discard(handle, response_path)
+            self._sent_tools.add(name)
         except SandboxError:
             raise
         except Exception as exc:
@@ -703,6 +945,13 @@ class Sandbox(Toolbox):
                 str(result.get("traceback", "")),
             )
         return result.get("value")
+
+
+async def _read_optional(handle: Any, path: str) -> bytes | None:
+    try:
+        return await handle.fs.read(path)
+    except Exception:  # noqa: BLE001 - the worker has not answered yet
+        return None
 
 
 async def _discard(handle: Any, path: str) -> None:
