@@ -555,7 +555,9 @@ catalog = Toolbox(
 
 The host keeps each tool's schema; the call is pickled into the guest with
 `cloudpickle` and executed by the guest's Python interpreter. The image must
-provide `python3`, `cloudpickle`, and the wrapped tools' dependencies.
+provide `python3` and the wrapped tools' dependencies; the wrapper uploads its
+own `cloudpickle` copy, so no pip, network access, or preinstalled
+`cloudpickle` is required.
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to
 guest paths. An image reference is created lazily and stopped/removed by

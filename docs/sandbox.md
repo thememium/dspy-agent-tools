@@ -30,9 +30,12 @@ uv add "dspy-agent-tools[sandbox]"
 The guest image needs:
 
 - a Python interpreter (default `python3`),
-- `cloudpickle`,
 - every module and dependency used by the wrapped tools (for example
   `dspy-agent-tools` itself).
+
+The wrapper uploads its own pure-Python `cloudpickle` into `/tmp` on the first
+call and prepends that zip to the guest's `sys.path`. The image does not need
+`cloudpickle`, `pip`, or network access.
 
 ## What gets mounted
 
@@ -50,8 +53,8 @@ tools = Sandbox(
     sandbox="python:3.13",
     path="./project",
     mounts=[
-        "./cache",                          # /workspace/cache
-        ("./shared", "/shared", True),      # read-only
+        "./cache",  # /workspace/cache
+        ("./shared", "/shared", True),  # read-only
         Mount("./models", "/models"),
     ],
 )
@@ -154,3 +157,18 @@ A tool that raises in the guest produces `SandboxToolError` with the remote
 traceback in `.remote_traceback` and the exception text in `.error`. Failures
 to serialize a call, start the guest bootstrap, or read its result raise
 `SandboxError`.
+
+## Integration test
+
+`tests/sandbox/test_integration.py` starts a real microVM, executes wrapped
+tools in it, verifies the uploaded `cloudpickle`, and checks remote error
+propagation. It is skipped by default:
+
+```bash
+uv run poe test-integration
+# equivalent:
+DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integration.py
+```
+
+Override the image with `DSPY_AGENT_TOOLS_SANDBOX_IMAGE` (default
+`python:3.13-slim`). Pulling the image may require `msb registry login`.
