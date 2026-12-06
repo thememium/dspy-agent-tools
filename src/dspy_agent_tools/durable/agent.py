@@ -8,16 +8,18 @@ import importlib
 import inspect
 import logging
 from collections.abc import Callable, Iterable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, overload
 
 from ._dbos import load_dbos
+from ._policy import PolicyBinding, build_binding
 from .context import (
     check_pause,
     check_pause_async,
     current_facade_agent,
     current_operation_id,
+    current_run_id,
     emit,
     facade_agent_scope,
     in_workflow,
@@ -145,6 +147,10 @@ class DurableAgent:
         name: str | None = None,
         version: str | None = None,
         tenant: str | None = None,
+        policy: Any | None = None,
+        policy_scope: Callable[[str, dict[str, Any]], Any] | None = None,
+        policy_principal: str | None = None,
+        policy_resource: str | None = None,
         queue: str | None = None,
         retries: int = 0,
         retry_on: Callable[[BaseException], bool] | None = None,
@@ -173,6 +179,15 @@ class DurableAgent:
         self.name = name or _auto_name(module)
         self.version = version
         self.tenant = tenant
+        self.policy = policy
+        self._policy_binding: PolicyBinding | None = build_binding(
+            policy,
+            name=self.name,
+            tenant=tenant,
+            policy_scope=policy_scope,
+            policy_principal=policy_principal,
+            policy_resource=policy_resource,
+        )
         self.queue = queue
         self.retries = max(0, int(retries))
         self.retry_on = retry_on
@@ -307,6 +322,12 @@ class DurableAgent:
                 wrapped[name] = self._wrap_toolbox_tool(tool, catalog, callbacks)
                 continue
             if (
+                self._policy_binding is not None
+                and name not in _INTERNAL_TOOLS
+                and not is_workflow_tool(tool)
+            ):
+                tool = self._policy_binding.protect(tool, name)
+            if (
                 name in _INTERNAL_TOOLS
                 or is_workflow_tool(tool)
                 or is_durable_tool(tool)
@@ -329,6 +350,7 @@ class DurableAgent:
         self, tool: Any, catalog: dict[str, Any], callbacks: list[Any]
     ) -> Any:
         original = tool.func
+        protected: dict[str, Any] = {}
         for entry in catalog.values():
             _add_unique(
                 callbacks,
@@ -347,6 +369,12 @@ class DurableAgent:
             if entry is None:
                 raise ValueError(f"Unknown tool {name!r}")
             target = entry.tool.func
+            if self._policy_binding is not None:
+                if entry.name not in protected:
+                    protected[entry.name] = self._policy_binding.protect(
+                        entry.tool, entry.name
+                    )
+                target = getattr(protected[entry.name], "func", protected[entry.name])
             args = arguments or {}
             if (
                 getattr(target, "__human__", None) is not None
@@ -717,6 +745,15 @@ class DurableAgent:
     # ------------------------------------------------------------------
     # Execution
     # ------------------------------------------------------------------
+    @contextmanager
+    def _policy_session(self, inputs: dict[str, Any]) -> Any:
+        """Bind trusted durable identity for the whole workflow body."""
+        if self._policy_binding is None:
+            yield None
+            return
+        with self._policy_binding.session(current_run_id(), inputs) as session:
+            yield session
+
     def _execute(self, **inputs: Any) -> Any:
         if not in_workflow_body():
             return self._call_module(self._module_for_run(), inputs)
@@ -729,7 +766,7 @@ class DurableAgent:
                 module = self._module_for_run()
                 for recovery in vars(module)["__durable_recovery_callbacks__"]:
                     recovery()
-                with facade_agent_scope(self.name):
+                with self._policy_session(inputs), facade_agent_scope(self.name):
                     result = self._call_module(module, inputs)
             except Exception as exc:
                 if type(exc).__name__ == "DBOSWorkflowCancelledError":
@@ -964,6 +1001,10 @@ class Durable:
             name: str | None = ...,
             version: str | None = ...,
             tenant: str | None = ...,
+            policy: Any | None = ...,
+            policy_scope: Callable[[str, dict[str, Any]], Any] | None = ...,
+            policy_principal: str | None = ...,
+            policy_resource: str | None = ...,
             queue: str | None = ...,
             retries: int = ...,
             retry_on: Callable[[BaseException], bool] | None = ...,
@@ -981,6 +1022,10 @@ class Durable:
             name: str | None = ...,
             version: str | None = ...,
             tenant: str | None = ...,
+            policy: Any | None = ...,
+            policy_scope: Callable[[str, dict[str, Any]], Any] | None = ...,
+            policy_principal: str | None = ...,
+            policy_resource: str | None = ...,
             queue: str | None = ...,
             retries: int = ...,
             concurrency: int | None = ...,

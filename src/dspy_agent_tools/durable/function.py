@@ -5,13 +5,15 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from ._dbos import load_dbos
+from ._policy import PolicyBinding, build_binding
 from .context import (
     check_pause,
+    current_run_id,
     emit,
     in_workflow_body,
     set_workflow_event,
@@ -58,6 +60,10 @@ class DurableFunction:
         name: str | None = None,
         version: str | None = None,
         tenant: str | None = None,
+        policy: Any | None = None,
+        policy_scope: Callable[[str, dict[str, Any]], Any] | None = None,
+        policy_principal: str | None = None,
+        policy_resource: str | None = None,
         queue: str | None = None,
         retries: int = 0,
         concurrency: int | None = None,
@@ -75,6 +81,15 @@ class DurableFunction:
         self.name = _function_name(function, name)
         self.version = version
         self.tenant = tenant
+        self.policy = policy
+        self._policy_binding: PolicyBinding | None = build_binding(
+            policy,
+            name=self.name,
+            tenant=tenant,
+            policy_scope=policy_scope,
+            policy_principal=policy_principal,
+            policy_resource=policy_resource,
+        )
         self.queue = queue or (self.name if worker else None)
         if retries:
             raise DurableError(
@@ -119,6 +134,14 @@ class DurableFunction:
         self._run_workflow = run
         self._scheduled_workflow = scheduled
 
+    @contextmanager
+    def _policy_session(self, inputs: dict[str, Any]) -> Any:
+        if self._policy_binding is None:
+            yield None
+            return
+        with self._policy_binding.session(current_run_id(), inputs) as session:
+            yield session
+
     def _execute(self, **inputs: Any) -> Any:
         if not in_workflow_body():
             return self._call(inputs)
@@ -128,7 +151,8 @@ class DurableFunction:
             emit(EventType.RUN_STARTED, agent=self.name, input=input_data)
             set_workflow_event("function.input", input_data)
             try:
-                result = self._call(inputs)
+                with self._policy_session(inputs):
+                    result = self._call(inputs)
             except Exception as exc:
                 if type(exc).__name__ == "DBOSWorkflowCancelledError":
                     raise  # pragma: no cover - DBOS cancellation

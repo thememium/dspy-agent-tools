@@ -166,6 +166,44 @@ def _tool_checkpoint(tool: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -
     }
 
 
+def _policy_checkpoint(fn: Callable[..., Any]) -> dict[str, Any] | None:
+    """Return policy metadata for a restored tool wrapper, if present."""
+    getter = getattr(fn, "__policy_checkpoint__", None)
+    return getter() if callable(getter) else None
+
+
+def _restore_policy(fn: Callable[..., Any], metadata: Any) -> None:
+    """Replay a checkpointed policy operation before returning its output."""
+    if metadata is None:
+        return
+    restore = getattr(fn, "__policy_restore__", None)
+    if not callable(restore):
+        from .exceptions import DurableError
+
+        raise DurableError(
+            "a durable policy checkpoint cannot be restored because the tool "
+            "is not protected by the same Policy; fail closed and rewrap it"
+        )
+    restore(metadata)
+
+
+def _checkpoint_result(
+    tool: str,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    output: Any,
+    fn: Callable[..., Any],
+) -> dict[str, Any]:
+    result = {
+        **_tool_checkpoint(tool, args, kwargs),
+        "output": checkpoint_value(output),
+    }
+    policy = _policy_checkpoint(fn)
+    if policy is not None:
+        result["policy"] = policy
+    return result
+
+
 def call_tool(
     fn: Callable[..., Any],
     args: tuple[Any, ...],
@@ -181,6 +219,7 @@ def call_tool(
         return run_coroutine(result) if inspect.iscoroutine(result) else result
 
     step_name = name or tool_name(fn)
+    ran = False
     check_pause()
     # A host DBOS application may call a Durable step from its own workflow.
     # Checkpoint it, but leave Durable's operation IDs and event stream alone.
@@ -198,23 +237,21 @@ def call_tool(
         if inspect.iscoroutinefunction(fn):
 
             async def body() -> Any:
+                nonlocal ran
                 with operation_scope(operation_id):
                     output = await fn(*args, **kwargs)
-                return {
-                    **_tool_checkpoint(step_name, args, kwargs),
-                    "output": checkpoint_value(output),
-                }
+                ran = True
+                return _checkpoint_result(step_name, args, kwargs, output, fn)
 
             result = _run_async_step(step_name, body, retries, retry_on)
         else:
 
             def body() -> Any:
+                nonlocal ran
                 with operation_scope(operation_id):
                     output = fn(*args, **kwargs)
-                return {
-                    **_tool_checkpoint(step_name, args, kwargs),
-                    "output": checkpoint_value(output),
-                }
+                ran = True
+                return _checkpoint_result(step_name, args, kwargs, output, fn)
 
             result = _run_sync_step(step_name, body, retries, retry_on)
     except BaseException as exc:
@@ -227,6 +264,8 @@ def call_tool(
             )
         raise
     if isinstance(result, dict) and result.get(_TOOL_CHECKPOINT) is True:
+        if not ran:
+            _restore_policy(fn, result.get("policy"))
         result = result["output"]
     if managed:
         emit(EventType.TOOL_COMPLETED, tool=step_name, output=summarize(result))
@@ -250,6 +289,7 @@ async def call_tool_async(
         return result
 
     step_name = name or tool_name(fn)
+    ran = False
     await check_pause_async()
     managed = has_workflow_state()
     operation_id = next_operation_id() if managed else None
@@ -265,23 +305,21 @@ async def call_tool_async(
         if inspect.iscoroutinefunction(fn):
 
             async def async_body() -> Any:
+                nonlocal ran
                 with operation_scope(operation_id):
                     output = await fn(*args, **kwargs)
-                return {
-                    **_tool_checkpoint(step_name, args, kwargs),
-                    "output": checkpoint_value(output),
-                }
+                ran = True
+                return _checkpoint_result(step_name, args, kwargs, output, fn)
 
             result = await _run_step_async(step_name, async_body, retries, retry_on)
         else:
 
             def body() -> Any:
+                nonlocal ran
                 with operation_scope(operation_id):
                     output = fn(*args, **kwargs)
-                return {
-                    **_tool_checkpoint(step_name, args, kwargs),
-                    "output": checkpoint_value(output),
-                }
+                ran = True
+                return _checkpoint_result(step_name, args, kwargs, output, fn)
 
             result = await _run_step_async(step_name, body, retries, retry_on)
     except BaseException as exc:
@@ -294,6 +332,8 @@ async def call_tool_async(
             )
         raise
     if isinstance(result, dict) and result.get(_TOOL_CHECKPOINT) is True:
+        if not ran:
+            _restore_policy(fn, result.get("policy"))
         result = result["output"]
     if managed:
         emit(EventType.TOOL_COMPLETED, tool=step_name, output=summarize(result))
