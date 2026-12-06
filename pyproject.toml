@@ -125,7 +125,7 @@ clean = "sh -c 'uv run isort . && uv run ruff format .'"
 test = "sh -c 'PYTEST_XDIST_AUTO_NUM_WORKERS=$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 )) uv run pytest tests/ -n auto --dist worksteal -v $@' --"
 test-cov = "sh -c 'PYTEST_XDIST_AUTO_NUM_WORKERS=$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 )) uv run pytest tests/ -n auto --dist worksteal -v --cov=dspy_agent_tools --cov-report=term-missing $@' --"
 # Starts a real microVM. Set DSPY_AGENT_TOOLS_SANDBOX_IMAGE to override the
-# default python:3.13-slim image; pulling it may require `msb registry login`.
+# default mirror.gcr.io/library/python:3.13-slim image (public, no login).
 test-integration = "sh -c 'DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integration.py -v $@' --"
 sort = "uv run isort ."
 lint = "uv run ruff check ."
