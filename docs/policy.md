@@ -72,12 +72,26 @@ agent(task="...")
 ```
 
 The local scope is intended for single-user development. Production
-integrations should pass a trusted `scope=PolicyScope(...)` or
-`default_scope=PolicyScope(...)`, or use `policy.session(...)` for
-per-conversation/per-run isolation. Pass `default_scope=None` to require an
-explicit session and fail closed otherwise. `tenant_id` is
-available to input/principal/resource resolvers and backends; a policy language
-sees it only if the input mapper includes it in the authorized payload.
+integrations can pass identity directly to the constructor:
+
+```python
+policy = Policy(
+    directory="./policies",
+    tools=[read_file, edit_file, delete_file],
+    session="conversation-1",
+    session_principal="developer-42",
+    session_resource="workspace-7",
+    tenant_id="tenant-a",
+)
+```
+
+`session=` also accepts a `PolicyScope`; `session_id=`, `session_principal=`,
+`session_resource=`, `tenant_id=`, `scope=`, and `default_scope=` are the other
+constructor forms. `policy.session(...)` remains available for per-conversation
+or per-run isolation. Pass `default_scope=None` to require an explicit session
+and fail closed otherwise. `tenant_id` is available to
+input/principal/resource resolvers and backends; a policy language sees it only
+if the input mapper includes it in the authorized payload.
 
 `.status()` reports open sessions, reference counts, and health. `.describe()`
 reports the actual loaded files, hash, policy ids, backend capabilities, and

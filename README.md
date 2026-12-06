@@ -160,6 +160,23 @@ The wrapped tools are available as `policy.tools`, and the policy itself is
 iterable, so it can be passed directly as `tools=policy`. `Toolbox(..., policy=policy)`
 remains available when you want progressive discovery or `mode="code"`.
 
+Trusted identity can also be supplied directly:
+
+```python
+policy = Policy(
+    directory="./policies",
+    tools=[read_file, edit_file, delete_file],
+    session="conversation-1",
+    session_principal="developer-42",
+    session_resource="workspace-7",
+    tenant_id="tenant-a",
+)
+```
+
+`session=` also accepts a `PolicyScope`. `session_id=`, `session_principal=`,
+`session_resource=`, `tenant_id=`, and `scope=` are equivalent constructor
+forms.
+
 The constructors install a local single-user scope, so no session block is
 needed. For production identity, pass `scope=PolicyScope(...)` (or
 `default_scope=...`) or use `policy.session(...)` around calls that need
