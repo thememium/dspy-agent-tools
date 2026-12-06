@@ -1,10 +1,10 @@
 """Opt-in integration test against a real microsandbox microVM.
 
 Set ``DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1`` to run it. The image defaults
-to ``python:3.13-slim`` and can be overridden with
+to ``mirror.gcr.io/library/python:3.13-slim`` (Google's public pull-through
+cache, so no registry login is needed) and can be overridden with
 ``DSPY_AGENT_TOOLS_SANDBOX_IMAGE``; the image needs a ``python3`` interpreter
-but not cloudpickle, pip, or network access inside the guest. Pulling the
-image may require registry credentials (``msb registry login``).
+but not cloudpickle, pip, or network access inside the guest.
 """
 
 from __future__ import annotations
@@ -20,7 +20,9 @@ from dspy_agent_tools import Sandbox
 from dspy_agent_tools.sandbox import SandboxToolError
 
 RUN = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION") == "1"
-IMAGE = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_IMAGE", "python:3.13-slim")
+IMAGE = os.environ.get(
+    "DSPY_AGENT_TOOLS_SANDBOX_IMAGE", "mirror.gcr.io/library/python:3.13-slim"
+)
 
 pytestmark = pytest.mark.integration
 
