@@ -359,9 +359,17 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 await self._build_local_image()
             assert self._image is not None  # only image-backed sandboxes get here
             options = dict(self._options)
-            resolved_network = _network_option(self._network, Network, NetworkProfile)
+            resolved_network, network_options = _network_option(
+                self._network, Network, NetworkProfile
+            )
             if resolved_network is not None:
                 options["network"] = resolved_network
+            for key, value in network_options.items():
+                if key in options:
+                    raise ValueError(
+                        f"Pass {key!r} in network= or sandbox_options, not both"
+                    )
+                options[key] = value
             if "registry_auth" not in options and self._dockerfile_path is None:
                 auth = self._image_registry_auth(self._image)
                 if auth is not None:
