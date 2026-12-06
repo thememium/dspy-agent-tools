@@ -16,12 +16,18 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import pickle
 import posixpath
+import re
+import sys
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import requires as distribution_requires
+from importlib.metadata import version as distribution_version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import uuid4
@@ -33,9 +39,23 @@ from ..utils.dspy import load_tool, sync_tool_class
 if TYPE_CHECKING:
     from dspy import Tool
 
-_DEFAULT_IMAGE = "python:3.13"
+logger = logging.getLogger(__name__)
+
+_HOST_VERSION = sys.version_info[:2]
+_DEFAULT_IMAGE = (
+    f"mirror.gcr.io/library/python:{_HOST_VERSION[0]}.{_HOST_VERSION[1]}-slim"
+)
 _DEFAULT_WORKSPACE = "/workspace"
-_DEFAULT_PYTHON = "python3"
+_DEFAULT_PYTHON = "auto"
+_DEFAULT_SETUP_TIMEOUT = 600.0
+_EXTRA_MODULES = (
+    ("dspy_agent_tools.mcp", "mcp"),
+    ("dspy_agent_tools.browser", "browser"),
+    ("dspy_agent_tools.durable", "dbos"),
+)
+_VERSION_PROBE = "import sys; print('%d.%d' % sys.version_info[:2])"
+_EXTRA_MARKER = re.compile(r"""extra\s*==\s*['"]([^'"]+)['"]""")
+_REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
 @lru_cache(maxsize=1)
@@ -51,6 +71,36 @@ def _cloudpickle_archive() -> bytes:
     return buffer.getvalue()
 
 
+def _pin_requirement(requirement: str) -> str:
+    """Pin a requirement to the host's installed version when available."""
+    match = _REQUIREMENT_NAME.match(requirement)
+    if match is None:
+        return requirement
+    name = match.group(1)
+    try:
+        installed = distribution_version(name)
+    except PackageNotFoundError:
+        return requirement
+    return f"{name}=={installed}"
+
+
+@lru_cache(maxsize=1)
+def _package_archive() -> bytes:
+    """Zip the host's ``dspy_agent_tools`` source for the guest to import."""
+    import dspy_agent_tools
+
+    root = Path(dspy_agent_tools.__file__).parent
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix != ".py" and path.name != "py.typed":
+                continue
+            archive.write(path, f"dspy_agent_tools/{path.relative_to(root).as_posix()}")
+    return buffer.getvalue()
+
+
 # Runs inside the guest. argv[1] is the request pickle, argv[2] the response.
 # The result envelope is a plain dict so stdlib pickle can always read it back.
 _GUEST = r"""
@@ -61,8 +111,8 @@ import sys
 import traceback
 
 request_path, response_path = sys.argv[1], sys.argv[2]
-if len(sys.argv) > 3:
-    sys.path.insert(0, sys.argv[3])
+for path in reversed(sys.argv[3:]):
+    sys.path.insert(0, path)
 try:
     import cloudpickle
 
@@ -197,9 +247,21 @@ class Sandbox(Toolbox):
     and stops and removes it from :meth:`aclose` / :meth:`close`. With a live
     handle the caller owns the VM and must have configured the same mounts.
 
-    Tool calls run in the guest's Python interpreter. Install the optional
-    extra on the host and keep the wrapped tools' dependencies in the guest
-    image; the wrapper uploads its own ``cloudpickle`` copy automatically.
+    Python is resolved after the VM starts. ``python="auto"`` (the default)
+    searches for an interpreter matching the host's major/minor version and
+    raises ``SandboxError`` on a mismatch unless
+    ``allow_python_mismatch=True``.
+
+    The wrapper also provisions the guest on the first call:
+
+    - it uploads its own ``cloudpickle`` and ``dspy_agent_tools`` source as
+      zip files (``install_package=False`` disables the package),
+    - it pip-installs the package's core requirements plus the extras implied
+      by the wrapped tools (``install_dependencies=False`` disables this),
+    - it adds ``packages`` and runs ``setup`` shell commands.
+
+    Any image with a compatible ``python`` works; ``setup`` runs first so an
+    image can install Python or system tools before provisioning.
 
     Example:
         >>> from dspy_agent_tools import Sandbox, bash_exec, read_file
@@ -208,6 +270,8 @@ class Sandbox(Toolbox):
         ...     sandbox="python:3.13",
         ...     path="./project",
         ...     mounts=["./data"],
+        ...     packages=["pandas"],
+        ...     setup=["apt-get update && apt-get install -y ripgrep"],
         ... )
         >>> agent = dspy.ReActV2("question -> answer", tools=tools)
     """
@@ -224,6 +288,13 @@ class Sandbox(Toolbox):
         workspace: str = _DEFAULT_WORKSPACE,
         readonly: bool = False,
         python: str = _DEFAULT_PYTHON,
+        allow_python_mismatch: bool = False,
+        packages: Sequence[str] = (),
+        extras: Sequence[str] = (),
+        setup: Sequence[str] = (),
+        install_package: bool = True,
+        install_dependencies: bool = True,
+        setup_timeout: float = _DEFAULT_SETUP_TIMEOUT,
         timeout: float | None = None,
         rewrite_paths: bool = True,
         sandbox_options: Mapping[str, Any] | None = None,
@@ -237,7 +308,15 @@ class Sandbox(Toolbox):
         self._workspace = _normalized_guest(workspace)
         self._mounts = _resolve_mounts(mounts, self._workspace)
         self._readonly = bool(readonly)
+        self._python_request = python
         self._python = python
+        self._allow_python_mismatch = bool(allow_python_mismatch)
+        self._packages = tuple(packages)
+        self._extras = set(extras)
+        self._setup = tuple(setup)
+        self._install_package = bool(install_package)
+        self._install_dependencies = bool(install_dependencies)
+        self._setup_timeout = setup_timeout
         self._timeout = timeout
         self._rewrite_paths = rewrite_paths
         self._options = dict(sandbox_options or {})
@@ -250,8 +329,11 @@ class Sandbox(Toolbox):
         self._handle: Any = None
         self._owned = False
         self._name = name
-        self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{uuid4().hex}.zip"
-        self._cloudpickle_ready = False
+        token = uuid4().hex
+        self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{token}.zip"
+        self._package_path = f"/tmp/dspy-agent-tools-package-{token}.zip"
+        self._guest_paths: list[str] = []
+        self._prepared = False
         self._stop_requested = False
         self._close_task: asyncio.Task[None] | None = None
         self._lock: asyncio.Lock | None = None
@@ -282,6 +364,11 @@ class Sandbox(Toolbox):
             "Install it with: uv add 'dspy-agent-tools[sandbox]'"
         )
         entries, sources = _collect_entries(tools, Tool, name_prefix)
+        for entry in entries:
+            module = getattr(entry.tool.func, "__module__", "") or ""
+            for prefix, extra in _EXTRA_MODULES:
+                if module.startswith(prefix):
+                    self._extras.add(extra)
         proxied = [_proxied(entry.tool, entry.name, self._invoke) for entry in entries]
         super().__init__(proxied, mode=mode, name_prefix="")
         self._sources.extend(sources)
@@ -318,15 +405,133 @@ class Sandbox(Toolbox):
             self._lock = asyncio.Lock()
         return self._lock
 
-    async def _ensure_cloudpickle(self, handle: Any) -> None:
-        """Upload the guest's cloudpickle once per sandbox."""
-        if self._cloudpickle_ready:
+    async def _prepare(self, handle: Any) -> None:
+        """Resolve Python and provision the guest once per sandbox."""
+        if self._prepared:
             return
         async with self._get_lock():
-            if self._cloudpickle_ready:
+            if self._prepared:
                 return
+            for command in self._setup:
+                output = await handle.shell(
+                    command, cwd=self._workspace, timeout=self._setup_timeout
+                )
+                if output.exit_code != 0:
+                    detail = (output.stderr_text or output.stdout_text).strip()
+                    raise SandboxError(
+                        f"Sandbox setup command failed: {command!r}"
+                        + (f"\n{detail}" if detail else "")
+                    )
+
+            self._python = await self._resolve_python(handle)
+            self._guest_paths = [self._cloudpickle_path]
             await handle.fs.write(self._cloudpickle_path, _cloudpickle_archive())
-            self._cloudpickle_ready = True
+            if self._install_package:
+                self._guest_paths.append(self._package_path)
+                await handle.fs.write(self._package_path, _package_archive())
+
+            packages = self._requirements() if self._install_dependencies else []
+            packages.extend(self._packages)
+            if packages:
+                await self._pip_install(handle, packages)
+            self._prepared = True
+
+    async def _resolve_python(self, handle: Any) -> str:
+        """Find a guest interpreter matching the host, or raise."""
+        if self._python_request == "auto":
+            candidates = [
+                f"python{_HOST_VERSION[0]}.{_HOST_VERSION[1]}",
+                "python3",
+                "python",
+            ]
+        else:
+            candidates = [self._python_request]
+        found: list[str] = []
+        fallback: str | None = None
+        for candidate in candidates:
+            try:
+                output = await handle.exec(
+                    candidate, ["-c", _VERSION_PROBE], cwd=self._workspace
+                )
+            except Exception as exc:  # noqa: BLE001 - missing executable
+                logger.debug("Python candidate %r unavailable: %s", candidate, exc)
+                continue
+            if output.exit_code != 0:
+                continue
+            version = output.stdout_text.strip().splitlines()[-1:] or [""]
+            try:
+                parts = tuple(int(part) for part in version[0].split(".")[:2])
+            except ValueError:
+                continue
+            found.append(f"{candidate} ({version[0]})")
+            if parts == _HOST_VERSION:
+                return candidate
+            if fallback is None:
+                fallback = candidate
+        if fallback is not None and self._allow_python_mismatch:
+            logger.warning(
+                "Sandbox guest Python does not match host %d.%d; picked %r",
+                _HOST_VERSION[0],
+                _HOST_VERSION[1],
+                fallback,
+            )
+            return fallback
+        detail = ", ".join(found) or "no Python interpreter found"
+        expected = f"{_HOST_VERSION[0]}.{_HOST_VERSION[1]}"
+        raise SandboxError(
+            f"Sandbox guest needs Python {expected} to match the host; found "
+            f"{detail}. Use an image with Python {expected}, install it in "
+            "setup=..., or pass allow_python_mismatch=True."
+        )
+
+    def _requirements(self) -> list[str]:
+        """Core and inferred-extra requirements for the host package."""
+        try:
+            declared = distribution_requires("dspy-agent-tools") or []
+        except PackageNotFoundError:  # pragma: no cover - installed package
+            return []
+        selected: list[str] = []
+        for raw in declared:
+            base, _, marker = raw.partition(";")
+            extra = _EXTRA_MARKER.search(marker)
+            if extra is None or extra.group(1) in self._extras:
+                selected.append(_pin_requirement(base))
+        return selected
+
+    async def _pip_install(self, handle: Any, packages: Sequence[str]) -> None:
+        """Install packages with the resolved guest interpreter."""
+        argv = [
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--no-input",
+            *packages,
+        ]
+        output = await handle.exec(
+            self._python, argv, cwd=self._workspace, timeout=self._setup_timeout
+        )
+        combined = output.stdout_text + output.stderr_text
+        if output.exit_code != 0 and "No module named pip" in combined:
+            bootstrapped = await handle.exec(
+                self._python,
+                ["-m", "ensurepip", "--upgrade"],
+                cwd=self._workspace,
+                timeout=self._setup_timeout,
+            )
+            if bootstrapped.exit_code == 0:
+                output = await handle.exec(
+                    self._python,
+                    argv,
+                    cwd=self._workspace,
+                    timeout=self._setup_timeout,
+                )
+                combined = output.stdout_text + output.stderr_text
+        if output.exit_code != 0:
+            raise SandboxError(
+                "Installing guest packages failed with exit code "
+                f"{output.exit_code}:\n{combined.strip()}"
+            )
 
     async def _ensure_handle(self) -> Any:
         if self._handle is not None:
@@ -388,7 +593,9 @@ class Sandbox(Toolbox):
             return
         handle, name = self._handle, self._name
         self._handle = None
-        self._cloudpickle_ready = False
+        self._prepared = False
+        self._guest_paths = []
+        self._python = self._python_request
         try:
             await handle.stop()
         finally:
@@ -438,7 +645,7 @@ class Sandbox(Toolbox):
             ) from exc
 
         handle = await self._ensure_handle()
-        await self._ensure_cloudpickle(handle)
+        await self._prepare(handle)
         if self._rewrite_paths:
             kwargs = {
                 key: self._rewrite(value) if isinstance(value, str) else value
@@ -465,7 +672,7 @@ class Sandbox(Toolbox):
                         _GUEST,
                         request_path,
                         response_path,
-                        self._cloudpickle_path,
+                        *self._guest_paths,
                     ],
                     cwd=self._workspace,
                     timeout=self._timeout,

@@ -19,6 +19,7 @@ import pytest
 
 from dspy_agent_tools import Sandbox, Toolbox
 from dspy_agent_tools.sandbox import Mount, SandboxError, SandboxToolError
+from dspy_agent_tools.sandbox.sandbox import _pin_requirement
 
 
 def add(a: int, b: int) -> int:
@@ -82,14 +83,35 @@ class FakeSandbox:
         drop_response: bool = False,
         corrupt_response: bool = False,
         exec_error: Exception | None = None,
+        python_version: tuple[int, int] = (3, 13),
+        pip_exit: int = 0,
+        pip_exits: list[int] | None = None,
+        pip_no_module: bool = False,
+        ensurepip_exit: int = 0,
+        shell_exit: int = 0,
+        probe_error_for: str | None = None,
+        probe_exit_for: str | None = None,
+        probe_stdout: str | None = None,
     ) -> None:
         self.fs = FakeFs(root, fail_remove=fail_remove)
         self.root = root
         self.execs: list[dict] = []
+        self.shells: list[dict] = []
+        self.pip_calls: list[list[str]] = []
+        self.events: list[tuple] = []
         self.stopped = False
         self.drop_response = drop_response
         self.corrupt_response = corrupt_response
         self.exec_error = exec_error
+        self.python_version = python_version
+        self.pip_exit = pip_exit
+        self.pip_exits = pip_exits
+        self.pip_no_module = pip_no_module
+        self.ensurepip_exit = ensurepip_exit
+        self.shell_exit = shell_exit
+        self.probe_error_for = probe_error_for
+        self.probe_exit_for = probe_exit_for
+        self.probe_stdout = probe_stdout
 
     async def exec(
         self,
@@ -101,9 +123,40 @@ class FakeSandbox:
     ) -> SimpleNamespace:
         assert args is not None
         self.execs.append({"cmd": cmd, "args": args, "cwd": cwd, "timeout": timeout})
+        self.events.append(("exec", cmd, tuple(args)))
+        if args[0] == "-c" and "sys.version_info" in args[1]:
+            if self.probe_error_for == cmd:
+                raise RuntimeError("missing interpreter")
+            if self.probe_exit_for == cmd:
+                return SimpleNamespace(stdout_text="", stderr_text="", exit_code=127)
+            if self.probe_stdout is not None:
+                return SimpleNamespace(
+                    stdout_text=self.probe_stdout, stderr_text="", exit_code=0
+                )
+            major, minor = self.python_version
+            return SimpleNamespace(
+                stdout_text=f"{major}.{minor}\n", stderr_text="", exit_code=0
+            )
+        if len(args) >= 2 and args[0] == "-m" and args[1] in {"pip", "ensurepip"}:
+            self.pip_calls.append(list(args))
+            if args[1] == "ensurepip":
+                return SimpleNamespace(
+                    stdout_text="", stderr_text="", exit_code=self.ensurepip_exit
+                )
+            attempts = sum(1 for call in self.pip_calls if call[1] == "pip")
+            if self.pip_exits:
+                exit_code = self.pip_exits[min(attempts - 1, len(self.pip_exits) - 1)]
+            else:
+                exit_code = self.pip_exit
+            stderr = ""
+            if exit_code != 0:
+                stderr = "No module named pip" if self.pip_no_module else "pip failed"
+            return SimpleNamespace(
+                stdout_text="installed", stderr_text=stderr, exit_code=exit_code
+            )
         if self.exec_error is not None:
             raise self.exec_error
-        response_path = args[-2]
+        response_path = args[3]
         local: dict[str, Path] = {}
         for guest, data in self.fs.files.items():
             target = self.root / f"file-{Path(guest).name}"
@@ -128,6 +181,19 @@ class FakeSandbox:
             stdout_text=proc.stdout,
             stderr_text=proc.stderr,
             exit_code=proc.returncode,
+        )
+
+    async def shell(
+        self,
+        script: str,
+        *,
+        cwd: str | None = None,
+        timeout: float | None = None,
+    ) -> SimpleNamespace:
+        self.shells.append({"script": script, "cwd": cwd, "timeout": timeout})
+        self.events.append(("shell", script))
+        return SimpleNamespace(
+            stdout_text="", stderr_text="setup failed", exit_code=self.shell_exit
         )
 
     async def stop(self) -> None:
@@ -185,11 +251,17 @@ def test_sync_call_runs_in_sandbox(tmp_path):
 
     assert [tool.name for tool in tools] == ["add"]
     assert tools[0](a=2, b=3) == 5
-    assert handle.execs[0]["cmd"] == "python3"
-    assert handle.execs[0]["cwd"] == "/workspace"
-    assert handle.execs[0]["args"][-1] == tools._cloudpickle_path
-    assert set(handle.fs.files) == {tools._cloudpickle_path}
+    tool_call = handle.execs[-1]
+    assert tool_call["cmd"] == "python3.13"
+    assert tool_call["cwd"] == "/workspace"
+    assert tool_call["args"][-2:] == [
+        tools._cloudpickle_path,
+        tools._package_path,
+    ]
+    assert set(handle.fs.files) == set(tools._guest_paths)
     assert handle.fs.files[tools._cloudpickle_path].startswith(b"PK")
+    assert handle.fs.files[tools._package_path].startswith(b"PK")
+    assert any(call[1] == "pip" for call in handle.pip_calls)
 
 
 def test_guest_imports_uploaded_cloudpickle(tmp_path):
@@ -476,7 +548,7 @@ def test_default_image_is_created_lazily(fake_msb, tmp_path):
 
     assert fake_msb.created == []
     assert tools[0](a=1, b=1) == 2
-    assert fake_msb.created[-1]["image"] == "python:3.13"
+    assert fake_msb.created[-1]["image"] == "mirror.gcr.io/library/python:3.13-slim"
 
 
 def test_concurrent_calls_create_one_sandbox(fake_msb, tmp_path, monkeypatch):
@@ -517,3 +589,156 @@ def test_sync_context_manager(tmp_path):
     with Sandbox([add], sandbox=handle, path=tmp_path) as tools:
         assert tools[0](a=1, b=2) == 3
     assert handle.stopped is False
+
+
+def package_origin() -> str:
+    """Report where the guest imported dspy_agent_tools from."""
+    import dspy_agent_tools
+
+    return dspy_agent_tools.__file__
+
+
+def test_setup_commands_run_before_pip(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        setup=["apt-get update", "apt-get install -y ripgrep"],
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    assert [shell["script"] for shell in handle.shells] == [
+        "apt-get update",
+        "apt-get install -y ripgrep",
+    ]
+    kinds = [event[0] for event in handle.events]
+    assert kinds.index("shell") < kinds.index("exec")
+
+
+def test_setup_failure_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, shell_exit=1)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, setup=["false"])
+
+    with pytest.raises(SandboxError, match="setup command failed"):
+        tools[0](a=1, b=2)
+
+
+def test_python_version_mismatch_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, python_version=(3, 12))
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="needs Python 3.13"):
+        tools[0](a=1, b=2)
+
+
+def test_python_mismatch_can_be_allowed(tmp_path):
+    handle = FakeSandbox(tmp_path, python_version=(3, 12))
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, allow_python_mismatch=True)
+
+    assert tools[0](a=1, b=2) == 3
+
+
+def test_explicit_python_interpreter(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, python="custom-python")
+
+    assert tools[0](a=1, b=2) == 3
+    assert handle.execs[-1]["cmd"] == "custom-python"
+
+
+def test_python_probe_failures_fall_through(tmp_path):
+    missing = FakeSandbox(tmp_path, probe_error_for="python3.13")
+    assert Sandbox([add], sandbox=missing, path=tmp_path)[0](a=1, b=2) == 3
+
+    nonzero = FakeSandbox(tmp_path, probe_exit_for="python3.13")
+    assert Sandbox([add], sandbox=nonzero, path=tmp_path)[0](a=1, b=2) == 3
+
+    garbage = FakeSandbox(tmp_path, probe_stdout="not-a-version\n")
+    with pytest.raises(SandboxError, match="no Python interpreter found"):
+        Sandbox([add], sandbox=garbage, path=tmp_path)[0](a=1, b=2)
+
+    absent = FakeSandbox(tmp_path, probe_error_for="only-python")
+    tools = Sandbox([add], sandbox=absent, path=tmp_path, python="only-python")
+    with pytest.raises(SandboxError, match="no Python interpreter found"):
+        tools[0](a=1, b=2)
+
+
+def test_requirements_include_core_and_inferred_extras(tmp_path):
+    def pretend_mcp_tool() -> str:
+        """Pretend to be an MCP tool."""
+        return "mcp"
+
+    pretend_mcp_tool.__module__ = "dspy_agent_tools.mcp.tools"
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([pretend_mcp_tool], sandbox=handle, path=tmp_path)
+
+    assert "mcp" in tools._extras
+    tools[0]()
+    install = handle.pip_calls[0]
+    assert any(requirement.startswith("rgapi==") for requirement in install)
+    assert any(requirement.startswith("mcp==") for requirement in install)
+
+
+def test_user_packages_are_installed(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, packages=["pandas"])
+
+    tools[0](a=1, b=2)
+    assert "pandas" in handle.pip_calls[0]
+
+
+def test_ensurepip_retry(tmp_path):
+    handle = FakeSandbox(tmp_path, pip_exits=[1, 0], pip_no_module=True)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    assert any(call[1] == "ensurepip" for call in handle.pip_calls)
+    assert sum(1 for call in handle.pip_calls if call[1] == "pip") == 2
+
+
+def test_pip_failure_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, pip_exits=[1])
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="Installing guest packages failed"):
+        tools[0](a=1, b=2)
+
+
+def test_ensurepip_failure_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, pip_exits=[1], pip_no_module=True, ensurepip_exit=1)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="Installing guest packages failed"):
+        tools[0](a=1, b=2)
+
+
+def test_provisioning_can_be_disabled(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        install_package=False,
+        install_dependencies=False,
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    assert handle.pip_calls == []
+    assert set(handle.fs.files) == {tools._cloudpickle_path}
+
+
+def test_pin_requirement_falls_back_when_not_installed():
+    assert (
+        _pin_requirement("definitely-not-installed>=1") == "definitely-not-installed>=1"
+    )
+    assert _pin_requirement("==broken") == "==broken"
+
+
+def test_guest_imports_uploaded_package(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([package_origin], sandbox=handle, path=tmp_path)
+
+    origin = tools[0]()
+
+    assert ".zip/dspy_agent_tools/__init__.py" in origin

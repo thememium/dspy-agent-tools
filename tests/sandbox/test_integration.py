@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dspy_agent_tools import Sandbox
+from dspy_agent_tools import Sandbox, read_file
 from dspy_agent_tools.sandbox import SandboxToolError
 
 RUN = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION") == "1"
@@ -49,6 +49,13 @@ def explode() -> None:
     raise RuntimeError("integration failure")
 
 
+def package_origin() -> str:
+    """Report where the guest imported dspy_agent_tools from."""
+    import dspy_agent_tools
+
+    return dspy_agent_tools.__file__
+
+
 @pytest.fixture(scope="module", autouse=True)
 def require_microsandbox():
     if not RUN:
@@ -70,7 +77,7 @@ def test_wrapper_round_trip_in_real_microvm(tmp_path):
     (workspace / "hello.txt").write_text("hello from the real guest")
 
     tools = Sandbox(
-        [add, read_text, cloudpickle_origin, explode],
+        [add, read_text, cloudpickle_origin, explode, package_origin, read_file],
         sandbox=IMAGE,
         path=workspace,
         name=f"dspy-integration-{os.getpid()}",
@@ -88,6 +95,11 @@ def test_wrapper_round_trip_in_real_microvm(tmp_path):
             assert origin.endswith(".zip/cloudpickle/__init__.py")
             with pytest.raises(SandboxToolError, match="integration failure"):
                 await tools[3].acall()
+            package = await tools[4].acall()
+            assert package.startswith("/tmp/dspy-agent-tools-package-")
+            assert package.endswith(".zip/dspy_agent_tools/__init__.py")
+            content, _snapshot = await tools[5].acall(path=str(workspace / "hello.txt"))
+            assert "hello from the real guest" in content
         finally:
             await tools.aclose()
 
