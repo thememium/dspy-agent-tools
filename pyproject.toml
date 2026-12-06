@@ -55,6 +55,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
   "bandit>=1.9.4",
+  "cloudpickle>=3.1.2",
   "dbos>=3.6.0,<3.7",
   "deptry>=0.25.1",
   "dspy>=3.4.1",

@@ -807,6 +807,7 @@ sandbox = [
 [package.dev-dependencies]
 dev = [
     { name = "bandit" },
+    { name = "cloudpickle" },
     { name = "dbos" },
     { name = "deptry" },
     { name = "dspy" },
@@ -859,6 +860,7 @@ provides-extras = ["browser", "dbos", "ffmpeg", "mcp", "sandbox", "all"]
 [package.metadata.requires-dev]
 dev = [
     { name = "bandit", specifier = ">=1.9.4" },
+    { name = "cloudpickle", specifier = ">=3.1.2" },
     { name = "dbos", specifier = ">=3.6.0,<3.7" },
     { name = "deptry", specifier = ">=0.25.1" },
     { name = "dspy", specifier = ">=3.4.1" },
