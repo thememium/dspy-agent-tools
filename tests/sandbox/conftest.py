@@ -1,0 +1,49 @@
+"""Fixtures for the split sandbox test package."""
+
+from __future__ import annotations
+
+import sys
+import types
+from typing import Any, cast
+
+import pytest
+
+from . import helpers
+from .helpers import (
+    FakeImage,
+    FakeMicrosandbox,
+    FakeRegistryAuth,
+    FakeSandbox,
+    FakeVolume,
+)
+
+
+@pytest.fixture(autouse=True)
+def cleanup_fake_sandboxes():
+    yield
+    while helpers._FAKES:
+        helpers._FAKES.pop().kill()
+
+
+@pytest.fixture
+def fake_msb(monkeypatch, tmp_path):
+    FakeMicrosandbox.created = []
+    FakeImage.cached = set()
+    FakeImage.loaded = []
+    FakeImage.load_error = False
+    module = types.ModuleType("microsandbox")
+    fake_module = cast(Any, module)
+    fake_module.Sandbox = FakeMicrosandbox
+    fake_module.Volume = FakeVolume
+    fake_module.Image = FakeImage
+    fake_module.RegistryAuth = FakeRegistryAuth
+    monkeypatch.setitem(sys.modules, "microsandbox", module)
+
+    original_create = FakeMicrosandbox.create.__func__
+
+    async def create(cls, name: str, **kwargs) -> FakeSandbox:
+        kwargs["root"] = tmp_path
+        return await original_create(cls, name, **kwargs)
+
+    monkeypatch.setattr(FakeMicrosandbox, "create", classmethod(create))
+    return FakeMicrosandbox
