@@ -573,6 +573,13 @@ dependencies, and browser tools install Chromium, ffmpeg, fonts, and a
 with a compatible Python works — `setup` runs first, so it can install Python
 or system tools.
 
+Tool calls are network-isolated by default (`network=False`). Provisioning
+still has the microVM's network so dependencies can install; the worker then
+runs with only loopback. Pass `network=True` to let tools such as `web_search`
+and the browser reach the public internet, or pass a `microsandbox.Network`
+policy, profile, or profile list for finer control. `network` is a top-level
+option; `sandbox_options` rejects it.
+
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to
 guest paths. An image reference is created lazily with the SDK's

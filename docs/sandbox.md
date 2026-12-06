@@ -110,6 +110,34 @@ vm = await MicroVM.restore(
 tools = Sandbox(Browser(), sandbox=vm, path=".")
 ```
 
+## Network
+
+Tool calls are network-isolated by default (`network=False`). Provisioning
+still uses the microVM's default network, then the worker starts in a private
+Linux network namespace with only loopback. `web_search`, `web_news`, browser
+navigation, and any other tool that needs the internet fail until you opt in:
+
+```python
+from dspy_agent_tools import Sandbox, bash_exec, web_search
+
+tools = Sandbox(
+    [bash_exec, web_search],
+    image="python:3.13",
+    network=True,
+)
+```
+
+`network=True` allows public internet and DNS. A `microsandbox.Network`
+instance, a `NetworkProfile`, a profile name (`"public"`, `"private"`,
+`"host"`), or a sequence of profiles configures the VM policy directly.
+`"none"` disables the VM network entirely, so the image must already contain
+the guest dependencies; `"all"` allows everything.
+
+With a live `sandbox=` handle, the handle keeps the network it was created
+with; the default worker isolation still applies. Pass `network=None` to keep
+the handle's network reachable from tool calls. `network` is a top-level
+option, not a `sandbox_options` key.
+
 ## System packages
 
 System dependencies are detected from the wrapped tool modules and installed
@@ -203,9 +231,10 @@ the host Python.
 Owned VMs use the SDK's `SandboxConfig` fields directly: the wrapper passes
 `ephemeral=True` (the default; `ephemeral=False` keeps stopped state) and
 `workdir=workspace`, and forwards `sandbox_options=` to `Sandbox.create` for
-the rest (`cpus`, `memory`, `max_memory`, `network`, `secrets`, `ports`,
-`max_duration`, `idle_timeout`, `detached`, and so on). `image`, `volumes`,
-and `ephemeral` are reserved because the wrapper manages them.
+the rest (`cpus`, `memory`, `max_memory`, `secrets`, `ports`, `max_duration`,
+`idle_timeout`, `detached`, and so on). Use the top-level `network=` option for
+network policy. `image`, `volumes`, `ephemeral`, and `network` are reserved
+because the wrapper manages them.
 
 With a live handle, mounts and the image are the caller's responsibility.
 Passing `mounts` together with a live handle raises `ValueError`, because
