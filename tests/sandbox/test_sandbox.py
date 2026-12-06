@@ -99,7 +99,7 @@ class FakeFs:
         }
 
     async def write(self, path: str, data: bytes) -> None:
-        if self.write_error and path.endswith(".request.pkl"):
+        if self.write_error and ".request.pkl" in path:
             raise RuntimeError("write failed")
         local = self._local(path)
         local.parent.mkdir(parents=True, exist_ok=True)
@@ -120,6 +120,9 @@ class FakeFs:
 
     async def mkdir(self, path: str) -> None:
         self._local(path).mkdir(parents=True, exist_ok=True)
+
+    async def rename(self, src: str, dst: str) -> None:
+        self._local(src).replace(self._local(dst))
 
     async def exists(self, path: str) -> bool:
         return self._local(path).exists()
@@ -343,7 +346,11 @@ class FakeSandbox:
     def kill(self) -> None:
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
-            self.process.wait(timeout=5)
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
         if self._stderr_handle is not None:
             self._stderr_handle.close()
             self._stderr_handle = None

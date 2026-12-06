@@ -218,11 +218,12 @@ while True:
                 "traceback": traceback.format_exc(),
             }
         response = os.path.join(root, request_id + ".response.pkl")
+        temporary = response + ".tmp"
         try:
-            with open(response, "wb") as stream:
+            with open(temporary, "wb") as stream:
                 cloudpickle.dump(payload, stream)
         except BaseException:
-            with open(response, "wb") as stream:
+            with open(temporary, "wb") as stream:
                 pickle.dump(
                     {
                         "ok": False,
@@ -231,6 +232,7 @@ while True:
                     },
                     stream,
                 )
+        os.replace(temporary, response)
         try:
             os.remove(path)
         except OSError:
@@ -921,8 +923,10 @@ class Sandbox(Toolbox):
                 f"{name} could not be serialized for the sandbox"
             ) from exc
 
+        temporary = request_path + ".tmp"
         try:
-            await handle.fs.write(request_path, payload)
+            await handle.fs.write(temporary, payload)
+            await handle.fs.rename(temporary, request_path)
             try:
                 raw = await self._wait_response(handle, response_path, name)
             finally:
