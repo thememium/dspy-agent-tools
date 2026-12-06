@@ -23,6 +23,9 @@ _MODULE_STATE = frozenset({"callbacks", "history", "_compiled"})
 #: Where the agent keeps the guide from its last ``Patch`` call.
 _GUIDE_ATTR = "_dspy_agent_tools_guide"
 
+#: Where the agent keeps the policy applied to its tools across patches.
+_POLICY_ATTR = "_dspy_agent_tools_policy"
+
 _REPL_NOTE = (
     "Your Python code runs in a REPL that cannot spawn processes or open "
     "network connections. Call a tool from inside your code to reach the "
@@ -33,10 +36,20 @@ _REPL_NOTE = (
 _KINDS = ("ReAct", "ReActV2", "RLM")
 
 
-def _flatten(source: Any) -> list[Tool]:
-    """Tools from one source: a Tool, a callable, or a list of either."""
+def _flatten(source: Any, *, policy: Any = None) -> list[Tool]:
+    """Tools from one source: a Tool, a callable, or a list of either.
+
+    A ``Toolbox`` is rebuilt with ``policy`` so discovery facades resolve to
+    protected leaves instead of a protected facade.
+    """
     import dspy
 
+    from ..toolbox.toolbox import Toolbox
+
+    if isinstance(source, Toolbox):
+        if policy is not None:
+            source = Toolbox(source, mode=source.mode, policy=policy)
+        return list(source)
     if isinstance(source, dspy.Tool):
         return [source]
     if isinstance(source, (str, bytes)):
@@ -55,7 +68,7 @@ def _flatten(source: Any) -> list[Tool]:
         ) from exc
     tools: list[Tool] = []
     for item in items:
-        tools.extend(_flatten(item))
+        tools.extend(_flatten(item, policy=policy))
     return tools
 
 
@@ -106,16 +119,66 @@ def _internal_tools(kind: str) -> frozenset[str]:
     return _injected_tools(cls)
 
 
-def _same(a: Any, b: Any) -> bool:
-    """Whether two tools are one tool: the same object or the same function.
+def _origin(tool: Any) -> Any:
+    """Follow wrapper chains to the callable a tool was built from."""
+    value = getattr(tool, "func", tool)
+    seen: set[int] = set()
+    while id(value) not in seen:
+        seen.add(id(value))
+        wrapped = getattr(value, "__wrapped__", None)
+        if wrapped is None:
+            break
+        value = wrapped
+    return value
 
-    A bare function is wrapped in a fresh ``dspy.Tool`` on every call, so
-    patching ``read_file`` twice must compare the functions, not the wrappers.
+
+def _same(a: Any, b: Any) -> bool:
+    """Whether two tools are one tool: the same object or the same origin.
+
+    A bare function is wrapped in a fresh ``dspy.Tool`` on every call, and
+    Policy/Human/Durable add wrapper layers, so patching the same function twice
+    must compare the original callables, not the wrappers.
     """
     if a is b:
         return True
-    func = getattr(a, "func", None)
-    return func is not None and func is getattr(b, "func", None)
+    return _origin(a) is _origin(b)
+
+
+def _protect(tool: Any, policy: Any) -> Any:
+    """Apply ``policy`` to one tool, or fail closed on unsafe ordering."""
+    function = getattr(tool, "func", tool)
+    catalog = getattr(function, "__durable_toolbox_catalog__", None)
+    if isinstance(catalog, dict):
+        # A Toolbox built for this patch already protects each leaf; wrapping
+        # the discovery facade too would authorize the same call twice.
+        if all(
+            getattr(getattr(entry.tool, "func", entry.tool), "__policy_wrapper__", None)
+            is policy
+            for entry in catalog.values()
+        ):
+            return tool
+        raise ValueError(
+            f"Toolbox facade {tool.name!r} has unprotected leaves; build the "
+            "Toolbox with policy=... and add it in the same Patch call"
+        )
+    marker = getattr(function, "__policy_wrapper__", None)
+    if marker is not None:
+        if marker is not policy:
+            raise ValueError(f"tool {tool.name!r} is protected by a different Policy")
+        return tool
+    if getattr(function, "__human__", None) is not None:
+        raise ValueError(
+            f"Human tool {tool.name!r} has no policy-protected leaf; build it "
+            "with policy.require_human(tool) so approval precedes policy"
+        )
+    if getattr(function, "__durable_tool__", False) or getattr(
+        function, "__durable_workflow_tool__", False
+    ):
+        raise ValueError(
+            f"tool {tool.name!r} was checkpointed before policy wrapping; wrap "
+            "it with Policy before Durable.tool, or pass policy to Durable(...)"
+        )
+    return policy.wrap(tool, name=tool.name)
 
 
 def _blocks(
@@ -188,6 +251,10 @@ def _sources(tools: Any) -> list[Any]:
     ``tools=Skills(...)`` is one source that owns its section; ``tools=[skills,
     read_file]`` is two. A bare tool or function is one source.
     """
+    from ..toolbox.toolbox import Toolbox
+
+    if isinstance(tools, Toolbox):
+        return [tools]
     if callable(getattr(tools, "section", None)):
         return [tools]
     if isinstance(tools, (str, bytes)):
@@ -218,6 +285,7 @@ def Patch(
     drop: Any = (),
     guide: str | None = None,
     describe: bool = True,
+    policy: Any = None,
 ) -> Any:
     """Add ``tools`` to ``agent`` and inject tool guidance into its instructions.
 
@@ -248,6 +316,10 @@ def Patch(
             keeps it; pass ``guide=""`` to clear it.
         describe: Add the family sections. ``False`` appends only the tools and
             ``guide``.
+        policy: A :class:`~dspy_agent_tools.Policy` to protect every tool the
+            agent holds. A later ``Patch`` that adds tools applies the same
+            policy automatically. Pass ``policy=False`` to stop applying it to
+            future additions; already-protected tools stay wrapped.
 
     Returns:
         The same ``agent``, for chaining: ``agent = Patch(agent, tools=...)``.
@@ -282,6 +354,9 @@ def Patch(
 
         >>> agent = dspy.RLM("task -> report")
         >>> Patch(agent, guide="Never edit files under vendor/.")
+
+        >>> policy = Policy.from_directory("./policies")
+        >>> Patch(agent, tools=read_file, policy=policy)
     """
     if not hasattr(agent, "signature"):
         module = getattr(agent, "module", None)
@@ -297,9 +372,28 @@ def Patch(
             f"Patch() needs a dspy module with a signature, got {type(agent).__name__}"
         )
     kind = _kind(agent)
+    stored_policy = getattr(agent, _POLICY_ATTR, None)
+    if policy is False:
+        active_policy = None
+        policy_changed = stored_policy is not None
+    elif policy is not None:
+        if not callable(getattr(policy, "wrap", None)) or not callable(
+            getattr(policy, "session", None)
+        ):
+            raise TypeError(
+                "Patch(policy=...) must be a dspy_agent_tools.Policy or False"
+            )
+        active_policy = policy
+        policy_changed = stored_policy is not policy
+    else:
+        active_policy = stored_policy
+        policy_changed = False
+
     existing = _agent_tools(agent, kind)
     sources = _sources(tools)
-    incoming = [tool for source in sources for tool in _flatten(source)]
+    incoming = [
+        tool for source in sources for tool in _flatten(source, policy=active_policy)
+    ]
 
     checked = dict(existing)
     for tool in incoming:
@@ -331,6 +425,12 @@ def Patch(
     kept = [
         tool for tool in [*existing.values(), *additions] if tool.name not in removed
     ]
+    if active_policy is not None:
+        internal = _internal_tools(kind)
+        kept = [
+            tool if tool.name in internal else _protect(tool, active_policy)
+            for tool in kept
+        ]
 
     if guide is None:
         note = getattr(agent, _GUIDE_ATTR, None)
@@ -343,9 +443,12 @@ def Patch(
         blocks = [note] if note else []
     instructions = _with_region(base, blocks)
     setattr(agent, _GUIDE_ATTR, note)
-    if [tool.name for tool in kept] == list(existing) and (
-        instructions == agent.signature.instructions
+    if (
+        not policy_changed
+        and [tool.name for tool in kept] == list(existing)
+        and instructions == agent.signature.instructions
     ):
+        setattr(agent, _POLICY_ATTR, active_policy)
         return wrapper or agent
 
     demos = _demos(agent)
@@ -364,6 +467,7 @@ def Patch(
         kept,
     )
     _copy_module_state(agent, rebuilt)
+    setattr(agent, _POLICY_ATTR, active_policy)
     if wrapper is not None:
         wrapper._instrument()
         return wrapper
