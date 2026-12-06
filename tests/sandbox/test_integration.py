@@ -1,0 +1,93 @@
+"""Opt-in integration test against a real microsandbox microVM.
+
+Set ``DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1`` to run it. The image defaults
+to ``python:3.13-slim`` and can be overridden with
+``DSPY_AGENT_TOOLS_SANDBOX_IMAGE``; the image needs a ``python3`` interpreter
+but not cloudpickle, pip, or network access inside the guest. Pulling the
+image may require registry credentials (``msb registry login``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from dspy_agent_tools import Sandbox
+from dspy_agent_tools.sandbox import SandboxToolError
+
+RUN = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION") == "1"
+IMAGE = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_IMAGE", "python:3.13-slim")
+
+pytestmark = pytest.mark.integration
+
+
+def add(a: int, b: int) -> int:
+    """Add two integers."""
+    return a + b
+
+
+def read_text(path: str) -> str:
+    """Read a file inside the guest."""
+    return Path(path).read_text()
+
+
+def cloudpickle_origin() -> str:
+    """Report where the guest imported cloudpickle from."""
+    import cloudpickle
+
+    return cloudpickle.__file__
+
+
+def explode() -> None:
+    """Raise an error inside the guest."""
+    raise RuntimeError("integration failure")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def require_microsandbox():
+    if not RUN:
+        pytest.skip(
+            "set DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 to start a real microVM"
+        )
+    pytest.importorskip("microsandbox")
+
+
+def test_wrapper_round_trip_in_real_microvm(tmp_path):
+    import cloudpickle
+
+    # The guest has no pytest or test package, so serialize these functions by
+    # value instead of by module reference.
+    cloudpickle.register_pickle_by_value(sys.modules[__name__])
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "hello.txt").write_text("hello from the real guest")
+
+    tools = Sandbox(
+        [add, read_text, cloudpickle_origin, explode],
+        sandbox=IMAGE,
+        path=workspace,
+        name=f"dspy-integration-{os.getpid()}",
+    )
+
+    async def scenario() -> None:
+        try:
+            assert await tools[0].acall(a=20, b=22) == 42
+            assert (
+                await tools[1].acall(path=str(workspace / "hello.txt"))
+                == "hello from the real guest"
+            )
+            origin = await tools[2].acall()
+            assert origin.startswith("/tmp/dspy-agent-tools-cloudpickle-")
+            assert origin.endswith(".zip/cloudpickle/__init__.py")
+            with pytest.raises(SandboxToolError, match="integration failure"):
+                await tools[3].acall()
+        finally:
+            await tools.aclose()
+
+    asyncio.run(scenario())
+    assert tools.sandbox is None
