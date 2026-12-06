@@ -85,13 +85,35 @@ policy = Policy(
 )
 ```
 
-`session=` also accepts a `PolicyScope`; `session_id=`, `session_principal=`,
-`session_resource=`, `tenant_id=`, `scope=`, and `default_scope=` are the other
-constructor forms. `policy.session(...)` remains available for per-conversation
-or per-run isolation. Pass `default_scope=None` to require an explicit session
-and fail closed otherwise. `tenant_id` is available to
-input/principal/resource resolvers and backends; a policy language sees it only
-if the input mapper includes it in the authorized payload.
+`session=` also accepts a `PolicyScope` or a `PolicySession`. A passed
+`PolicySession` is pinned: calls reuse its trusted scope and backend state, and
+`Policy.close()` does not close it; the session's owner remains responsible for
+closing it. `session_id=`, `session_principal=`, `session_resource=`,
+`tenant_id=`, `scope=`, and `default_scope=` are the other constructor forms.
+`policy.session(...)` remains available for per-conversation or per-run
+isolation.
+
+To reuse one session across several policies without a `with` block:
+
+```python
+session = policy.open_session(
+    "conversation-1", principal="developer-42", resource="workspace-7"
+)
+try:
+    first = Policy(directory="./policies", tools=[read_file], session=session)
+    second = Policy(directory="./policies", tools=[edit_file], session=session)
+    ...
+finally:
+    session.release()  # or policy.close_session(session)
+```
+
+`open_session` opens the backend immediately. The owner policy keeps it alive;
+borrowed policies do not close it. `close_session`/`release` decrements the
+owner's reference count and closes the backend when the last reference is
+released. Pass `default_scope=None` to require an explicit session and fail
+closed otherwise. `tenant_id` is available to input/principal/resource
+resolvers and backends; a policy language sees it only if the input mapper
+includes it in the authorized payload.
 
 `.status()` reports open sessions, reference counts, and health. `.describe()`
 reports the actual loaded files, hash, policy ids, backend capabilities, and
