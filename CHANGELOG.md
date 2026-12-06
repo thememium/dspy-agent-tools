@@ -31,7 +31,8 @@
 - **sandbox**: add a top-level `network` option. Tool calls are blocked from
   external network access by default; `network=True` allows public egress for
   `web_search` and browser tools, and `microsandbox.Network` policies,
-  profiles, and profile lists pass through.
+  profiles, mappings (DNS, TLS, proxy, interception, policy fields), and
+  profile lists pass through.
 - **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
 - **durable**: adopt an existing process-wide DBOS runtime instead of
 - **durable**: make `schedule()` idempotent across restarts with

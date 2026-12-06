@@ -576,8 +576,9 @@ or system tools.
 Tool calls are network-isolated by default (`network=False`). Provisioning
 still has the microVM's network so dependencies can install; the worker then
 runs with only loopback. Pass `network=True` to let tools such as `web_search`
-and the browser reach the public internet, or pass a `microsandbox.Network`
-policy, profile, or profile list for finer control. `network` is a top-level
+and the browser reach the public internet, or pass a `microsandbox.Network`,
+a network mapping (`dns`, `tls`, `proxy`, `intercept_tls`, policy fields,
+profiles), or a profile list for finer control. `network` is a top-level
 option; `sandbox_options` rejects it.
 
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as

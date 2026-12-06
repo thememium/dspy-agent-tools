@@ -133,6 +133,33 @@ instance, a `NetworkProfile`, a profile name (`"public"`, `"private"`,
 `"none"` disables the VM network entirely, so the image must already contain
 the guest dependencies; `"all"` allows everything.
 
+A mapping accepts the fields of `microsandbox.Network` plus the create-time
+network options `proxy` and `intercept_tls`. `dns` and `tls` accept their SDK
+config objects or mappings:
+
+```python
+tools = Sandbox(
+    [web_search],
+    network={
+        "profile": "public",
+        "deny_domains": ["ads.example.com"],
+        "dns": {"nameservers": ["1.1.1.1"], "query_timeout_ms": 3000},
+        "tls": {"bypass": ["*.example.com"]},
+        "proxy": "socks5://127.0.0.1:1080",
+        "intercept_tls": True,
+    },
+)
+```
+
+Proxy mappings use `{"protocol": "socks5", "address": "127.0.0.1:1080"}`;
+`username` and `password_env` add credentials (the password is read from the
+host environment). `policy` accepts a `NetworkPolicy`, profile name, or
+profile sequence. Unknown keys raise `ValueError`.
+
+A native policy, mapping, or `"none"` also governs provisioning. Allow the
+package installs your image needs, or preinstall the guest dependencies and
+disable the automatic installs.
+
 With a live `sandbox=` handle, the handle keeps the network it was created
 with; the default worker isolation still applies. Pass `network=None` to keep
 the handle's network reachable from tool calls. `network` is a top-level
