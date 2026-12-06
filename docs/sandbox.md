@@ -27,15 +27,63 @@ Install the optional extra on the host:
 uv add "dspy-agent-tools[sandbox]"
 ```
 
-The guest image needs:
+The image only needs a Python interpreter that matches the host. Everything
+else is provisioned on the first call: `cloudpickle`, the host's
+`dspy_agent_tools` source, the package's dependencies pinned to the versions
+installed on the host, and any extra packages or setup commands you supply.
 
-- a Python interpreter (default `python3`),
-- every module and dependency used by the wrapped tools (for example
-  `dspy-agent-tools` itself).
+## Python version
 
-The wrapper uploads its own pure-Python `cloudpickle` into `/tmp` on the first
-call and prepends that zip to the guest's `sys.path`. The image does not need
-`cloudpickle`, `pip`, or network access.
+`python="auto"` (the default) probes `python{major}.{minor}`, `python3`, and
+`python`, and selects the first interpreter whose version equals the host's
+(`sys.version_info[:2]`, the version running DSPy). If none matches, the first
+tool call raises `SandboxError` before any tool runs:
+
+```text
+Sandbox guest needs Python 3.13 to match the host; found python3 (3.12).
+```
+
+The default image is derived from the host version
+(`mirror.gcr.io/library/python:3.13-slim` on Python 3.13), so the default image
+and host always agree. Pass an explicit interpreter with `python="/usr/bin/python3"`
+(verified the same way), or set `allow_python_mismatch=True` to accept the
+first interpreter that responds.
+
+## Provisioning
+
+On the first call the wrapper:
+
+1. runs every `setup=` shell command in the workspace — use this for
+   `apt-get`/`apk`/`pip` steps, compilers, ripgrep, or even installing Python
+   itself;
+2. resolves the guest Python as described above;
+3. uploads its `cloudpickle` and the exact host `dspy_agent_tools` source as
+   zip files and prepends them to `sys.path`;
+4. pip-installs the package's core requirements pinned to the host versions
+   (`rgapi==...`, `tree-sitter-language-pack==...`, and so on), plus extras
+   inferred from the wrapped tools (`mcp`, `browser`, `dbos`);
+5. pip-installs any `packages=` you provide.
+
+```python
+tools = Sandbox(
+    [bash_exec, read_file],
+    sandbox="ubuntu:24.04",
+    path="./project",
+    setup=[
+        "apt-get update",
+        "apt-get install -y python3.13 python3.13-venv ripgrep",
+    ],
+    packages=["pandas==2.3.3"],
+    extras=["mcp"],
+)
+```
+
+Pin guest dependencies to the host with `packages=` for anything beyond the
+package's own requirements. `install_package=False` skips the source upload;
+`install_dependencies=False` skips the pip install; `extras=` adds an optional
+extra explicitly. Pinning top-level requirements keeps the guest API
+compatible with the host, which matters for packages whose major versions
+change behavior (for example `tree-sitter-language-pack`).
 
 ## What gets mounted
 
@@ -83,8 +131,10 @@ vm = await MicroVM.create("worker", image="python:3.13")
 tools = Sandbox([bash_exec], sandbox=vm, path="./project")
 ```
 
-With an image reference (`"python:3.13"`, the default), the wrapper creates
-the VM lazily on the first tool call and owns its lifecycle. It also accepts
+With an image reference the wrapper creates the VM lazily on the first tool
+call and owns its lifecycle. The default image is
+`mirror.gcr.io/library/python:{host major}.{host minor}-slim`, which matches
+the host Python. It also accepts
 `name=`, `sandbox_options=` (extra fields for `Sandbox.create`, such as
 `cpus`, `memory`, `network`, `secrets`, `ports`, or `services`), `python=`, and
 `timeout=`.
@@ -172,5 +222,6 @@ DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integrat
 
 Override the image with `DSPY_AGENT_TOOLS_SANDBOX_IMAGE` (default
 `mirror.gcr.io/library/python:3.13-slim`, Google's public pull-through cache).
-Point it at Docker Hub with `msb registry login` if you prefer the upstream
-image.
+The test exercises automatic provisioning, package injection, and a real
+`read_file` tool call. Point it at Docker Hub with `msb registry login` if you
+prefer the upstream image.

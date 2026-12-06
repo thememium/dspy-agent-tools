@@ -531,7 +531,7 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 
 | Tool | Use it for |
 | --- | --- |
-| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (an image reference or a live handle), `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, plus `python=`, `timeout=`, and `sandbox_options=`. |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (an image reference or a live handle), `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, `packages=`/`extras=`/`setup=` for guest additions, plus `python=` (default `"auto"`), `timeout=`, and `sandbox_options=`. |
 | **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
 
 ```python
@@ -554,10 +554,20 @@ catalog = Toolbox(
 ```
 
 The host keeps each tool's schema; the call is pickled into the guest with
-`cloudpickle` and executed by the guest's Python interpreter. The image must
-provide `python3` and the wrapped tools' dependencies; the wrapper uploads its
-own `cloudpickle` copy, so no pip, network access, or preinstalled
-`cloudpickle` is required.
+`cloudpickle` and executed by the guest's Python interpreter. `python="auto"`
+selects a guest interpreter matching the host's major/minor version and raises
+`SandboxError` on a mismatch (`allow_python_mismatch=True` overrides it). The
+default image is derived from the host version
+(`mirror.gcr.io/library/python:{major}.{minor}-slim`).
+
+On the first call the wrapper runs `setup=` commands, then uploads
+`cloudpickle` and the host's `dspy_agent_tools` source, and pip-installs the
+package's core requirements pinned to the host versions plus extras inferred
+from the wrapped tools. `packages=` adds more pip requirements;
+`install_package=False` / `install_dependencies=False` disable the automatic
+parts. Any image with a compatible Python works — `setup` runs first, so it can
+install Python or system tools.
+
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to
 guest paths. An image reference is created lazily and stopped/removed by
