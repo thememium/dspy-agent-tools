@@ -86,6 +86,30 @@ extra explicitly. Pinning top-level requirements keeps the guest API
 compatible with the host, which matters for packages whose major versions
 change behavior (for example `tree-sitter-language-pack`).
 
+Provisioning is idempotent, so a guest that is already provisioned pays almost
+nothing: the system-package step first asks the image's package manager
+whether every package is installed, and the pip step checks the pinned
+distributions with `importlib.metadata` before running pip. This makes
+restored snapshots and prebuilt images fast without extra flags. Use
+`await tools.prepare()` to run provisioning without invoking a tool, for
+example before capturing a snapshot of the installed Chromium and Python
+packages:
+
+```python
+tools = Sandbox(Browser(), sandbox="python:3.13-slim", path=".")
+await tools.prepare()
+await tools.sandbox.snapshot("browser-cache", initial_checkpoint="ready")
+
+# Later runs
+from microsandbox import Sandbox as MicroVM, Snapshot, Volume
+
+head = await (await Snapshot.get("browser-cache")).head()
+vm = await MicroVM.restore(
+    head, name="browser", workdir="/workspace", volumes={"/workspace": Volume.bind(".")}
+)
+tools = Sandbox(Browser(), sandbox=vm, path=".")
+```
+
 ## System packages
 
 System dependencies are detected from the wrapped tool modules and installed
@@ -350,8 +374,20 @@ opens a page:
 uv run poe test-integration-browser
 ```
 
-It launches a longer, network-heavy run. Point `DSPY_AGENT_TOOLS_SANDBOX_IMAGE`
-at Docker Hub with `msb registry login` if you prefer the upstream image.
+The first run installs Chromium/ffmpeg and pip dependencies, then captures a
+microsandbox snapshot of the provisioned guest. Later runs restore that
+snapshot, so only the first run is network-heavy. The cache key includes the
+microsandbox version, the image, and the host Python version. The snapshot
+reports the full virtual disk size (about 4 GiB for this image). Disable it
+with `DSPY_AGENT_TOOLS_SANDBOX_BROWSER_SNAPSHOT=0`; clear it with:
+
+```bash
+uv run msb snapshot list
+uv run msb snapshot remove dspy-browser-<key>:ready
+```
+
+Point `DSPY_AGENT_TOOLS_SANDBOX_IMAGE` at Docker Hub with
+`msb registry login` if you prefer the upstream image.
 
 A Dockerfile build is covered by:
 
