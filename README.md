@@ -173,9 +173,10 @@ policy = Policy(
 )
 ```
 
-`session=` also accepts a `PolicyScope`. `session_id=`, `session_principal=`,
-`session_resource=`, `tenant_id=`, and `scope=` are equivalent constructor
-forms.
+`session=` also accepts a `PolicyScope` or an existing `PolicySession`; a
+`PolicySession` contributes its trusted scope, while the new `Policy` opens its
+own backend session. `session_id=`, `session_principal=`, `session_resource=`,
+`tenant_id=`, and `scope=` are equivalent constructor forms.
 
 The constructors install a local single-user scope, so no session block is
 needed. For production identity, pass `scope=PolicyScope(...)` (or

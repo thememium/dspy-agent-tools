@@ -153,9 +153,10 @@ class Policy:
     through iteration, so the policy itself can be passed as ``tools=policy``.
 
     Trusted identity is optional on the constructor: ``session=`` accepts a
-    session id or ``PolicyScope``, with ``session_principal=``,
-    ``session_resource=``, and ``tenant_id=`` filling in the scope; ``scope=``
-    and ``default_scope=`` accept the scope object directly.
+    session id, ``PolicyScope``, or ``PolicySession`` (whose trusted scope is
+    copied), with ``session_principal=``, ``session_resource=``, and
+    ``tenant_id=`` filling in the scope; ``scope=`` and ``default_scope=``
+    accept the scope object directly.
 
     A ``Policy`` is reusable across sessions. The backend is validated once at
     construction; each trusted :meth:`session` opens an isolated stateful
@@ -178,7 +179,7 @@ class Policy:
         event_schema: str | Path | None = None,
         require_manifest: bool = False,
         tools: Any = (),
-        session: str | PolicyScope | None = None,
+        session: str | PolicyScope | PolicySession | None = None,
         session_id: str | None = None,
         session_principal: str | None = None,
         session_resource: str | None = None,
@@ -206,6 +207,22 @@ class Policy:
             raise PolicyConfigurationError(
                 f"unknown on_denied {on_denied!r}: expected 'raise' or 'return'"
             )
+        if isinstance(session, PolicySession):
+            if any(
+                value is not None
+                for value in (
+                    session_id,
+                    session_principal,
+                    session_resource,
+                    tenant_id,
+                )
+            ):
+                raise PolicyConfigurationError(
+                    "session=PolicySession cannot be combined with identity arguments"
+                )
+            if scope is not None:
+                raise PolicyConfigurationError("pass session= or scope=, not both")
+            session = session.scope
         if isinstance(session, PolicyScope):
             if any(
                 value is not None

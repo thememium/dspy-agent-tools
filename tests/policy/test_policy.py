@@ -839,6 +839,39 @@ def test_constructor_accepts_session_identity():
     )
 
 
+def test_constructor_accepts_policy_session():
+    source_backend = FakeBackend()
+    source = make_policy(source_backend, default_scope=None)
+    with source.session(
+        "conversation-1", principal="developer-42", resource="workspace-7"
+    ) as session:
+        backend = FakeBackend()
+        policy = Policy(
+            make_bundle(),
+            backend=backend,
+            session=session,
+            tools=[lambda: 1],
+        )
+
+    assert policy.tools[0]() == 1
+    assert backend.sessions[0].requests[0].scope == session.scope
+
+    with pytest.raises(PolicyConfigurationError, match="PolicySession"):
+        Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session=session,
+            session_id="other",
+        )
+    with pytest.raises(PolicyConfigurationError, match="session= or scope="):
+        Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session=session,
+            scope=session.scope,
+        )
+
+
 def test_constructor_accepts_session_identity_keywords_and_scope():
     backend = FakeBackend()
     scope = PolicyScope("run-2", "dev-42", "workspace-7", "tenant-a")
