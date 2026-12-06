@@ -237,7 +237,9 @@ def test_policy_binding_validation_and_scope_factory():
 
     default_policy = make_policy(
         FakeBackend(),
-        default_scope=PolicyScope("s", "default-principal", "default-resource", "default-tenant"),
+        default_scope=PolicyScope(
+            "s", "default-principal", "default-resource", "default-tenant"
+        ),
     )
     default_binding = build_binding(default_policy, name="default", tenant=None)
     assert default_binding is not None
@@ -322,7 +324,9 @@ def test_durable_async_tool_checkpoints_policy():
     run = main.start(city="Paris")
     assert run.result() == "sunny:Paris"
     step = next(
-        step for step in run.steps() if step["function_name"].startswith("async-weather")
+        step
+        for step in run.steps()
+        if step["function_name"].startswith("async-weather")
     )
     assert step["output"]["policy"]["request"]["tool"] == "get_weather_async"
 

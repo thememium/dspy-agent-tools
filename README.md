@@ -203,7 +203,11 @@ MCP servers can be protected at connection time or at discovery:
 from dspy_agent_tools import MCP, Policy, Toolbox
 
 policy = Policy.from_directory("./policies")
-files = MCP(command="npx", args=["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], policy=policy)
+files = MCP(
+    command="npx",
+    args=["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+    policy=policy,
+)
 catalog = Toolbox(MCP(url="https://example.com/mcp"), mode="search", policy=policy)
 ```
 

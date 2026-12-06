@@ -113,7 +113,7 @@ from dspy_agent_tools import Patch, Policy, read_file
 
 policy = Policy.from_directory("./policies")
 Patch(agent, tools=read_file, policy=policy)
-Patch(agent, tools=bash_exec)          # read_file's policy is reused
+Patch(agent, tools=bash_exec)  # read_file's policy is reused
 Patch(agent, tools=new_tool, policy=False)  # stop applying it to additions
 
 with policy.session("run-1", principal="dev-42", resource="repo"):

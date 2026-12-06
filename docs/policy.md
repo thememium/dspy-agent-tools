@@ -233,7 +233,7 @@ from dspy_agent_tools import Patch, Policy, bash_exec, read_file, write_file
 policy = Policy.from_directory("./policies")
 agent = dspy.ReAct("question -> answer", tools=[])
 Patch(agent, tools=read_file, policy=policy)
-Patch(agent, tools=write_file)   # read_file's policy is reused
+Patch(agent, tools=write_file)  # read_file's policy is reused
 
 with policy.session("run-1", principal="dev-42", resource="workspace-7"):
     agent(question="Summarize README.md")
@@ -391,14 +391,16 @@ from dspy_agent_tools.policy import (
     PolicyBundle,
 )
 
+
 class MySession:
     def authorize(self, request):
         return BackendDecision(allowed=..., decision="Allow", reasons=())
 
-    def observe(self, event):       # optional
+    def observe(self, event):  # optional
         ...
 
     def close(self): ...
+
 
 class MyBackend:
     name = "my-engine"
@@ -407,11 +409,12 @@ class MyBackend:
     )
 
     def validate(self, bundle: PolicyBundle):
-        ...                         # raise PolicySchemaError / PolicyConfigurationError
+        ...  # raise PolicySchemaError / PolicyConfigurationError
         return ()
 
     def open(self, bundle, scope):
         return MySession()
+
 
 policy = Policy(bundle, backend=MyBackend())
 ```
