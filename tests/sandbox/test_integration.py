@@ -176,6 +176,22 @@ def test_browser_inside_real_microvm(tmp_path):
                 url="https://example.com", format="text"
             )
             assert "Example Domain" in str(result)
+
+            snapshot = await by_name["browser_snapshot"].acall(
+                format="both", max_nodes=200
+            )
+            assert snapshot["status"] == "ok"
+            assert snapshot["node_count"] > 0
+            assert snapshot["nodes"]
+            assert (
+                "This domain is for use in documentation examples" in snapshot["text"]
+            )
+
+            evaluated = await by_name["browser_evaluate"].acall(
+                script="return document.title"
+            )
+            assert evaluated["status"] == "ok"
+            assert evaluated["result"] == "Example Domain"
         finally:
             await tools.aclose()
             if cached is not None:

@@ -174,6 +174,7 @@ class FakeSandbox:
         detached_error: Exception | None = None,
         worker_start: bool = True,
         worker_stops: bool = False,
+        reject_register: bool = False,
         inspect_error: bool = False,
         logs_error: bool = False,
         write_error: bool = False,
@@ -209,6 +210,7 @@ class FakeSandbox:
         self.detached_error = detached_error
         self.worker_start = worker_start
         self.worker_stops = worker_stops
+        self.reject_register = reject_register
         self.inspect_error = inspect_error
         self.logs_error = logs_error
         self.python_version = python_version
@@ -297,6 +299,11 @@ class FakeSandbox:
         if self.detached_error is not None:
             raise self.detached_error
         script = args[1]
+        if self.reject_register:
+            script = script.replace(
+                'payload = {"ok": True, "value": value}',
+                'payload = {"ok": False, "error": "rejected"}',
+            )
         mapped = [
             str(self.fs._local(value)) if value.startswith("/") else value
             for value in args[2:]
@@ -1131,9 +1138,9 @@ def test_system_package_install_failure_raises(tmp_path):
 
 
 def test_worker_ready_timeout(monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.worker as worker_module
 
-    monkeypatch.setattr(sandbox_module, "_WORKER_READY_TIMEOUT", 0.2)
+    monkeypatch.setattr(worker_module, "_WORKER_READY_TIMEOUT", 0.2)
     handle = FakeSandbox(tmp_path, worker_start=False)
     tools = Sandbox([add], sandbox=handle, path=tmp_path)
 
@@ -1191,7 +1198,7 @@ def _docker_runner(calls):
 
 
 def test_dockerfile_builds_and_loads_the_image(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.images as sandbox_module
 
     calls: list[list[str]] = []
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
@@ -1228,7 +1235,7 @@ def test_dockerfile_builds_and_loads_the_image(fake_msb, monkeypatch, tmp_path):
 
 
 def test_dockerfile_uses_cached_image(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.images as sandbox_module
 
     calls: list[list[str]] = []
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
@@ -1243,7 +1250,7 @@ def test_dockerfile_uses_cached_image(fake_msb, monkeypatch, tmp_path):
 
 
 def test_dockerfile_requires_docker(monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.images as sandbox_module
 
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: None)
     tools = Sandbox([add], dockerfile=_dockerfile(tmp_path), path=tmp_path)
@@ -1253,7 +1260,7 @@ def test_dockerfile_requires_docker(monkeypatch, tmp_path):
 
 
 def test_docker_build_failure_reports_output(monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.images as sandbox_module
 
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
     monkeypatch.setattr(
@@ -1268,7 +1275,7 @@ def test_docker_build_failure_reports_output(monkeypatch, tmp_path):
 
 
 def test_docker_save_failure_reports_output(monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.images as sandbox_module
 
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
     monkeypatch.setattr(
@@ -1339,7 +1346,7 @@ def test_registry_auth_from_docker_auths(fake_msb, monkeypatch, tmp_path):
 
 
 def test_registry_auth_from_credential_helper(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.registry as sandbox_module
 
     config = tmp_path / "docker"
     config.mkdir()
@@ -1362,7 +1369,7 @@ def test_registry_auth_from_credential_helper(fake_msb, monkeypatch, tmp_path):
 
 
 def test_registry_auth_falls_back_when_helper_fails(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.registry as sandbox_module
 
     config = tmp_path / "docker"
     config.mkdir()
@@ -1389,7 +1396,7 @@ def test_registry_auth_falls_back_when_helper_fails(fake_msb, monkeypatch, tmp_p
 
 
 def test_registry_helper_exception_is_ignored(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.registry as sandbox_module
 
     config = tmp_path / "docker"
     config.mkdir()
@@ -1485,7 +1492,7 @@ def test_registry_invalid_auth_entry(monkeypatch, tmp_path):
 
 
 def test_image_load_failure_raises(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.images as sandbox_module
 
     monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
     monkeypatch.setattr(sandbox_module.subprocess, "run", _docker_runner([]))
@@ -1510,7 +1517,7 @@ def test_registry_auth_object_is_passed_through(fake_msb, tmp_path):
 
 
 def test_registry_helper_invalid_json(fake_msb, monkeypatch, tmp_path):
-    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+    import dspy_agent_tools.sandbox.registry as sandbox_module
 
     config = tmp_path / "docker"
     config.mkdir()
@@ -1536,3 +1543,39 @@ def test_registry_auth_invalid_utf8(monkeypatch, tmp_path):
     )
     monkeypatch.setenv("DOCKER_CONFIG", str(config))
     assert _docker_registry_auth("registry.example.com/app:1") is None
+
+
+def test_empty_catalog_skips_registration(fake_msb, tmp_path):
+    tools = Sandbox(
+        [],
+        path=tmp_path,
+        install_package=False,
+        install_dependencies=False,
+        install_system_dependencies=False,
+    )
+
+    async def scenario() -> None:
+        handle = await tools._ensure_handle()
+        await tools._prepare(handle)
+
+    asyncio.run(scenario())
+    assert tools._sent_tools == set()
+
+
+def test_rejected_registration_falls_back(tmp_path):
+    handle = FakeSandbox(tmp_path, reject_register=True)
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        install_package=False,
+        install_dependencies=False,
+        install_system_dependencies=False,
+    )
+
+    async def scenario() -> None:
+        handle = await tools._ensure_handle()
+        await tools._prepare(handle)
+
+    asyncio.run(scenario())
+    assert tools._sent_tools == set()
