@@ -35,6 +35,11 @@
 - **mcp**: add `MCP(..., policy=...)` and session-preserving
   `policy.wrap(MCPTools)` protection, with `Toolbox` leaf authorization for
   progressive MCP discovery.
+- **policy**: constructors install a local default scope so
+  `Toolbox(..., policy=policy)` and agent calls work without a `with` block;
+  pass `default_scope=None` to require an explicit session.
+  `Policy(directory=..., files=..., source=..., tools=...)` now loads the
+  policy and wraps tools directly; the policy is iterable and exposes `.tools`.
 
 - **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
 - **durable**: adopt an existing process-wide DBOS runtime instead of
