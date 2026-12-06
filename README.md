@@ -139,15 +139,32 @@ uv add "dspy-agent-tools[policy]"
 
 ```python
 import dspy
-from dspy_agent_tools import Policy, Toolbox, edit_file, read_file
+from dspy_agent_tools import (
+    Policy,
+    read_file,
+    edit_file,
+    delete_file,
+)
 
-policy = Policy.from_directory("./policies")
-tools = Toolbox([read_file, edit_file], mode="code", policy=policy)
+policy = Policy(
+    directory="./policies",
+    tools=[read_file, edit_file, delete_file],
+)
 
-with policy.session("conversation-1", principal="developer-42", resource="workspace-7"):
-    agent = dspy.RLM("task -> answer", tools=tools)
-    agent(task="Refactor the authentication service")
+agent = dspy.RLM("task -> answer", tools=policy)
+agent(task="Refactor the authentication service")
 ```
+
+`Policy` accepts `directory=`, `files=[...]`, or `source=` with `policy_schema=`.
+The wrapped tools are available as `policy.tools`, and the policy itself is
+iterable, so it can be passed directly as `tools=policy`. `Toolbox(..., policy=policy)`
+remains available when you want progressive discovery or `mode="code"`.
+
+The constructors install a local single-user scope, so no session block is
+needed. For production identity, pass `scope=PolicyScope(...)` (or
+`default_scope=...`) or use `policy.session(...)` around calls that need
+per-conversation isolation. Pass `default_scope=None` to require an explicit
+session and fail closed otherwise.
 
 `on_denied="return"` returns a structured observation instead of raising.
 `mode="log_only"` records `would_have_denied` and lets the call proceed while
