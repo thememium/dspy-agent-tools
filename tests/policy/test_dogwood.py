@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any, cast
@@ -205,6 +206,94 @@ def test_direct_session_observe_and_close_are_noops():
     )
     assert session.observe(event) is None
     assert session.close() is None
+
+
+def test_calls_from_several_threads_share_one_native_session():
+    scope = PolicyScope("s", 'Agent::OAuthUser::"alice"', 'Agent::Gateway::"trading"')
+    policy = transfer_policy(scope=scope)
+    tool = policy.wrap(lambda amount: amount)
+    errors: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            assert tool(20) == 20
+        except BaseException as exc:  # noqa: BLE001 - observed by the test
+            errors.append(exc)
+
+    try:
+        threads = [threading.Thread(target=call) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        # The cap is shared, so both worker calls hit one temporal history.
+        with pytest.raises(PolicyDenied):
+            tool(20)
+    finally:
+        policy.close()
+
+
+def test_session_close_and_authorize_after_close_from_any_thread():
+    backend = DogwoodBackend()
+    bundle = PolicyBundle.from_files(TRANSFER, policy_schema=SCHEMA, event_schema=EVENT)
+    scope = PolicyScope("s", 'Agent::OAuthUser::"alice"', 'Agent::Gateway::"trading"')
+    session = cast(DogwoodSession, backend.open(bundle, scope))
+    request = PolicyRequest(
+        action="Agent::Action::Transfer",
+        principal=scope.principal,
+        resource=scope.resource,
+        input={"amount": 20, "user": "alice"},
+        scope=scope,
+        tool="transfer",
+        operation_id="op",
+        timestamp=0,
+    )
+    assert session.authorize(request).allowed
+    errors: list[BaseException] = []
+
+    def close() -> None:
+        try:
+            session.close()
+        except BaseException as exc:  # noqa: BLE001 - observed by the test
+            errors.append(exc)
+
+    thread = threading.Thread(target=close)
+    thread.start()
+    thread.join()
+    assert errors == []
+    with pytest.raises(PolicyBackendError, match="closed"):
+        session.authorize(request)
+
+
+def test_engine_error_from_the_owner_thread_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    dogwood = pytest.importorskip("dogwood")
+
+    def fail(*_args: Any) -> str:
+        raise RuntimeError("engine offline")
+
+    monkeypatch.setattr(dogwood.native.NativeAuthorizer, "authorize_request", fail)
+    backend = DogwoodBackend()
+    bundle = PolicyBundle.from_files(TRANSFER, policy_schema=SCHEMA, event_schema=EVENT)
+    scope = PolicyScope("s", 'Agent::OAuthUser::"alice"', 'Agent::Gateway::"trading"')
+    session = cast(DogwoodSession, backend.open(bundle, scope))
+    request = PolicyRequest(
+        action="Agent::Action::Transfer",
+        principal=scope.principal,
+        resource=scope.resource,
+        input={"amount": 20, "user": "alice"},
+        scope=scope,
+        tool="transfer",
+        operation_id="op",
+        timestamp=0,
+    )
+    try:
+        with pytest.raises(PolicyBackendError, match="engine offline"):
+            session.authorize(request)
+    finally:
+        session.close()
 
 
 def test_unknown_decision_and_engine_error_fail_closed():

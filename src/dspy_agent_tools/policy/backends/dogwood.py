@@ -6,11 +6,21 @@ observe. It does not accept response or error events, so
 ``capabilities.observes_outcomes`` is false. Dogwood policies in this mode must
 encode completion in request fields (the upstream shopping example uses
 ``status``) or wait for a backend that can record outcomes.
+
+The binding's ``NativeAuthorizer`` is an unsendable PyO3 class: calling it, or
+dropping it, on any thread but its creator panics. Tool calls arrive on
+arbitrary threads (agent workers, ``asyncio.to_thread``), and garbage
+collection can run anywhere, so each authorizer is created on and served by a
+dedicated owner thread.
 """
 
 from __future__ import annotations
 
+import queue
 import re
+import threading
+import weakref
+from collections.abc import Callable
 from typing import Any
 
 from ..bundle import PolicyBundle
@@ -30,6 +40,130 @@ from .base import BackendSession
 from .context import runtime_bundle
 
 _QUOTED_ACTION = re.compile(r'^(.*::)"([^"]*)"$')
+
+
+def _detach_traceback(exc: BaseException) -> None:
+    """Cut references that would keep owner-thread frames alive.
+
+    A traceback crossing to the calling thread can outlive the owner thread,
+    and its frames keep the native authorizer reachable from whichever thread
+    eventually releases the exception. Dropping the traceback chain here keeps
+    the object's release on its owner.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        current.__traceback__ = None
+        following = current.__cause__ or current.__context__
+        current.__cause__ = None
+        current.__context__ = None
+        current = following
+
+
+class _AuthorizerThread:
+    """A queue-backed owner for one unsendable native authorizer.
+
+    ``factory`` runs on the new thread, so the object it returns is created,
+    used, and released there. Jobs run in submission order; per-session
+    serialization is the caller's responsibility.
+    """
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._jobs: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._closed = False
+        self._error: BaseException | None = None
+        self._ready = threading.Event()
+        self._thread = threading.Thread(
+            target=self._serve,
+            args=(factory,),
+            name="dogwood-authorizer",
+            daemon=True,
+        )
+        self._thread.start()
+        self._ready.wait()
+        error, self._error = self._error, None
+        if error is not None:
+            self._closed = True
+            self._thread.join()
+            raise error
+
+    def call(self, callback: Callable[[Any], Any]) -> Any:
+        """Run ``callback(authorizer)`` on the owner thread and return its result."""
+        done = threading.Event()
+        outcome: list[Any] = []
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("dogwood authorizer is closed")
+            self._jobs.put((callback, outcome, done))
+        done.wait()
+        succeeded, value = outcome[0]
+        if succeeded:
+            return value
+        raise value
+
+    def stop(self) -> None:
+        """Ask the owner thread to release the authorizer without waiting."""
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._jobs.put(None)
+
+    def close(self) -> None:
+        """Release the authorizer on its owner thread and wait for the exit."""
+        self.stop()
+        self._thread.join()
+
+    def _serve(self, factory: Callable[[], Any]) -> None:
+        try:
+            authorizer = factory()
+        except BaseException as exc:  # noqa: BLE001 - re-raised to the caller
+            _detach_traceback(exc)
+            self._error = exc
+            return
+        finally:
+            self._ready.set()
+        while True:
+            job = self._jobs.get()
+            if job is None:
+                return
+            callback, outcome, done = job
+            try:
+                outcome.append((True, callback(authorizer)))
+            except BaseException as exc:  # noqa: BLE001 - re-raised to the caller
+                # A traceback would keep this frame, and its native local,
+                # alive after the owner thread exits; the object would then be
+                # dropped by whichever thread releases the exception.
+                _detach_traceback(exc)
+                outcome.append((False, exc))
+            finally:
+                done.set()
+
+
+class _AffineAuthorizer:
+    """Handle for a native authorizer that may only run on its owner thread."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._thread = _AuthorizerThread(factory)
+        self._finalizer = weakref.finalize(self, self._thread.stop)
+
+    def authorize_request(
+        self,
+        action: str,
+        principal: str,
+        resource: str,
+        payload: dict[str, Any],
+    ) -> str:
+        return self._thread.call(
+            lambda authorizer: authorizer.authorize_request(
+                action, principal, resource, payload
+            )
+        )
+
+    def close(self) -> None:
+        self._finalizer.detach()
+        self._thread.close()
 
 
 class DogwoodBackend:
@@ -96,10 +230,12 @@ class DogwoodBackend:
         bundle = runtime_bundle(bundle, self.context_group)
         native = _native()
         try:
-            authorizer = native.NativeAuthorizer(
-                bundle.policy_source,
-                bundle.policy_schema,
-                bundle.event_schema,
+            authorizer = _AffineAuthorizer(
+                lambda: native.NativeAuthorizer(
+                    bundle.policy_source,
+                    bundle.policy_schema,
+                    bundle.event_schema,
+                )
             )
         except Exception as exc:
             raise PolicyBackendError(
@@ -149,7 +285,10 @@ class DogwoodSession:
         del event
 
     def close(self) -> None:
-        """Drop the native authorizer reference."""
+        """Release the native authorizer on its owner thread."""
+        close = getattr(self.authorizer, "close", None)
+        if callable(close):
+            close()
 
 
 def _native() -> Any:
