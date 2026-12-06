@@ -111,6 +111,11 @@ exclude = ["**/__pycache__", "**/.venv"]
 # Ty uses rule = "level" format (error, warn, ignore)
 # See all rules at: https://docs.astral.sh/ty/reference/rules/
 
+[tool.pytest.ini_options]
+markers = [
+  "integration: starts a real microsandbox microVM (opt in with DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1)",
+]
+
 [tool.poe.tasks]
 clean-full = "sh -c 'uv run isort . && uv run ruff check . --fix && uv run ruff format . && uv run deptry . && uv run ty check'"
 clean = "sh -c 'uv run isort . && uv run ruff format .'"
@@ -119,6 +124,9 @@ clean = "sh -c 'uv run isort . && uv run ruff format .'"
 # per run, e.g. PYTEST_XDIST_AUTO_NUM_WORKERS=4 uv run poe test.
 test = "sh -c 'PYTEST_XDIST_AUTO_NUM_WORKERS=$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 )) uv run pytest tests/ -n auto --dist worksteal -v $@' --"
 test-cov = "sh -c 'PYTEST_XDIST_AUTO_NUM_WORKERS=$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 )) uv run pytest tests/ -n auto --dist worksteal -v --cov=dspy_agent_tools --cov-report=term-missing $@' --"
+# Starts a real microVM. Set DSPY_AGENT_TOOLS_SANDBOX_IMAGE to override the
+# default python:3.13-slim image; pulling it may require `msb registry login`.
+test-integration = "sh -c 'DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 uv run pytest tests/sandbox/test_integration.py -v $@' --"
 sort = "uv run isort ."
 lint = "uv run ruff check ."
 format = "uv run ruff format ."
