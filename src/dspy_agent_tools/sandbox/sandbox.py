@@ -338,9 +338,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             if self._handle is not None:
                 return self._handle
             try:
-                from microsandbox import Network, NetworkProfile
+                from microsandbox import Network, NetworkProfile, Volume
                 from microsandbox import Sandbox as Microsandbox
-                from microsandbox import Volume
             except ImportError as exc:  # pragma: no cover - environment specific
                 raise ImportError(
                     "dspy_agent_tools.Sandbox requires microsandbox. "
@@ -360,9 +359,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 await self._build_local_image()
             assert self._image is not None  # only image-backed sandboxes get here
             options = dict(self._options)
-            resolved_network = _network_option(
-                self._network, Network, NetworkProfile
-            )
+            resolved_network = _network_option(self._network, Network, NetworkProfile)
             if resolved_network is not None:
                 options["network"] = resolved_network
             if "registry_auth" not in options and self._dockerfile_path is None:

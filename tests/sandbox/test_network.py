@@ -29,12 +29,8 @@ def test_true_allows_public_internet(fake_msb, tmp_path):
     assert tools[0](a=1, b=2) == 3
 
     created = fake_msb.created[-1]
-    assert created["network"] == FakeNetwork(
-        "profiles", (FakeNetworkProfile.PUBLIC,)
-    )
-    assert created["handle"].detached[0]["env"] == {
-        "DSPY_AGENT_TOOLS_SANDBOX": "1"
-    }
+    assert created["network"] == FakeNetwork("profiles", (FakeNetworkProfile.PUBLIC,))
+    assert created["handle"].detached[0]["env"] == {"DSPY_AGENT_TOOLS_SANDBOX": "1"}
 
 
 def test_named_profiles_and_lists(fake_msb, tmp_path):
@@ -51,16 +47,14 @@ def test_named_profiles_and_lists(fake_msb, tmp_path):
     assert created["network"] == FakeNetwork(
         "profiles", (FakeNetworkProfile.PUBLIC, FakeNetworkProfile.PRIVATE)
     )
-    assert "DSPY_AGENT_TOOLS_ISOLATE_NETWORK" not in created["handle"].detached[0][
-        "env"
-    ]
+    assert (
+        "DSPY_AGENT_TOOLS_ISOLATE_NETWORK" not in created["handle"].detached[0]["env"]
+    )
 
 
 def test_none_and_all_policies(fake_msb, tmp_path):
     for value, expected in (("none", FakeNetwork("none")), ("all", FakeNetwork("all"))):
-        tools = Sandbox(
-            [add], sandbox="python:3.13", path=tmp_path, network=value
-        )
+        tools = Sandbox([add], sandbox="python:3.13", path=tmp_path, network=value)
         assert tools[0](a=1, b=2) == 3
         assert fake_msb.created[-1]["network"] == expected
 
@@ -97,9 +91,9 @@ def test_invalid_network_values_are_rejected(tmp_path):
         )
 
     with pytest.raises(ValueError, match="network profile"):
-        Sandbox([add], sandbox="python:3.13", path=tmp_path, network="loopback")[
-            0
-        ](a=1, b=2)
+        Sandbox([add], sandbox="python:3.13", path=tmp_path, network="loopback")[0](
+            a=1, b=2
+        )
 
 
 def test_isolation_probe_failure_is_actionable(tmp_path):
