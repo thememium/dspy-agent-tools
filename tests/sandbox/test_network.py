@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import pytest
-from microsandbox import Network, NetworkProfile, OutboundProxy, TlsConfig
+from microsandbox import (
+    Network,
+    NetworkPolicy,
+    NetworkProfile,
+    OutboundProxy,
+    TlsConfig,
+)
 from microsandbox.types import DnsConfig
 
 from dspy_agent_tools import Sandbox
 from dspy_agent_tools.sandbox import SandboxError
-from dspy_agent_tools.sandbox.network import _network_option
+from dspy_agent_tools.sandbox.network import _dns_config, _network_option
 
 from .helpers import FakeNetwork, FakeNetworkProfile, FakeSandbox, add
 
@@ -224,6 +230,148 @@ def test_network_mapping_rejects_unknown_keys():
     with pytest.raises(ValueError, match="either 'profile'"):
         _network_option(
             {"profile": "public", "policy": "private"},
+            Network,
+            NetworkProfile,
+        )
+
+
+def test_profile_instances_strings_and_empty_sequences():
+    network, options = _network_option(NetworkProfile.PUBLIC, Network, NetworkProfile)
+    assert isinstance(network, Network)
+    assert options == {}
+
+    network, _ = _network_option("public", Network, NetworkProfile)
+    assert isinstance(network, Network)
+
+    network, _ = _network_option([], Network, NetworkProfile)
+    assert network == Network.none()
+
+
+def test_profiles_reject_non_sequence_values():
+    with pytest.raises(TypeError, match="profiles"):
+        _network_option({"profile": 123}, Network, NetworkProfile)
+
+
+def test_dns_shorthands_and_invalid_types():
+    network, _ = _network_option({"dns": "1.1.1.1"}, Network, NetworkProfile)
+    assert network is not None
+    assert network.dns.nameservers == ("1.1.1.1",)
+
+    network, _ = _network_option(
+        {"dns": ["1.1.1.1", "1.0.0.1"]}, Network, NetworkProfile
+    )
+    assert network is not None
+    assert network.dns.nameservers == ("1.1.1.1", "1.0.0.1")
+
+    with pytest.raises(TypeError, match="network dns"):
+        _network_option({"dns": 123}, Network, NetworkProfile)
+
+
+def test_dns_config_requires_the_sdk_type():
+    with pytest.raises(RuntimeError, match="DnsConfig"):
+        _dns_config({}, None)
+
+
+def test_tls_rejects_unknown_options_and_wrong_types():
+    with pytest.raises(ValueError, match="Unknown Sandbox network tls"):
+        _network_option({"tls": {"nope": 1}}, Network, NetworkProfile)
+
+    with pytest.raises(TypeError, match="network tls"):
+        _network_option({"tls": 123}, Network, NetworkProfile)
+
+
+def test_proxy_error_branches():
+    with pytest.raises(ValueError, match="include a scheme"):
+        _network_option({"proxy": "127.0.0.1:1080"}, Network, NetworkProfile)
+
+    with pytest.raises(ValueError, match="needs 'protocol' and 'address'"):
+        _network_option(
+            {"proxy": {"address": "127.0.0.1:1080"}}, Network, NetworkProfile
+        )
+
+    with pytest.raises(TypeError, match="network proxy"):
+        _network_option({"proxy": 123}, Network, NetworkProfile)
+
+    with pytest.raises(ValueError, match="credentials belong"):
+        _network_option(
+            {"proxy": "socks5://user:pass@127.0.0.1:1080"},
+            Network,
+            NetworkProfile,
+        )
+
+    with pytest.raises(ValueError, match="protocol"):
+        _network_option({"proxy": "ftp://127.0.0.1:21"}, Network, NetworkProfile)
+
+    with pytest.raises(ValueError, match="Unknown Sandbox network proxy"):
+        _network_option(
+            {
+                "proxy": {
+                    "protocol": "socks5",
+                    "address": "127.0.0.1:1080",
+                    "bogus": 1,
+                }
+            },
+            Network,
+            NetworkProfile,
+        )
+
+    with pytest.raises(ValueError, match="need both"):
+        _network_option(
+            {
+                "proxy": {
+                    "protocol": "socks5",
+                    "address": "127.0.0.1:1080",
+                    "username": "sandbox",
+                }
+            },
+            Network,
+            NetworkProfile,
+        )
+
+
+def test_proxy_http_and_socks4_mappings():
+    _, options = _network_option(
+        {"proxy": "http://127.0.0.1:3128"}, Network, NetworkProfile
+    )
+    assert options["proxy"].protocol == "http_connect"
+
+    _, options = _network_option(
+        {
+            "proxy": {
+                "protocol": "socks4",
+                "address": "127.0.0.1:1080",
+                "user_id": "sandbox",
+            }
+        },
+        Network,
+        NetworkProfile,
+    )
+    assert options["proxy"].protocol == "socks4"
+    assert options["proxy"].user_id == "sandbox"
+
+
+def test_policy_forms_and_invalid_policy():
+    policy = NetworkPolicy.allow_all()
+    network, _ = _network_option({"policy": policy}, Network, NetworkProfile)
+    assert network is not None
+    assert network.policy is policy
+
+    network, _ = _network_option({"policy": []}, Network, NetworkProfile)
+    assert network is not None
+    assert network.policy == NetworkPolicy.none()
+
+    network, _ = _network_option({"policy": ["public"]}, Network, NetworkProfile)
+    assert network is not None
+    assert network.policy is not None
+
+    with pytest.raises(TypeError, match="network policy"):
+        _network_option({"policy": 123}, Network, NetworkProfile)
+
+
+def test_profile_and_profiles_are_mutually_exclusive():
+    with pytest.raises(ValueError, match="either 'profile' or 'profiles'"):
+        _network_option(
+            {"profile": "public", "profiles": ["private"]},
             Network,
             NetworkProfile,
         )
