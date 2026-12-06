@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -165,6 +167,7 @@ class FakeSandbox:
         probe_error_for: str | None = None,
         probe_exit_for: str | None = None,
         probe_stdout: str | None = None,
+        network_probe_exit: int = 0,
         metadata_exit: int = 1,
     ) -> None:
         self.fs = FakeFs(
@@ -200,6 +203,7 @@ class FakeSandbox:
         self.probe_error_for = probe_error_for
         self.probe_exit_for = probe_exit_for
         self.probe_stdout = probe_stdout
+        self.network_probe_exit = network_probe_exit
         self.metadata_exit = metadata_exit
         self.process: subprocess.Popen | None = None
         self.job: FakeJob | None = None
@@ -237,6 +241,12 @@ class FakeSandbox:
             self.metadata_calls.append(list(args))
             return SimpleNamespace(
                 stdout_text="", stderr_text="", exit_code=self.metadata_exit
+            )
+        if args[0] == "-c" and "os.unshare" in args[1]:
+            return SimpleNamespace(
+                stdout_text="",
+                stderr_text="unshare unavailable",
+                exit_code=self.network_probe_exit,
             )
         if len(args) >= 2 and args[0] == "-m" and args[1] in {"pip", "ensurepip"}:
             self.pip_calls.append(list(args))
@@ -361,6 +371,30 @@ class FakeSandbox:
         self.kill()
         self.destroyed = True
         self.stopped = True
+
+
+class FakeNetworkProfile(StrEnum):
+    PUBLIC = "public"
+    PRIVATE = "private"
+    HOST = "host"
+
+
+@dataclass(frozen=True)
+class FakeNetwork:
+    kind: str
+    profiles: tuple[FakeNetworkProfile, ...] = ()
+
+    @classmethod
+    def none(cls) -> FakeNetwork:
+        return cls("none")
+
+    @classmethod
+    def allow_all(cls) -> FakeNetwork:
+        return cls("all")
+
+    @classmethod
+    def from_profiles(cls, *profiles: FakeNetworkProfile) -> FakeNetwork:
+        return cls("profiles", profiles)
 
 
 class FakeVolume:

@@ -156,7 +156,10 @@ def test_sync_call_runs_in_sandbox(tmp_path):
         tools._cloudpickle_path,
         tools._package_path,
     ]
-    assert handle.detached[0]["env"] == {"DSPY_AGENT_TOOLS_SANDBOX": "1"}
+    assert handle.detached[0]["env"] == {
+        "DSPY_AGENT_TOOLS_SANDBOX": "1",
+        "DSPY_AGENT_TOOLS_ISOLATE_NETWORK": "1",
+    }
     paths = handle.fs.paths()
     assert tools._cloudpickle_path in paths
     assert tools._package_path in paths

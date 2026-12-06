@@ -12,6 +12,8 @@ from . import helpers
 from .helpers import (
     FakeImage,
     FakeMicrosandbox,
+    FakeNetwork,
+    FakeNetworkProfile,
     FakeRegistryAuth,
     FakeSandbox,
     FakeVolume,
@@ -37,6 +39,8 @@ def fake_msb(monkeypatch, tmp_path):
     fake_module.Volume = FakeVolume
     fake_module.Image = FakeImage
     fake_module.RegistryAuth = FakeRegistryAuth
+    fake_module.Network = FakeNetwork
+    fake_module.NetworkProfile = FakeNetworkProfile
     monkeypatch.setitem(sys.modules, "microsandbox", module)
 
     original_create = FakeMicrosandbox.create.__func__
