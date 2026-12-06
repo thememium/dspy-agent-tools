@@ -52,6 +52,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Patch** — add tools to a built agent and inject one guidance section per tool family. See [docs/patch.md](docs/patch.md).
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
 - **Toolbox** — mix MCP servers, tools, and functions; optional progressive discovery.
+- **Sandbox** (optional) — run a tool catalog inside a microsandbox microVM, with bind mounts and a workspace. See [docs/sandbox.md](docs/sandbox.md).
 - **Durable** (optional) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
 
 Tools are just Python functions, exactly as
@@ -62,8 +63,9 @@ that purpose — each one tells the model WHAT the tool does, WHEN to use it
 instead of a sibling tool, and HOW to pass arguments.
 
 Requires **Python 3.13+**; run agents with **DSPy 3.1+**. The `[browser]` extra
-installs DSPy; `[mcp]` requires **DSPy 3.4.1+** for its MCP result conversion API.
-`[all]` installs every optional bridge at once.
+installs DSPy; `[mcp]` requires **DSPy 3.4.1+** for its MCP result conversion API;
+`[sandbox]` adds `microsandbox` and `cloudpickle`. `[all]` installs every
+optional bridge at once.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -524,6 +526,43 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 - `Toolbox` owns its sources: `catalog.close()` or `with` stops every MCP
   server; `catalog + [other_tool]` keeps that ownership.
 - `MCP` always returns the eager list; pass it to `Toolbox` for discovery.
+
+### Sandbox (`dspy_agent_tools.sandbox`)
+
+| Tool | Use it for |
+| --- | --- |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (an image reference or a live handle), `path=` (host workspace mounted at `workspace`), `mounts=` for extra bind mounts, plus `python=`, `timeout=`, and `sandbox_options=`. |
+| **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
+
+```python
+from dspy_agent_tools import Sandbox
+
+tools = Sandbox(
+    [bash_exec, read_file, write_file],
+    sandbox="python:3.13",
+    path="./project",
+    mounts=["./data"],
+)
+
+# Or let Toolbox add discovery over the same sandboxed tools.
+catalog = Toolbox(
+    [bash_exec, read_file],
+    sandbox="python:3.13",
+    path="./project",
+    mode="search",
+)
+```
+
+The host keeps each tool's schema; the call is pickled into the guest with
+`cloudpickle` and executed by the guest's Python interpreter. The image must
+provide `python3`, `cloudpickle`, and the wrapped tools' dependencies.
+`path` is mounted at `/workspace` (configurable with `workspace=`) and used as
+the working directory. Absolute string arguments under `path` are rewritten to
+guest paths. An image reference is created lazily and stopped/removed by
+`aclose()`/`close()`; a live handle is caller-owned. `await tools.ensure_sandbox()`
+returns the live `microsandbox.Sandbox` for execution, filesystem, SSH,
+snapshots, services, networking, and the rest of the SDK. See
+[docs/sandbox.md](docs/sandbox.md).
 
 ### Batching
 
