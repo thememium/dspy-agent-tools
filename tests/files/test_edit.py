@@ -3,9 +3,9 @@
 import ast
 
 import pytest
-from tree_sitter_language_pack import get_parser
 
 from dspy_agent_tools.files import edit_file, read_file
+from dspy_agent_tools.files._tree_sitter import get_parser
 from dspy_agent_tools.files.edit import (
     _edit_block,
     _edit_lines,
