@@ -282,3 +282,23 @@ def test_fingerprint_is_applied_to_each_new_tab(fake_chrome):
         assert fake_chrome.instances[0].tab.fingerprints == [{"locale": "en-US"}]
     finally:
         session.close()
+
+
+def test_sandbox_env_disables_chrome_sandbox(session, fake_chrome, monkeypatch):
+    monkeypatch.setenv("DSPY_AGENT_TOOLS_SANDBOX", "1")
+    session.browser("navigate", value="https://example.com")
+    arguments = fake_chrome.instances[0].options.arguments
+    assert "--no-sandbox" in arguments
+    assert "--disable-setuid-sandbox" in arguments
+
+
+def test_browser_tools_are_picklable():
+    import cloudpickle
+
+    from dspy_agent_tools import Browser
+
+    tools = Browser()
+    try:
+        assert cloudpickle.dumps([tool.func for tool in tools])
+    finally:
+        tools.close()

@@ -20,6 +20,7 @@ from dspy_agent_tools import Sandbox, read_file
 from dspy_agent_tools.sandbox import SandboxToolError
 
 RUN = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION") == "1"
+BROWSER = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_BROWSER") == "1"
 IMAGE = os.environ.get(
     "DSPY_AGENT_TOOLS_SANDBOX_IMAGE", "mirror.gcr.io/library/python:3.13-slim"
 )
@@ -58,7 +59,7 @@ def package_origin() -> str:
 
 @pytest.fixture(scope="module", autouse=True)
 def require_microsandbox():
-    if not RUN:
+    if not (RUN or BROWSER):
         pytest.skip(
             "set DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 to start a real microVM"
         )
@@ -105,3 +106,32 @@ def test_wrapper_round_trip_in_real_microvm(tmp_path):
 
     asyncio.run(scenario())
     assert tools.sandbox is None
+
+
+@pytest.mark.skipif(
+    not BROWSER,
+    reason="set DSPY_AGENT_TOOLS_SANDBOX_BROWSER=1 to install and run Chrome",
+)
+def test_browser_inside_real_microvm(tmp_path):
+    from dspy_agent_tools import Browser
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    tools = Sandbox(
+        Browser(),
+        sandbox=IMAGE,
+        path=workspace,
+        name=f"dspy-browser-{os.getpid()}",
+    )
+    by_name = {tool.name: tool for tool in tools}
+
+    async def scenario() -> None:
+        try:
+            result = await by_name["browser_open"].acall(
+                url="https://example.com", format="text"
+            )
+            assert "Example Domain" in str(result)
+        finally:
+            await tools.aclose()
+
+    asyncio.run(scenario())

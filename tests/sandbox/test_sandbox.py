@@ -8,6 +8,7 @@ without installing microsandbox.
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import sys
 import types
@@ -15,11 +16,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
+import cloudpickle
 import pytest
 
 from dspy_agent_tools import Sandbox, Toolbox
 from dspy_agent_tools.sandbox import Mount, SandboxError, SandboxToolError
 from dspy_agent_tools.sandbox.sandbox import _pin_requirement
+
+cloudpickle.register_pickle_by_value(sys.modules[__name__])
 
 
 def add(a: int, b: int) -> int:
@@ -56,22 +60,96 @@ def cloudpickle_origin() -> str:
     return cloudpickle.__file__
 
 
+_FAKES: list[FakeSandbox] = []
+
+
+@pytest.fixture(autouse=True)
+def cleanup_fake_sandboxes():
+    yield
+    while _FAKES:
+        _FAKES.pop().kill()
+
+
 class FakeFs:
-    def __init__(self, root: Path, *, fail_remove: bool = False) -> None:
-        self.files: dict[str, bytes] = {}
+    def __init__(
+        self,
+        root: Path,
+        *,
+        fail_remove: bool = False,
+        drop_response: bool = False,
+        corrupt_response: bool = False,
+        write_error: bool = False,
+    ) -> None:
         self.root = root
+        self.disk = root / "fs"
+        self.disk.mkdir(parents=True, exist_ok=True)
         self.fail_remove = fail_remove
+        self.drop_response = drop_response
+        self.corrupt_response = corrupt_response
+        self.write_error = write_error
+
+    def _local(self, path: str) -> Path:
+        return self.disk / path.lstrip("/")
+
+    def paths(self) -> set[str]:
+        return {
+            "/" + str(path.relative_to(self.disk))
+            for path in self.disk.rglob("*")
+            if path.is_file()
+        }
 
     async def write(self, path: str, data: bytes) -> None:
-        self.files[path] = data
+        if self.write_error and path.endswith(".request.pkl"):
+            raise RuntimeError("write failed")
+        local = self._local(path)
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(data)
 
     async def read(self, path: str) -> bytes:
-        return self.files[path]
+        if self.drop_response and path.endswith(".response.pkl"):
+            raise FileNotFoundError(path)
+        data = self._local(path).read_bytes()
+        if self.corrupt_response and path.endswith(".response.pkl"):
+            return b"not a pickle"
+        return data
 
     async def remove(self, path: str) -> None:
         if self.fail_remove:
             raise RuntimeError("remove failed")
-        del self.files[path]
+        self._local(path).unlink()
+
+    async def mkdir(self, path: str) -> None:
+        self._local(path).mkdir(parents=True, exist_ok=True)
+
+    async def exists(self, path: str) -> bool:
+        return self._local(path).exists()
+
+
+class FakeJob:
+    def __init__(
+        self,
+        process: subprocess.Popen,
+        stderr_path: Path,
+        *,
+        inspect_error: bool = False,
+        logs_error: bool = False,
+    ) -> None:
+        self.process = process
+        self.stderr_path = stderr_path
+        self.inspect_error = inspect_error
+        self.logs_error = logs_error
+
+    async def inspect(self) -> SimpleNamespace:
+        if self.inspect_error:
+            raise RuntimeError("inspect failed")
+        state = "running" if self.process.poll() is None else "exited"
+        return SimpleNamespace(state=state)
+
+    async def logs(self, *, tail: int | None = None) -> list[SimpleNamespace]:
+        if self.logs_error:
+            raise RuntimeError("logs failed")
+        data = self.stderr_path.read_bytes() if self.stderr_path.exists() else b""
+        return [SimpleNamespace(data=data[-4000:])]
 
 
 class FakeSandbox:
@@ -83,36 +161,58 @@ class FakeSandbox:
         drop_response: bool = False,
         corrupt_response: bool = False,
         exec_error: Exception | None = None,
+        detached_error: Exception | None = None,
+        worker_start: bool = True,
+        worker_stops: bool = False,
+        inspect_error: bool = False,
+        logs_error: bool = False,
+        write_error: bool = False,
         python_version: tuple[int, int] = (3, 13),
         pip_exit: int = 0,
         pip_exits: list[int] | None = None,
         pip_no_module: bool = False,
         ensurepip_exit: int = 0,
         shell_exit: int = 0,
+        shell_exits: list[int] | None = None,
         probe_error_for: str | None = None,
         probe_exit_for: str | None = None,
         probe_stdout: str | None = None,
     ) -> None:
-        self.fs = FakeFs(root, fail_remove=fail_remove)
+        self.fs = FakeFs(
+            root,
+            fail_remove=fail_remove,
+            drop_response=drop_response,
+            corrupt_response=corrupt_response,
+            write_error=write_error,
+        )
         self.root = root
         self.execs: list[dict] = []
+        self.detached: list[dict] = []
         self.shells: list[dict] = []
         self.pip_calls: list[list[str]] = []
         self.events: list[tuple] = []
         self.stopped = False
         self.destroyed = False
-        self.drop_response = drop_response
-        self.corrupt_response = corrupt_response
         self.exec_error = exec_error
+        self.detached_error = detached_error
+        self.worker_start = worker_start
+        self.worker_stops = worker_stops
+        self.inspect_error = inspect_error
+        self.logs_error = logs_error
         self.python_version = python_version
         self.pip_exit = pip_exit
         self.pip_exits = pip_exits
         self.pip_no_module = pip_no_module
         self.ensurepip_exit = ensurepip_exit
         self.shell_exit = shell_exit
+        self.shell_exits = shell_exits
         self.probe_error_for = probe_error_for
         self.probe_exit_for = probe_exit_for
         self.probe_stdout = probe_stdout
+        self.process: subprocess.Popen | None = None
+        self.job: FakeJob | None = None
+        self._stderr_handle = None
+        _FAKES.append(self)
 
     async def exec(
         self,
@@ -121,9 +221,12 @@ class FakeSandbox:
         *,
         cwd: str | None = None,
         timeout: float | None = None,
+        env: dict[str, str] | None = None,
     ) -> SimpleNamespace:
         assert args is not None
-        self.execs.append({"cmd": cmd, "args": args, "cwd": cwd, "timeout": timeout})
+        self.execs.append(
+            {"cmd": cmd, "args": args, "cwd": cwd, "timeout": timeout, "env": env}
+        )
         self.events.append(("exec", cmd, tuple(args)))
         if args[0] == "-c" and "sys.version_info" in args[1]:
             if self.probe_error_for == cmd:
@@ -157,32 +260,67 @@ class FakeSandbox:
             )
         if self.exec_error is not None:
             raise self.exec_error
-        response_path = args[3]
-        local: dict[str, Path] = {}
-        for guest, data in self.fs.files.items():
-            target = self.root / f"file-{Path(guest).name}"
-            target.write_bytes(data)
-            local[guest] = target
-        local.setdefault(response_path, self.root / f"file-{Path(response_path).name}")
-        guest_args = [
-            str(local[value]) if value in local else value for value in args[2:]
+        return SimpleNamespace(stdout_text="", stderr_text="", exit_code=0)
+
+    async def exec_detached(
+        self,
+        cmd: str,
+        args: list[str] | None = None,
+        *,
+        cwd: str | None = None,
+        timeout: float | None = None,
+        env: dict[str, str] | None = None,
+    ) -> FakeJob:
+        assert args is not None
+        self.detached.append(
+            {"cmd": cmd, "args": args, "cwd": cwd, "timeout": timeout, "env": env}
+        )
+        self.events.append(("detached", cmd, tuple(args)))
+        if self.detached_error is not None:
+            raise self.detached_error
+        script = args[1]
+        mapped = [
+            str(self.fs._local(value)) if value.startswith("/") else value
+            for value in args[2:]
         ]
-        proc = subprocess.run(  # noqa: ASYNC221
-            [sys.executable, "-c", args[1], *guest_args],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        response = local[response_path]
-        if response.exists() and not self.drop_response:
-            self.fs.files[response_path] = (
-                b"not a pickle" if self.corrupt_response else response.read_bytes()
+        stderr_path = self.root / "worker.err"
+        if not self.worker_start:
+            stderr_path.write_bytes(b"worker crashed")
+            self.process = subprocess.Popen(  # noqa: ASYNC220
+                [sys.executable, "-c", "pass"],
+                cwd=self.root,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
-        return SimpleNamespace(
-            stdout_text=proc.stdout,
-            stderr_text=proc.stderr,
-            exit_code=proc.returncode,
+            self.process.wait(timeout=5)
+            self.job = FakeJob(
+                self.process,
+                stderr_path,
+                inspect_error=self.inspect_error,
+                logs_error=self.logs_error,
+            )
+            return self.job
+        if self.worker_stops:
+            stderr_path.write_bytes(b"worker died")
+            script = (
+                "import sys,time; open(sys.argv[1] + '/.ready', 'wb').close(); "
+                "time.sleep(0.1)"
+            )
+        self._stderr_handle = stderr_path.open("wb")
+        self.process = subprocess.Popen(  # noqa: ASYNC220
+            [sys.executable, "-c", script, *mapped],
+            cwd=self.root,
+            stdout=subprocess.DEVNULL,
+            stderr=self._stderr_handle,
+            env={**os.environ, **(env or {})},
         )
+        self.job = FakeJob(
+            self.process,
+            stderr_path,
+            inspect_error=self.inspect_error,
+            logs_error=self.logs_error,
+        )
+        return self.job
 
     async def shell(
         self,
@@ -193,14 +331,28 @@ class FakeSandbox:
     ) -> SimpleNamespace:
         self.shells.append({"script": script, "cwd": cwd, "timeout": timeout})
         self.events.append(("shell", script))
+        index = len(self.shells) - 1
+        if self.shell_exits:
+            exit_code = self.shell_exits[min(index, len(self.shell_exits) - 1)]
+        else:
+            exit_code = self.shell_exit
         return SimpleNamespace(
-            stdout_text="", stderr_text="setup failed", exit_code=self.shell_exit
+            stdout_text="", stderr_text="shell failed", exit_code=exit_code
         )
+
+    def kill(self) -> None:
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=5)
+        if self._stderr_handle is not None:
+            self._stderr_handle.close()
+            self._stderr_handle = None
 
     async def stop(self) -> None:
         self.stopped = True
 
     async def destroy(self) -> None:
+        self.kill()
         self.destroyed = True
         self.stopped = True
 
@@ -250,16 +402,17 @@ def test_sync_call_runs_in_sandbox(tmp_path):
 
     assert [tool.name for tool in tools] == ["add"]
     assert tools[0](a=2, b=3) == 5
-    tool_call = handle.execs[-1]
-    assert tool_call["cmd"] == "python3.13"
-    assert tool_call["cwd"] == "/workspace"
-    assert tool_call["args"][-2:] == [
+    assert handle.detached[0]["args"][-2:] == [
         tools._cloudpickle_path,
         tools._package_path,
     ]
-    assert set(handle.fs.files) == set(tools._guest_paths)
-    assert handle.fs.files[tools._cloudpickle_path].startswith(b"PK")
-    assert handle.fs.files[tools._package_path].startswith(b"PK")
+    assert handle.detached[0]["env"] == {"DSPY_AGENT_TOOLS_SANDBOX": "1"}
+    paths = handle.fs.paths()
+    assert tools._cloudpickle_path in paths
+    assert tools._package_path in paths
+    assert handle.fs._local(tools._cloudpickle_path).read_bytes().startswith(b"PK")
+    assert handle.fs._local(tools._package_path).read_bytes().startswith(b"PK")
+    assert not any(path.endswith(".pkl") for path in paths)
     assert any(call[1] == "pip" for call in handle.pip_calls)
 
 
@@ -339,16 +492,16 @@ def test_unreadable_response_is_a_sandbox_error(tmp_path):
         tools[0](a=1, b=2)
 
 
-def test_missing_response_reports_guest_output(tmp_path):
+def test_missing_response_times_out(tmp_path):
     handle = FakeSandbox(tmp_path, drop_response=True)
-    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, timeout=1)
 
-    with pytest.raises(SandboxError, match="failed in the sandbox"):
+    with pytest.raises(SandboxError, match="timed out"):
         tools[0](a=1, b=2)
 
 
-def test_exec_failure_wraps_in_sandbox_error(tmp_path):
-    handle = FakeSandbox(tmp_path, exec_error=RuntimeError("no runtime"))
+def test_worker_start_failure_wraps_in_sandbox_error(tmp_path):
+    handle = FakeSandbox(tmp_path, detached_error=RuntimeError("no runtime"))
     tools = Sandbox([add], sandbox=handle, path=tmp_path)
 
     with pytest.raises(SandboxError, match="no runtime"):
@@ -738,7 +891,9 @@ def test_provisioning_can_be_disabled(tmp_path):
 
     assert tools[0](a=1, b=2) == 3
     assert handle.pip_calls == []
-    assert set(handle.fs.files) == {tools._cloudpickle_path}
+    paths = handle.fs.paths()
+    assert tools._cloudpickle_path in paths
+    assert tools._package_path not in paths
 
 
 def test_pin_requirement_falls_back_when_not_installed():
@@ -755,3 +910,169 @@ def test_guest_imports_uploaded_package(tmp_path):
     origin = tools[0]()
 
     assert ".zip/dspy_agent_tools/__init__.py" in origin
+
+
+def _family_tool(module: str):
+    def tool() -> str:
+        """Family marker."""
+        return "ok"
+
+    tool.__module__ = module
+    return tool
+
+
+def test_bash_family_installs_system_packages(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.bash.exec")],
+        sandbox=handle,
+        path=tmp_path,
+    )
+
+    tools[0]()
+    install = handle.shells[0]["script"]
+    assert "apt-get install" in install
+    assert "apk add" in install
+    assert "ripgrep" in install
+    assert "fd-find" in install
+
+
+def test_browser_family_installs_chromium_and_ffmpeg(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.browser.tools")],
+        sandbox=handle,
+        path=tmp_path,
+    )
+
+    tools[0]()
+    scripts = [shell["script"] for shell in handle.shells]
+    assert "chromium" in scripts[0]
+    assert "ffmpeg" in scripts[0]
+    assert any("google-chrome" in script for script in scripts)
+    requirements = handle.pip_calls[0]
+    assert any(item.startswith("pydoll-python==") for item in requirements)
+    assert any(item.startswith("imageio-ffmpeg") for item in requirements)
+    assert "browser" in tools._extras
+
+
+def test_system_packages_can_be_disabled(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.bash.exec")],
+        sandbox=handle,
+        path=tmp_path,
+        install_system_dependencies=False,
+    )
+
+    tools[0]()
+    assert handle.shells == []
+
+
+def test_explicit_system_packages_always_install(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        install_system_dependencies=False,
+        system_packages=["git"],
+    )
+
+    tools[0](a=1, b=2)
+    assert "git" in handle.shells[0]["script"]
+
+
+def test_browser_falls_back_to_playwright(tmp_path):
+    handle = FakeSandbox(tmp_path, shell_exits=[0, 1, 0, 0])
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.browser.tools")],
+        sandbox=handle,
+        path=tmp_path,
+    )
+
+    assert tools[0]() == "ok"
+    scripts = [shell["script"] for shell in handle.shells]
+    assert any(
+        "playwright install --with-deps chromium" in script for script in scripts
+    )
+    assert any(call[1] == "pip" and "playwright" in call for call in handle.pip_calls)
+
+
+def test_browser_install_failure_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, shell_exits=[0, 1, 1])
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.browser.tools")],
+        sandbox=handle,
+        path=tmp_path,
+    )
+
+    with pytest.raises(SandboxError, match="Could not install Chrome"):
+        tools[0]()
+
+
+def test_browser_playwright_link_failure_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, shell_exits=[0, 1, 0, 1])
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.browser.tools")],
+        sandbox=handle,
+        path=tmp_path,
+    )
+
+    with pytest.raises(SandboxError, match="Could not link"):
+        tools[0]()
+
+
+def test_system_package_install_failure_raises(tmp_path):
+    handle = FakeSandbox(tmp_path, shell_exits=[1])
+    tools = Sandbox(
+        [_family_tool("dspy_agent_tools.bash.exec")],
+        sandbox=handle,
+        path=tmp_path,
+    )
+
+    with pytest.raises(SandboxError, match="Installing guest system packages failed"):
+        tools[0]()
+
+
+def test_worker_ready_timeout(monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    monkeypatch.setattr(sandbox_module, "_WORKER_READY_TIMEOUT", 0.2)
+    handle = FakeSandbox(tmp_path, worker_start=False)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="did not start"):
+        tools[0](a=1, b=2)
+
+
+def test_worker_exit_is_reported(tmp_path):
+    handle = FakeSandbox(tmp_path, worker_stops=True)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="worker stopped while running add"):
+        tools[0](a=1, b=2)
+
+
+def test_worker_exit_without_logs(tmp_path):
+    handle = FakeSandbox(tmp_path, worker_stops=True, logs_error=True)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="worker stopped while running add"):
+        tools[0](a=1, b=2)
+
+
+def test_inspect_failure_falls_back_to_timeout(tmp_path):
+    handle = FakeSandbox(tmp_path, drop_response=True, inspect_error=True)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, timeout=0.3)
+
+    with pytest.raises(SandboxError, match="timed out"):
+        tools[0](a=1, b=2)
+
+
+def test_request_write_failure_wraps(tmp_path):
+    handle = FakeSandbox(tmp_path, write_error=True)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    with pytest.raises(SandboxError, match="failed in the sandbox: write failed"):
+        tools[0](a=1, b=2)
