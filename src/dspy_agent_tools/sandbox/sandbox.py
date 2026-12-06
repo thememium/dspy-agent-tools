@@ -15,13 +15,20 @@ at ``workspace`` and used as the working directory for every call.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import io
+import json
 import logging
+import os
 import pickle
 import posixpath
 import re
 import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -135,6 +142,69 @@ def _cloudpickle_archive() -> bytes:
         for path in sorted(root.rglob("*.py")):
             archive.write(path, f"cloudpickle/{path.relative_to(root).as_posix()}")
     return buffer.getvalue()
+
+
+def _registry_host(reference: str) -> str:
+    """Return the registry hostname for an OCI image reference."""
+    if "/" not in reference:
+        return "docker.io"
+    first = reference.split("/", 1)[0]
+    if "." in first or ":" in first or first == "localhost":
+        return first
+    return "docker.io"
+
+
+def _docker_registry_auth(reference: str) -> tuple[str, str] | None:
+    """Load registry credentials from Docker's config or credential helper."""
+    host = _registry_host(reference)
+    config_dir = Path(
+        os.environ.get("DOCKER_CONFIG", str(Path.home() / ".docker"))
+    ).expanduser()
+    try:
+        config = json.loads((config_dir / "config.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+    helper = (config.get("credHelpers") or {}).get(host) or config.get("credsStore")
+    if helper:
+        server = "https://index.docker.io/v1/" if host == "docker.io" else host
+        try:
+            process = subprocess.run(
+                [f"docker-credential-{helper}", "get"],
+                input=server,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            process = None
+        if process is not None and process.returncode == 0:
+            try:
+                payload = json.loads(process.stdout)
+            except ValueError:
+                payload = {}
+            username = payload.get("Username")
+            secret = payload.get("Secret")
+            if username and secret:
+                return str(username), str(secret)
+
+    auths = config.get("auths") or {}
+    keys = [host, f"https://{host}", f"https://{host}/v1/"]
+    if host == "docker.io":
+        keys += ["https://index.docker.io/v1/", "index.docker.io"]
+    for key in keys:
+        encoded = (auths.get(key) or {}).get("auth")
+        if not encoded:
+            continue
+        try:
+            decoded = base64.b64decode(encoded).decode()
+        except (ValueError, UnicodeDecodeError):
+            continue
+        username, separator, secret = decoded.partition(":")
+        if separator and username:
+            return username, secret
+    return None
 
 
 def _pin_requirement(requirement: str) -> str:
@@ -377,6 +447,16 @@ class Sandbox(Toolbox):
         sandbox: Any = None,
         path: str | Path = ".",
         image: str = _DEFAULT_IMAGE,
+        dockerfile: str | Path | None = None,
+        build_context: str | Path | None = None,
+        build_args: Mapping[str, str] | None = None,
+        build_target: str | None = None,
+        build_platform: str | None = None,
+        build_tag: str | None = None,
+        build_no_cache: bool = False,
+        registry_auth: Any = None,
+        registry_insecure: bool = False,
+        registry_ca_certs: Sequence[Any] | None = None,
         name: str | None = None,
         mounts: Sequence[Any] = (),
         workspace: str = _DEFAULT_WORKSPACE,
@@ -420,12 +500,56 @@ class Sandbox(Toolbox):
         self._setup_timeout = setup_timeout
         self._timeout = timeout
         self._rewrite_paths = rewrite_paths
+        self._registry_auth = registry_auth
         self._options = dict(sandbox_options or {})
-        for reserved in ("image", "volumes", "ephemeral"):
+        self._dockerfile_path: str | None = None
+        if dockerfile is not None:
+            path = Path(dockerfile).expanduser().resolve()
+            if not path.is_file():
+                raise ValueError(f"Dockerfile does not exist: {path}")
+            context = (
+                Path(build_context).expanduser().resolve()
+                if build_context is not None
+                else path.parent
+            )
+            if not context.is_dir():
+                raise ValueError(f"Docker build context is not a directory: {context}")
+            self._dockerfile_path = str(path)
+            self._build_context = str(context)
+            self._build_args = dict(build_args or {})
+            self._build_target = build_target
+            self._build_platform = build_platform
+            self._build_no_cache = bool(build_no_cache)
+            digest = hashlib.sha256()
+            digest.update(path.read_bytes())
+            digest.update(str(context).encode())
+            digest.update(json.dumps(self._build_args, sort_keys=True).encode())
+            digest.update((build_target or "").encode())
+            digest.update((build_platform or "").encode())
+            self._build_tag = build_tag or f"dspy-sandbox:{digest.hexdigest()[:12]}"
+        else:
+            self._build_context = ""
+            self._build_args = {}
+            self._build_target = None
+            self._build_platform = None
+            self._build_no_cache = False
+            self._build_tag = ""
+        for reserved in (
+            "image",
+            "volumes",
+            "ephemeral",
+            "registry_auth",
+            "registry_insecure",
+            "registry_ca_certs",
+        ):
             if reserved in self._options:
                 raise ValueError(
                     f"Pass {reserved!r} to Sandbox directly, not sandbox_options."
                 )
+        if registry_insecure:
+            self._options["registry_insecure"] = True
+        if registry_ca_certs:
+            self._options["registry_ca_certs"] = list(registry_ca_certs)
         self._options.setdefault("ephemeral", self._ephemeral)
         self._options.setdefault("workdir", self._workspace)
 
@@ -444,8 +568,16 @@ class Sandbox(Toolbox):
         self._close_task: asyncio.Task[None] | None = None
         self._lock: asyncio.Lock | None = None
 
-        if isinstance(sandbox, str):
-            self._image: str | None = sandbox
+        if self._dockerfile_path is not None:
+            if sandbox is not None:
+                raise ValueError(
+                    "Pass either dockerfile= or sandbox=, not both; the built "
+                    "image becomes the sandbox image."
+                )
+            self._image: str | None = None
+            self._handle = None
+        elif isinstance(sandbox, str):
+            self._image = sandbox
             self._handle = None
         elif sandbox is not None:
             if self._mounts:
@@ -460,7 +592,7 @@ class Sandbox(Toolbox):
             self._image = image
             self._handle = None
 
-        if self._image is not None:
+        if self._dockerfile_path is not None or self._image is not None:
             self._owned = True
             if self._name is None:
                 self._name = f"dspy-sandbox-{uuid4().hex[:12]}"
@@ -770,6 +902,103 @@ class Sandbox(Toolbox):
                 f"{output.exit_code}:\n{combined.strip()}"
             )
 
+    def _image_registry_auth(self, image: str) -> Any:
+        """Resolve an explicit, mapping, tuple, or Docker-config credential."""
+        if self._registry_auth is None:
+            if _registry_host(image) == "docker.io":
+                return None
+            credentials: Any = "auto"
+        else:
+            credentials = self._registry_auth
+        if credentials == "auto":
+            credentials = _docker_registry_auth(image)
+            if credentials is None:
+                return None
+        if isinstance(credentials, Mapping):
+            username = credentials.get("username")
+            password = credentials.get("password")
+            if username is not None and password is not None:
+                credentials = (username, password)
+        if isinstance(credentials, (tuple, list)) and len(credentials) == 2:
+            try:
+                from microsandbox import RegistryAuth
+            except ImportError as exc:  # pragma: no cover - environment specific
+                raise ImportError(
+                    "dspy_agent_tools.Sandbox requires microsandbox. "
+                    "Install it with: uv add 'dspy-agent-tools[sandbox]'"
+                ) from exc
+            return RegistryAuth.basic(str(credentials[0]), str(credentials[1]))
+        return credentials
+
+    async def _build_local_image(self) -> None:
+        """Build a Dockerfile and import the image into microsandbox's cache."""
+        from microsandbox import Image
+
+        tag = self._build_tag
+        if not self._build_no_cache:
+            try:
+                await Image.get(tag)
+                self._image = tag
+                return
+            except Exception as exc:  # noqa: BLE001 - absent from the local cache
+                logger.debug("Image %r is not cached: %s", tag, exc)
+        docker = shutil.which("docker")
+        if docker is None:
+            raise SandboxError(
+                "dockerfile= requires the Docker CLI on PATH to build the image"
+            )
+        await asyncio.to_thread(self._docker_build, docker)
+        with tempfile.TemporaryDirectory(prefix="dspy-sandbox-image-") as temporary:
+            archive = Path(temporary) / "image.tar"
+            await asyncio.to_thread(self._docker_save, docker, archive)
+            try:
+                await Image.load(str(archive), tag=tag)
+            except Exception as exc:
+                raise SandboxError(
+                    f"Could not import the built image {tag!r} into microsandbox"
+                ) from exc
+        self._image = tag
+
+    def _docker_build(self, docker: str) -> None:
+        assert self._dockerfile_path is not None
+        argv = [
+            docker,
+            "build",
+            "--load",
+            "-t",
+            self._build_tag,
+            "-f",
+            self._dockerfile_path,
+        ]
+        for key, value in self._build_args.items():
+            argv += ["--build-arg", f"{key}={value}"]
+        if self._build_target:
+            argv += ["--target", self._build_target]
+        if self._build_platform:
+            argv += ["--platform", self._build_platform]
+        if self._build_no_cache:
+            argv.append("--no-cache")
+        argv.append(self._build_context)
+        process = subprocess.run(argv, capture_output=True, text=True, check=False)
+        if process.returncode != 0:
+            detail = (process.stderr or process.stdout).strip()[-4000:]
+            raise SandboxError(
+                f"Docker build failed with exit code {process.returncode}:\n{detail}"
+            )
+
+    def _docker_save(self, docker: str, archive: Path) -> None:
+        process = subprocess.run(
+            [docker, "save", self._build_tag, "-o", str(archive)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if process.returncode != 0:
+            detail = (process.stderr or process.stdout).strip()[-4000:]
+            raise SandboxError(
+                f"Docker save failed with exit code {process.returncode}:\n{detail}"
+            )
+
     async def _ensure_handle(self) -> Any:
         if self._handle is not None:
             return self._handle
@@ -792,14 +1021,21 @@ class Sandbox(Toolbox):
                 guest = mount.guest
                 assert guest is not None  # resolved in _parse_mount
                 volumes[guest] = Volume.bind(mount.host, readonly=mount.readonly)
+            if self._dockerfile_path is not None:
+                await self._build_local_image()
             assert self._image is not None  # only image-backed sandboxes get here
+            options = dict(self._options)
+            if "registry_auth" not in options and self._dockerfile_path is None:
+                auth = self._image_registry_auth(self._image)
+                if auth is not None:
+                    options["registry_auth"] = auth
             name = self._name
             assert name is not None
             self._handle = await Microsandbox.create(
                 name,
                 image=self._image,
                 volumes=volumes,
-                **self._options,
+                **options,
             )
             return self._handle
 
