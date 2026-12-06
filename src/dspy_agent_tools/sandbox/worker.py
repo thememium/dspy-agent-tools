@@ -22,9 +22,12 @@ import sys
 import time
 import traceback
 
-if os.environ.get("DSPY_AGENT_TOOLS_ISOLATE_NETWORK") == "1":
-    if not sys.platform.startswith("linux") or not hasattr(os, "unshare"):
-        raise SystemExit("network isolation requires Linux and os.unshare")
+if (
+    os.environ.get("DSPY_AGENT_TOOLS_ISOLATE_NETWORK") == "1"
+    and sys.platform.startswith("linux")
+):
+    if not hasattr(os, "unshare"):
+        raise SystemExit("network isolation requires os.unshare")
     os.unshare(os.CLONE_NEWNET)
     import fcntl
     import socket

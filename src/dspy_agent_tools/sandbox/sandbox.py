@@ -79,10 +79,12 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     allows public internet and DNS, which is what search and browse tools
     need. Pass a ``microsandbox.Network`` (or a profile name, profile, or
     sequence of profiles such as ``"private"`` or ``["public", "private"]``)
-    to configure the VM policy directly. ``"none"`` disables the VM network
-    entirely, so the image must already contain the guest dependencies;
-    ``"all"`` allows everything. A live handle keeps its own network; only the
-    default worker isolation applies to it.
+    to configure the VM policy directly. A mapping accepts the fields of
+    ``microsandbox.Network`` (including ``dns`` and ``tls`` config objects or
+    their mappings) plus ``proxy`` and ``intercept_tls``. ``"none"`` disables
+    the VM network entirely, so the image must already contain the guest
+    dependencies; ``"all"`` allows everything. A live handle keeps its own
+    network; only the default worker isolation applies to it.
 
     Example:
         >>> from dspy_agent_tools import Sandbox, bash_exec, read_file

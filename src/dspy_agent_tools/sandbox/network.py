@@ -20,8 +20,7 @@ def _profile(value: Any, NetworkProfile: Any) -> Any:
         if name in _PROFILE_NAMES:
             return NetworkProfile(name)
     raise ValueError(
-        "Sandbox network profile must be public, private, or host; "
-        f"got {value!r}"
+        f"Sandbox network profile must be public, private, or host; got {value!r}"
     )
 
 
@@ -38,9 +37,7 @@ def _profiles(value: Any, NetworkProfile: Any) -> tuple[Any, ...]:
 
 def _dns_config(value: Any, DnsConfig: Any) -> Any:
     if DnsConfig is None:
-        raise RuntimeError(
-            "network={'dns': ...} requires microsandbox.types.DnsConfig"
-        )
+        raise RuntimeError("network={'dns': ...} requires microsandbox.types.DnsConfig")
     if isinstance(value, DnsConfig):
         return value
     if isinstance(value, str):
@@ -55,8 +52,7 @@ def _dns_config(value: Any, DnsConfig: Any) -> Any:
         unknown = set(data) - allowed
         if unknown:
             raise ValueError(
-                "Unknown Sandbox network dns option(s): "
-                + ", ".join(sorted(unknown))
+                "Unknown Sandbox network dns option(s): " + ", ".join(sorted(unknown))
             )
         return DnsConfig(**data)
     raise TypeError(
@@ -83,8 +79,7 @@ def _tls_config(value: Any, TlsConfig: Any) -> Any:
         unknown = set(data) - allowed
         if unknown:
             raise ValueError(
-                "Unknown Sandbox network tls option(s): "
-                + ", ".join(sorted(unknown))
+                "Unknown Sandbox network tls option(s): " + ", ".join(sorted(unknown))
             )
         return TlsConfig(**data)
     raise TypeError(
@@ -158,8 +153,7 @@ def _proxy_from_parts(
     password_env = extra.pop("password_env", extra.pop("password", None))
     if extra:
         raise ValueError(
-            "Unknown Sandbox network proxy option(s): "
-            + ", ".join(sorted(extra))
+            "Unknown Sandbox network proxy option(s): " + ", ".join(sorted(extra))
         )
     if username is not None or password_env is not None:
         if not username or not password_env:
@@ -171,9 +165,7 @@ def _proxy_from_parts(
     return proxy
 
 
-def _network_policy(
-    value: Any, NetworkPolicy: Any, NetworkProfile: Any
-) -> Any:
+def _network_policy(value: Any, NetworkPolicy: Any, NetworkProfile: Any) -> Any:
     if isinstance(value, NetworkPolicy):
         return value
     if isinstance(value, (str, NetworkProfile)) or (
@@ -207,18 +199,22 @@ def _mapping_option(
     data = dict(value)
     options: dict[str, Any] = {}
     if "proxy" in data:
-        options["proxy"] = _proxy(
-            data.pop("proxy"), OutboundProxy, SecretSource
-        )
+        options["proxy"] = _proxy(data.pop("proxy"), OutboundProxy, SecretSource)
     if "intercept_tls" in data:
         options["intercept_tls"] = bool(data.pop("intercept_tls"))
 
-    profiles = data.pop("profiles", data.pop("profile", None))
+    profile = data.pop("profile", None)
+    profiles = data.pop("profiles", None)
+    if profile is not None and profiles is not None:
+        raise ValueError(
+            "Use either 'profile' or 'profiles' in Sandbox network, not both"
+        )
+    if profiles is None:
+        profiles = profile
     policy = data.pop("policy", None)
     if profiles is not None and policy is not None:
         raise ValueError(
-            "Use either 'profile'/'profiles' or 'policy' in Sandbox network, "
-            "not both"
+            "Use either 'profile'/'profiles' or 'policy' in Sandbox network, not both"
         )
     if "dns" in data:
         data["dns"] = _dns_config(data["dns"], DnsConfig)
@@ -240,9 +236,7 @@ def _mapping_option(
     if profiles is None:
         return Network(**data), options
     profile_list = _profiles(profiles, NetworkProfile)
-    base = (
-        Network.none() if not profile_list else Network.from_profiles(*profile_list)
-    )
+    base = Network.none() if not profile_list else Network.from_profiles(*profile_list)
     merged = {field.name: getattr(base, field.name) for field in fields(base)}
     merged.update(data)
     return Network(**merged), options
@@ -272,9 +266,7 @@ def _network_option(
         if name in _ALL_NAMES:
             return Network.allow_all(), {}
         return Network.from_profiles(_profile(value, NetworkProfile)), {}
-    if isinstance(value, Sequence) and not isinstance(
-        value, (bytes, bytearray)
-    ):
+    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
         profiles = _profiles(value, NetworkProfile)
         return (
             Network.none() if not profiles else Network.from_profiles(*profiles)
