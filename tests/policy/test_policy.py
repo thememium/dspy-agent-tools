@@ -822,6 +822,85 @@ def test_constructor_accepts_files_directly(tmp_path: Path):
     assert policy[0]() == 3
 
 
+def test_constructor_accepts_session_identity():
+    backend = FakeBackend()
+    policy = Policy(
+        make_bundle(),
+        backend=backend,
+        session="conversation-1",
+        principal="developer-42",
+        resource="workspace-7",
+        tools=[lambda: 1],
+    )
+
+    assert policy.tools[0]() == 1
+    assert backend.sessions[0].requests[0].scope == PolicyScope(
+        "conversation-1", "developer-42", "workspace-7"
+    )
+
+
+def test_constructor_accepts_session_identity_keywords_and_scope():
+    backend = FakeBackend()
+    scope = PolicyScope("run-2", "dev-42", "workspace-7", "tenant-a")
+    policy = Policy(make_bundle(), backend=backend, session=scope)
+    policy.wrap(lambda: 2)()
+    assert backend.sessions[0].requests[0].scope == scope
+
+    backend = FakeBackend()
+    policy = Policy(
+        make_bundle(),
+        backend=backend,
+        session_id="run-3",
+        session_principal="dev-43",
+        session_resource="workspace-8",
+        tenant_id="tenant-b",
+    )
+    policy.wrap(lambda: 3)()
+    assert backend.sessions[0].requests[0].scope == PolicyScope(
+        "run-3", "dev-43", "workspace-8", "tenant-b"
+    )
+
+
+def test_constructor_session_identity_conflicts_are_rejected():
+    scope = PolicyScope("s", "a", "r")
+    with pytest.raises(PolicyConfigurationError, match="session=PolicyScope"):
+        Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session=scope,
+            session_id="other",
+        )
+    with pytest.raises(PolicyConfigurationError, match="session= or scope="):
+        Policy(make_bundle(), backend=FakeBackend(), session=scope, scope=scope)
+    with pytest.raises(PolicyConfigurationError, match="session= or scope="):
+        Policy(make_bundle(), backend=FakeBackend(), session="s", scope=scope)
+    with pytest.raises(PolicyConfigurationError, match="session must be"):
+        Policy(make_bundle(), backend=FakeBackend(), session=object())  # ty: ignore[invalid-argument-type]
+    with pytest.raises(PolicyConfigurationError, match="disagree"):
+        Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session="a",
+            session_id="b",
+        )
+    with pytest.raises(PolicyConfigurationError, match="principal=.*disagree"):
+        Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session="a",
+            principal="one",
+            session_principal="two",
+        )
+    with pytest.raises(PolicyConfigurationError, match="resource=.*disagree"):
+        Policy(
+            make_bundle(),
+            backend=FakeBackend(),
+            session="a",
+            resource="one",
+            session_resource="two",
+        )
+
+
 def test_constructor_scope_alias_and_conflict():
     backend = FakeBackend()
     scope = PolicyScope("conversation-1", "developer-42", "workspace-7")
