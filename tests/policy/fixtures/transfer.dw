@@ -1,0 +1,20 @@
+// Two transfers of 20 stay at the 40-unit cap; a third is denied.
+@id("transfer_window_limit")
+permit (
+    principal,
+    action == Agent::Action::"Transfer",
+    resource
+)
+when temporal {
+    exists (total: Long). (
+        (sum_within(
+            amount,
+            2h,
+            Agent::Action::"Transfer"::request{
+                input.user: context.input.user,
+                input.amount: amount
+            }
+        )) == total
+        && total <= 40
+    )
+};
