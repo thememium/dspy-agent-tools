@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import pytest
+from microsandbox import (
+    DnsConfig,
+    Network,
+    NetworkProfile,
+    OutboundProxy,
+    TlsConfig,
+)
+from microsandbox.types import DnsConfig as DnsConfigType
 
 from dspy_agent_tools import Sandbox
 from dspy_agent_tools.sandbox import SandboxError
+from dspy_agent_tools.sandbox.network import _network_option
 
 from .helpers import FakeNetwork, FakeNetworkProfile, FakeSandbox, add
 
@@ -102,3 +111,78 @@ def test_isolation_probe_failure_is_actionable(tmp_path):
 
     with pytest.raises(SandboxError, match="Pass network=True"):
         tools[0](a=1, b=2)
+
+
+def test_network_mapping_accepts_dns_tls_proxy_and_policy_fields():
+    network, options = _network_option(
+        {
+            "profile": "public",
+            "deny_domains": ["ads.example.com"],
+            "dns": {"nameservers": ["1.1.1.1"], "query_timeout_ms": 3000},
+            "tls": {"bypass": ["*.example.com"]},
+            "proxy": "socks5://127.0.0.1:1080",
+            "intercept_tls": True,
+        },
+        Network,
+        NetworkProfile,
+    )
+
+    assert isinstance(network, Network)
+    assert network.policy is not None
+    assert network.deny_domains == ("ads.example.com",)
+    assert isinstance(network.dns, DnsConfigType)
+    assert network.dns.nameservers == ("1.1.1.1",)
+    assert network.dns.query_timeout_ms == 3000
+    assert isinstance(network.tls, TlsConfig)
+    assert network.tls.bypass == ("*.example.com",)
+    assert isinstance(options["proxy"], OutboundProxy)
+    assert options["proxy"].protocol == "socks5"
+    assert options["proxy"].address == "127.0.0.1:1080"
+    assert options["intercept_tls"] is True
+
+
+def test_network_mapping_accepts_instances_and_proxy_credentials():
+    dns = DnsConfig(nameservers=("1.0.0.1",))
+    tls = TlsConfig(bypass=("pinned.example.com",))
+    proxy = OutboundProxy.socks5("127.0.0.1:1080")
+
+    network, options = _network_option(
+        {"dns": dns, "tls": tls, "proxy": proxy},
+        Network,
+        NetworkProfile,
+    )
+
+    assert network.dns is dns
+    assert network.tls is tls
+    assert options["proxy"] is proxy
+
+    _, credential_options = _network_option(
+        {
+            "proxy": {
+                "protocol": "socks5",
+                "address": "127.0.0.1:1080",
+                "username": "sandbox",
+                "password_env": "SOCKS5_PASSWORD",
+            }
+        },
+        Network,
+        NetworkProfile,
+    )
+    assert credential_options["proxy"].username == "sandbox"
+    assert credential_options["proxy"].password is not None
+
+
+def test_network_mapping_rejects_unknown_keys():
+    with pytest.raises(ValueError, match="Unknown Sandbox network"):
+        _network_option({"dnsx": {}}, Network, NetworkProfile)
+
+    with pytest.raises(ValueError, match="Unknown Sandbox network dns"):
+        _network_option({"dns": {"nameserver": []}}, Network, NetworkProfile)
+
+    with pytest.raises(ValueError, match="either 'profile'"):
+        _network_option(
+            {"profile": "public", "policy": "private"},
+            Network,
+            NetworkProfile,
+        )
+
