@@ -17,7 +17,7 @@ import math
 import threading
 import time
 import uuid
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
@@ -73,24 +73,112 @@ class _Invocation:
     checkpoint: dict[str, Any]
 
 
+_LOCAL_SCOPE = PolicyScope("default", "local", "local")
+
+
+def _load_bundle(
+    bundle: PolicyBundle | None,
+    *,
+    directory: str | Path | None,
+    files: Sequence[str | Path] | None,
+    source: str | None,
+    policy_schema: str | Path | None,
+    event_schema: str | Path | None,
+    require_manifest: bool,
+) -> PolicyBundle:
+    """Load exactly one policy source, or return the given bundle."""
+    if sum(value is not None for value in (bundle, directory, files, source)) != 1:
+        raise PolicyConfigurationError(
+            "Policy requires exactly one of bundle, directory=, files=, or source="
+        )
+    if bundle is not None:
+        return bundle
+    if directory is not None:
+        return PolicyBundle.from_directory(
+            directory,
+            policy_schema=policy_schema,
+            event_schema=event_schema,
+            require_manifest=require_manifest,
+        )
+    if files is not None:
+        paths = (files,) if isinstance(files, (str, Path)) else tuple(files)
+        if not paths:
+            raise PolicyConfigurationError("files= must contain at least one path")
+        if policy_schema is None:
+            raise PolicyConfigurationError("files= requires policy_schema=")
+        return PolicyBundle.from_files(
+            *paths,
+            policy_schema=policy_schema,
+            event_schema=event_schema,
+        )
+    if source is None or policy_schema is None:
+        raise PolicyConfigurationError("source= requires policy_schema=")
+    return PolicyBundle.from_source(
+        source,
+        policy_schema=str(policy_schema),
+        event_schema=None if event_schema is None else str(event_schema),
+    )
+
+
+def _factory_options(
+    scope: PolicyScope | None, options: dict[str, Any]
+) -> dict[str, Any]:
+    """Install a default scope for the file/source constructors.
+
+    The convenience constructors use the same local default scope as the
+    direct ``Policy(...)`` constructor; callers that need per-call identity
+    keep using ``policy.session(...)`` or pass ``default_scope=None`` to make
+    the constructor fail closed.
+    """
+    if scope is not None and "default_scope" in options:
+        raise PolicyConfigurationError("pass scope= or default_scope=, not both")
+    if "default_scope" not in options:
+        options["default_scope"] = scope or _LOCAL_SCOPE
+    return options
+
+
 class Policy:
     """Load policy files and enforce them before agent tools execute.
+
+    The constructor accepts the policy source and tools directly::
+
+        policy = Policy(
+            directory="./policies",
+            tools=[read_file, edit_file, delete_file],
+        )
+        agent = dspy.RLM("task -> answer", tools=policy)
+
+    ``files=[...]`` and ``source=...`` (with ``policy_schema=...``) are the
+    other source forms. Wrapped tools are available as ``policy.tools`` and
+    through iteration, so the policy itself can be passed as ``tools=policy``.
 
     A ``Policy`` is reusable across sessions. The backend is validated once at
     construction; each trusted :meth:`session` opens an isolated stateful
     backend session. Wrapping is provider-neutral: swap ``backend=`` to change
     the engine without changing tool code.
+
+    By default the constructor installs a local single-user scope, so calls work
+    without a ``with`` block. Pass ``default_scope=None`` to require an explicit
+    trusted session instead.
     """
 
     def __init__(
         self,
-        bundle: PolicyBundle,
+        bundle: PolicyBundle | None = None,
         *,
+        directory: str | Path | None = None,
+        files: Sequence[str | Path] | None = None,
+        source: str | None = None,
+        policy_schema: str | Path | None = None,
+        event_schema: str | Path | None = None,
+        require_manifest: bool = False,
+        tools: Any = (),
+        scope: PolicyScope | None = None,
         backend: Any = "dogwood",
         backend_options: Mapping[str, Any] | None = None,
         mode: Literal["enforce", "log_only"] = "enforce",
         audit: AuditSink | str | Path | None = None,
-        default_scope: PolicyScope | None = None,
+        default_scope: PolicyScope | None = _LOCAL_SCOPE,
         action: str | Callable[[str], str] | None = None,
         actions: Mapping[str, str] | None = None,
         principal: str | Callable[[PolicyScope], str] | None = None,
@@ -108,10 +196,25 @@ class Policy:
             raise PolicyConfigurationError(
                 f"unknown on_denied {on_denied!r}: expected 'raise' or 'return'"
             )
-        if not isinstance(bundle, PolicyBundle):
-            raise PolicyConfigurationError("Policy requires a PolicyBundle")
+        if scope is not None:
+            if default_scope is not _LOCAL_SCOPE:
+                raise PolicyConfigurationError(
+                    "pass scope= or default_scope=, not both"
+                )
+            default_scope = scope
         if default_scope is not None and not isinstance(default_scope, PolicyScope):
             raise PolicyConfigurationError("default_scope must be a PolicyScope")
+        bundle = _load_bundle(
+            bundle,
+            directory=directory,
+            files=files,
+            source=source,
+            policy_schema=policy_schema,
+            event_schema=event_schema,
+            require_manifest=require_manifest,
+        )
+        if not isinstance(bundle, PolicyBundle):
+            raise PolicyConfigurationError("Policy requires a PolicyBundle")
 
         self.bundle = bundle
         self.mode = mode
@@ -136,6 +239,28 @@ class Policy:
         self._sessions: dict[tuple[str, str, str, str], _SessionEntry] = {}
         self._lock = threading.RLock()
         self._closed = False
+        wrapped_tools = self.wrap(tools) if tools is not None else ()
+        self._tools = (
+            wrapped_tools
+            if isinstance(wrapped_tools, (list, tuple))
+            else (wrapped_tools,)
+        )
+
+    # Wrapped tool collection ----------------------------------------------
+
+    @property
+    def tools(self) -> Any:
+        """Tools wrapped by this policy, if ``tools=`` was supplied."""
+        return self._tools
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._tools)
+
+    def __len__(self) -> int:
+        return len(self._tools)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        return self._tools[index]
 
     # Construction ---------------------------------------------------------
 
@@ -147,16 +272,23 @@ class Policy:
         policy_schema: str | Path | None = None,
         event_schema: str | Path | None = None,
         require_manifest: bool = False,
+        scope: PolicyScope | None = None,
         **options: Any,
     ) -> Policy:
-        """Load every ``.dw`` file directly under *directory*."""
+        """Load every ``.dw`` file directly under *directory*.
+
+        Without ``scope=`` or ``default_scope=``, the policy uses a local
+        single-user scope so calls work without a ``with`` block. Pass a
+        trusted ``scope=PolicyScope(...)`` (or use ``policy.session``) for
+        production integrations.
+        """
         bundle = PolicyBundle.from_directory(
             directory,
             policy_schema=policy_schema,
             event_schema=event_schema,
             require_manifest=require_manifest,
         )
-        return cls(bundle, **options)
+        return cls(bundle, **_factory_options(scope, options))
 
     @classmethod
     def from_files(
@@ -164,6 +296,7 @@ class Policy:
         *sources: str | Path,
         policy_schema: str | Path,
         event_schema: str | Path | None = None,
+        scope: PolicyScope | None = None,
         **options: Any,
     ) -> Policy:
         """Load explicitly selected policy files as one policy set."""
@@ -172,7 +305,7 @@ class Policy:
             policy_schema=policy_schema,
             event_schema=event_schema,
         )
-        return cls(bundle, **options)
+        return cls(bundle, **_factory_options(scope, options))
 
     @classmethod
     def from_source(
@@ -181,6 +314,7 @@ class Policy:
         *,
         policy_schema: str,
         event_schema: str | None = None,
+        scope: PolicyScope | None = None,
         **options: Any,
     ) -> Policy:
         """Build an in-memory policy, mainly for tests and generated policy."""
@@ -189,7 +323,7 @@ class Policy:
             policy_schema=policy_schema,
             event_schema=event_schema,
         )
-        return cls(bundle, **options)
+        return cls(bundle, **_factory_options(scope, options))
 
     # Sessions -------------------------------------------------------------
 
