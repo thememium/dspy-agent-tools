@@ -48,6 +48,25 @@ from .durable import (
 from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPTools
 from .patch import Patch
+from .policy import (
+    BackendCapabilities,
+    BackendDecision,
+    Policy,
+    PolicyAuditError,
+    PolicyBackend,
+    PolicyBackendError,
+    PolicyBundle,
+    PolicyConfigurationError,
+    PolicyDecision,
+    PolicyDenied,
+    PolicyError,
+    PolicyEvent,
+    PolicyRequest,
+    PolicySchemaError,
+    PolicyScope,
+    PolicySession,
+    PolicySessionError,
+)
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
 from .toolbox import Toolbox
@@ -57,6 +76,8 @@ __all__ = [
     "MCP",
     "ApprovalRequest",
     "Argument",
+    "BackendCapabilities",
+    "BackendDecision",
     "Browser",
     "BrowserSession",
     "BrowserTools",
@@ -72,6 +93,21 @@ __all__ = [
     "MCPTools",
     "Option",
     "Patch",
+    "Policy",
+    "PolicyAuditError",
+    "PolicyBackend",
+    "PolicyBackendError",
+    "PolicyBundle",
+    "PolicyConfigurationError",
+    "PolicyDecision",
+    "PolicyDenied",
+    "PolicyError",
+    "PolicyEvent",
+    "PolicyRequest",
+    "PolicySchemaError",
+    "PolicyScope",
+    "PolicySession",
+    "PolicySessionError",
     "QuestionRequest",
     "Run",
     "Schedule",
