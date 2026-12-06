@@ -8,6 +8,8 @@ without installing microsandbox.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import subprocess
 import sys
@@ -21,7 +23,11 @@ import pytest
 
 from dspy_agent_tools import Sandbox, Toolbox
 from dspy_agent_tools.sandbox import Mount, SandboxError, SandboxToolError
-from dspy_agent_tools.sandbox.sandbox import _pin_requirement
+from dspy_agent_tools.sandbox.sandbox import (
+    _docker_registry_auth,
+    _pin_requirement,
+    _registry_host,
+)
 
 cloudpickle.register_pickle_by_value(sys.modules[__name__])
 
@@ -374,6 +380,39 @@ class FakeVolume:
         return cls(host, readonly)
 
 
+class FakeImage:
+    cached: ClassVar[set[str]] = set()
+    loaded: ClassVar[list[dict]] = []
+    load_error: ClassVar[bool] = False
+
+    @classmethod
+    async def get(cls, reference: str):
+        if reference not in cls.cached:
+            raise RuntimeError("not cached")
+        return reference
+
+    @classmethod
+    async def load(cls, input_path: str, *, tag: str | None = None):
+        if cls.load_error:
+            raise RuntimeError("load failed")
+        cls.loaded.append(
+            {"path": input_path, "tag": tag, "data": Path(input_path).read_bytes()}
+        )
+        if tag:
+            cls.cached.add(tag)
+        return [tag]
+
+
+class FakeRegistryAuth:
+    def __init__(self, username: str, password: str) -> None:
+        self.username = username
+        self.password = password
+
+    @classmethod
+    def basic(cls, username: str, password: str) -> FakeRegistryAuth:
+        return cls(username, password)
+
+
 class FakeMicrosandbox:
     created: ClassVar[list[dict]] = []
 
@@ -387,10 +426,15 @@ class FakeMicrosandbox:
 @pytest.fixture
 def fake_msb(monkeypatch, tmp_path):
     FakeMicrosandbox.created = []
+    FakeImage.cached = set()
+    FakeImage.loaded = []
+    FakeImage.load_error = False
     module = types.ModuleType("microsandbox")
     fake_module = cast(Any, module)
     fake_module.Sandbox = FakeMicrosandbox
     fake_module.Volume = FakeVolume
+    fake_module.Image = FakeImage
+    fake_module.RegistryAuth = FakeRegistryAuth
     monkeypatch.setitem(sys.modules, "microsandbox", module)
 
     original_create = FakeMicrosandbox.create.__func__
@@ -1083,3 +1127,368 @@ def test_request_write_failure_wraps(tmp_path):
 
     with pytest.raises(SandboxError, match="failed in the sandbox: write failed"):
         tools[0](a=1, b=2)
+
+
+def _dockerfile(tmp_path: Path) -> Path:
+    path = tmp_path / "Dockerfile"
+    path.write_text("FROM python:3.13-slim\n")
+    return path
+
+
+def _docker_runner(calls):
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        if "save" in argv:
+            archive = Path(argv[argv.index("-o") + 1])
+            archive.write_bytes(b"docker-archive")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    return run
+
+
+def test_dockerfile_builds_and_loads_the_image(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(sandbox_module.subprocess, "run", _docker_runner(calls))
+    context = tmp_path / "context"
+    context.mkdir()
+
+    tools = Sandbox(
+        [add],
+        dockerfile=_dockerfile(tmp_path),
+        build_context=context,
+        build_args={"TOKEN": "x"},
+        build_target="base",
+        build_platform="linux/arm64",
+        build_no_cache=True,
+        path=tmp_path,
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    build = next(call for call in calls if "build" in call)
+    assert build[:3] == ["/usr/bin/docker", "build", "--load"]
+    assert tools._build_tag in build
+    assert "-f" in build
+    assert "--build-arg" in build and "TOKEN=x" in build
+    assert "--target" in build and "base" in build
+    assert "--platform" in build and "linux/arm64" in build
+    assert "--no-cache" in build
+    assert build[-1] == str(context.resolve())
+    assert fake_msb.created[-1]["image"] == tools._build_tag
+    assert fake_msb.created[-1]["ephemeral"] is True
+    assert fake_msb.created[-1]["workdir"] == "/workspace"
+    assert FakeImage.loaded[-1]["tag"] == tools._build_tag
+    assert FakeImage.loaded[-1]["data"] == b"docker-archive"
+
+
+def test_dockerfile_uses_cached_image(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(sandbox_module.subprocess, "run", _docker_runner(calls))
+    tools = Sandbox([add], dockerfile=_dockerfile(tmp_path), path=tmp_path)
+    FakeImage.cached.add(tools._build_tag)
+
+    assert tools[0](a=1, b=2) == 3
+    assert calls == []
+    assert FakeImage.loaded == []
+    assert fake_msb.created[-1]["image"] == tools._build_tag
+
+
+def test_dockerfile_requires_docker(monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: None)
+    tools = Sandbox([add], dockerfile=_dockerfile(tmp_path), path=tmp_path)
+
+    with pytest.raises(SandboxError, match="requires the Docker CLI"):
+        tools[0](a=1, b=2)
+
+
+def test_docker_build_failure_reports_output(monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(
+        sandbox_module.subprocess,
+        "run",
+        lambda argv, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr="boom"),
+    )
+    tools = Sandbox([add], dockerfile=_dockerfile(tmp_path), path=tmp_path)
+
+    with pytest.raises(SandboxError, match="Docker build failed"):
+        tools[0](a=1, b=2)
+
+
+def test_docker_save_failure_reports_output(monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(
+        sandbox_module.subprocess,
+        "run",
+        lambda argv, **kwargs: SimpleNamespace(
+            returncode=1 if "save" in argv else 0,
+            stdout="",
+            stderr="save failed",
+        ),
+    )
+    tools = Sandbox([add], dockerfile=_dockerfile(tmp_path), path=tmp_path)
+
+    with pytest.raises(SandboxError, match="Docker save failed"):
+        tools[0](a=1, b=2)
+
+
+def test_dockerfile_conflicts_with_sandbox(fake_msb, tmp_path):
+    with pytest.raises(ValueError, match="either dockerfile= or sandbox="):
+        Sandbox(
+            [add],
+            sandbox="python:3.13",
+            dockerfile=_dockerfile(tmp_path),
+            path=tmp_path,
+        )
+
+
+def test_dockerfile_validation(tmp_path):
+    with pytest.raises(ValueError, match="Dockerfile does not exist"):
+        Sandbox([add], dockerfile=tmp_path / "missing", path=tmp_path)
+    with pytest.raises(ValueError, match="build context is not a directory"):
+        Sandbox(
+            [add],
+            dockerfile=_dockerfile(tmp_path),
+            build_context=tmp_path / "missing",
+            path=tmp_path,
+        )
+
+
+def test_registry_host_detection():
+    assert _registry_host("python:3.13") == "docker.io"
+    assert _registry_host("library/python:3.13") == "docker.io"
+    assert _registry_host("123456789.dkr.ecr.us-east-1.amazonaws.com/app:1") == (
+        "123456789.dkr.ecr.us-east-1.amazonaws.com"
+    )
+    assert _registry_host("us-docker.pkg.dev/project/repo:1") == "us-docker.pkg.dev"
+    assert _registry_host("localhost:5000/app:1") == "localhost:5000"
+
+
+def test_registry_auth_from_docker_auths(fake_msb, monkeypatch, tmp_path):
+    config = tmp_path / "docker"
+    config.mkdir()
+    encoded = base64.b64encode(b"user:secret").decode()
+    (config / "config.json").write_text(
+        json.dumps({"auths": {"registry.example.com": {"auth": encoded}}})
+    )
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    tools = Sandbox(
+        [add],
+        sandbox="registry.example.com/app:1",
+        path=tmp_path,
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    auth = fake_msb.created[-1]["registry_auth"]
+    assert isinstance(auth, FakeRegistryAuth)
+    assert (auth.username, auth.password) == ("user", "secret")
+
+
+def test_registry_auth_from_credential_helper(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    config = tmp_path / "docker"
+    config.mkdir()
+    (config / "config.json").write_text(
+        json.dumps({"credHelpers": {"registry.example.com": "test"}})
+    )
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    monkeypatch.setattr(
+        sandbox_module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stdout='{"Username": "helper", "Secret": "token"}'
+        ),
+    )
+    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    auth = fake_msb.created[-1]["registry_auth"]
+    assert (auth.username, auth.password) == ("helper", "token")
+
+
+def test_registry_auth_falls_back_when_helper_fails(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    config = tmp_path / "docker"
+    config.mkdir()
+    encoded = base64.b64encode(b"user:secret").decode()
+    (config / "config.json").write_text(
+        json.dumps(
+            {
+                "credsStore": "test",
+                "auths": {"registry.example.com": {"auth": encoded}},
+            }
+        )
+    )
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    monkeypatch.setattr(
+        sandbox_module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=""),
+    )
+    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    auth = fake_msb.created[-1]["registry_auth"]
+    assert (auth.username, auth.password) == ("user", "secret")
+
+
+def test_registry_helper_exception_is_ignored(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    config = tmp_path / "docker"
+    config.mkdir()
+    (config / "config.json").write_text(json.dumps({"credsStore": "test"}))
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+
+    def explode(*args, **kwargs):
+        raise OSError("no helper")
+
+    monkeypatch.setattr(sandbox_module.subprocess, "run", explode)
+    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    assert "registry_auth" not in fake_msb.created[-1]
+
+
+def test_registry_auth_explicit_forms(fake_msb, tmp_path):
+    tools = Sandbox(
+        [add],
+        sandbox="registry.example.com/app:1",
+        registry_auth=("user", "secret"),
+        path=tmp_path,
+    )
+    assert tools[0](a=1, b=2) == 3
+    auth = fake_msb.created[-1]["registry_auth"]
+    assert (auth.username, auth.password) == ("user", "secret")
+
+    mapping = Sandbox(
+        [add],
+        sandbox="registry.example.com/app:1",
+        registry_auth={"username": "mapped", "password": "pw"},
+        path=tmp_path,
+    )
+    assert mapping[0](a=1, b=2) == 3
+    auth = fake_msb.created[-1]["registry_auth"]
+    assert (auth.username, auth.password) == ("mapped", "pw")
+
+
+def test_registry_auth_auto_for_docker_hub(fake_msb, monkeypatch, tmp_path):
+    config = tmp_path / "docker"
+    config.mkdir()
+    encoded = base64.b64encode(b"hub:token").decode()
+    (config / "config.json").write_text(
+        json.dumps({"auths": {"https://index.docker.io/v1/": {"auth": encoded}}})
+    )
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    tools = Sandbox(
+        [add],
+        sandbox="python:3.13",
+        registry_auth="auto",
+        path=tmp_path,
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    auth = fake_msb.created[-1]["registry_auth"]
+    assert (auth.username, auth.password) == ("hub", "token")
+
+
+def test_registry_options_are_forwarded(fake_msb, tmp_path):
+    tools = Sandbox(
+        [add],
+        sandbox="registry.example.com/app:1",
+        registry_auth=("user", "secret"),
+        registry_insecure=True,
+        registry_ca_certs=[b"cert"],
+        path=tmp_path,
+    )
+    assert tools[0](a=1, b=2) == 3
+    created = fake_msb.created[-1]
+    assert created["registry_insecure"] is True
+    assert created["registry_ca_certs"] == [b"cert"]
+
+
+def test_registry_config_missing_or_invalid(monkeypatch, tmp_path):
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "missing"))
+    assert _docker_registry_auth("registry.example.com/app:1") is None
+
+    config = tmp_path / "docker"
+    config.mkdir()
+    (config / "config.json").write_text("not json")
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    assert _docker_registry_auth("registry.example.com/app:1") is None
+
+
+def test_registry_invalid_auth_entry(monkeypatch, tmp_path):
+    config = tmp_path / "docker"
+    config.mkdir()
+    (config / "config.json").write_text(
+        json.dumps({"auths": {"registry.example.com": {"auth": "!!!"}}})
+    )
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    assert _docker_registry_auth("registry.example.com/app:1") is None
+
+
+def test_image_load_failure_raises(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(sandbox_module.subprocess, "run", _docker_runner([]))
+    FakeImage.load_error = True
+    tools = Sandbox([add], dockerfile=_dockerfile(tmp_path), path=tmp_path)
+
+    with pytest.raises(SandboxError, match="Could not import the built image"):
+        tools[0](a=1, b=2)
+
+
+def test_registry_auth_object_is_passed_through(fake_msb, tmp_path):
+    auth = FakeRegistryAuth("direct", "value")
+    tools = Sandbox(
+        [add],
+        sandbox="registry.example.com/app:1",
+        registry_auth=auth,
+        path=tmp_path,
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    assert fake_msb.created[-1]["registry_auth"] is auth
+
+
+def test_registry_helper_invalid_json(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.sandbox as sandbox_module
+
+    config = tmp_path / "docker"
+    config.mkdir()
+    (config / "config.json").write_text(json.dumps({"credsStore": "test"}))
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    monkeypatch.setattr(
+        sandbox_module.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="not-json"),
+    )
+    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    assert "registry_auth" not in fake_msb.created[-1]
+
+
+def test_registry_auth_invalid_utf8(monkeypatch, tmp_path):
+    config = tmp_path / "docker"
+    config.mkdir()
+    encoded = base64.b64encode(b"\xff\xfe").decode()
+    (config / "config.json").write_text(
+        json.dumps({"auths": {"registry.example.com": {"auth": encoded}}})
+    )
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    assert _docker_registry_auth("registry.example.com/app:1") is None

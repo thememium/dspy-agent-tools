@@ -302,3 +302,36 @@ def test_browser_tools_are_picklable():
         assert cloudpickle.dumps([tool.func for tool in tools])
     finally:
         tools.close()
+
+
+def test_session_pickle_round_trip_resets_runtime_state(fake_chrome):
+    import pickle
+
+    session = BrowserSession(headless=False, timeout=7)
+    try:
+        session.browser("navigate", value="https://example.com")
+        session._watched.add("https://example.com")
+        session._snapshot_refs["1"] = {"ref-1"}
+        session.last_recording = {"status": "ok"}
+        assert session._exit_hook_registered is True
+
+        restored = pickle.loads(pickle.dumps(session))
+
+        assert restored.headless is False
+        assert restored.timeout == 7
+        assert restored._browser is None
+        assert restored._tab is None
+        assert restored._watched == set()
+        assert restored._snapshot_refs == {}
+        assert restored.last_recording is None
+        assert restored._exit_hook_registered is False
+        assert isinstance(restored._lock, type(threading.RLock()))
+        assert isinstance(restored._watch, browser_session.watch._PageWatch)
+
+        assert restored.browser("navigate", value="https://restored.example")[
+            "status"
+        ] == ("ok")
+        assert len(fake_chrome.instances) == 2
+        BrowserSession.close(restored)
+    finally:
+        session.close()

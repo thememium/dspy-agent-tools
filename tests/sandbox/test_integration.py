@@ -21,6 +21,7 @@ from dspy_agent_tools.sandbox import SandboxToolError
 
 RUN = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION") == "1"
 BROWSER = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_BROWSER") == "1"
+DOCKER = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_DOCKER") == "1"
 IMAGE = os.environ.get(
     "DSPY_AGENT_TOOLS_SANDBOX_IMAGE", "mirror.gcr.io/library/python:3.13-slim"
 )
@@ -59,7 +60,7 @@ def package_origin() -> str:
 
 @pytest.fixture(scope="module", autouse=True)
 def require_microsandbox():
-    if not (RUN or BROWSER):
+    if not (RUN or BROWSER or DOCKER):
         pytest.skip(
             "set DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION=1 to start a real microVM"
         )
@@ -131,6 +132,40 @@ def test_browser_inside_real_microvm(tmp_path):
                 url="https://example.com", format="text"
             )
             assert "Example Domain" in str(result)
+        finally:
+            await tools.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(
+    not DOCKER,
+    reason="set DSPY_AGENT_TOOLS_SANDBOX_DOCKER=1 to build a Dockerfile",
+)
+def test_dockerfile_is_built_and_used(tmp_path):
+    import cloudpickle
+
+    cloudpickle.register_pickle_by_value(sys.modules[__name__])
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM mirror.gcr.io/library/python:3.13-slim\n"
+        "RUN echo 'built by docker' > /built.txt\n"
+    )
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    tools = Sandbox(
+        [read_text],
+        dockerfile=dockerfile,
+        path=workspace,
+        name=f"dspy-docker-{os.getpid()}",
+        install_package=False,
+        install_dependencies=False,
+        install_system_dependencies=False,
+    )
+
+    async def scenario() -> None:
+        try:
+            assert await tools[0].acall(path="/built.txt") == "built by docker\n"
         finally:
             await tools.aclose()
 
