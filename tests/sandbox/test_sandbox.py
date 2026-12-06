@@ -25,6 +25,7 @@ from dspy_agent_tools import Sandbox, Toolbox
 from dspy_agent_tools.sandbox import Mount, SandboxError, SandboxToolError
 from dspy_agent_tools.sandbox.sandbox import (
     _docker_registry_auth,
+    _exact_pin,
     _pin_requirement,
     _registry_host,
 )
@@ -186,6 +187,7 @@ class FakeSandbox:
         probe_error_for: str | None = None,
         probe_exit_for: str | None = None,
         probe_stdout: str | None = None,
+        metadata_exit: int = 1,
     ) -> None:
         self.fs = FakeFs(
             root,
@@ -199,6 +201,7 @@ class FakeSandbox:
         self.detached: list[dict] = []
         self.shells: list[dict] = []
         self.pip_calls: list[list[str]] = []
+        self.metadata_calls: list[list[str]] = []
         self.events: list[tuple] = []
         self.stopped = False
         self.destroyed = False
@@ -218,6 +221,7 @@ class FakeSandbox:
         self.probe_error_for = probe_error_for
         self.probe_exit_for = probe_exit_for
         self.probe_stdout = probe_stdout
+        self.metadata_exit = metadata_exit
         self.process: subprocess.Popen | None = None
         self.job: FakeJob | None = None
         self._stderr_handle = None
@@ -249,6 +253,11 @@ class FakeSandbox:
             major, minor = self.python_version
             return SimpleNamespace(
                 stdout_text=f"{major}.{minor}\n", stderr_text="", exit_code=0
+            )
+        if args[0] == "-c" and "importlib.metadata" in args[1]:
+            self.metadata_calls.append(list(args))
+            return SimpleNamespace(
+                stdout_text="", stderr_text="", exit_code=self.metadata_exit
             )
         if len(args) >= 2 and args[0] == "-m" and args[1] in {"pip", "ensurepip"}:
             self.pip_calls.append(list(args))
@@ -954,6 +963,36 @@ def test_pin_requirement_falls_back_when_not_installed():
     assert _pin_requirement("==broken") == "==broken"
 
 
+def test_exact_pin_only_accepts_plain_equality():
+    assert _exact_pin("pandas==2.2.3") == ("pandas", "2.2.3")
+    assert _exact_pin("pandas==2.2.3; python_version > '3'") == ("pandas", "2.2.3")
+    assert _exact_pin("pandas>=2") is None
+    assert _exact_pin("pandas==2.*") is None
+    assert _exact_pin("==broken") is None
+
+
+def test_satisfied_requirements_skip_pip(tmp_path):
+    handle = FakeSandbox(tmp_path, metadata_exit=0)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    assert handle.pip_calls == []
+    assert handle.metadata_calls
+    assert any("rgapi==" in spec for spec in handle.metadata_calls[-1])
+
+
+def test_prepare_provisions_without_a_tool_call(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    asyncio.run(tools.prepare())
+    asyncio.run(tools.prepare())
+
+    assert tools._prepared is True
+    assert len(handle.detached) == 1
+    assert handle.execs  # Python resolution happened
+
+
 def test_guest_imports_uploaded_package(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([package_origin], sandbox=handle, path=tmp_path)
@@ -986,6 +1025,11 @@ def test_bash_family_installs_system_packages(tmp_path):
     assert "apk add" in install
     assert "ripgrep" in install
     assert "fd-find" in install
+    # A guest that already has every package skips the package manager.
+    assert "dpkg-query" in install
+    assert "install ok installed" in install
+    assert "apk info -e" in install
+    assert "rpm -q" in install
 
 
 def test_browser_family_installs_chromium_and_ffmpeg(tmp_path):

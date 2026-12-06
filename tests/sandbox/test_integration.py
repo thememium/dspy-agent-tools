@@ -10,8 +10,11 @@ but not cloudpickle, pip, or network access inside the guest.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import sys
+import uuid
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -25,8 +28,41 @@ DOCKER = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_DOCKER") == "1"
 IMAGE = os.environ.get(
     "DSPY_AGENT_TOOLS_SANDBOX_IMAGE", "mirror.gcr.io/library/python:3.13-slim"
 )
+BROWSER_SNAPSHOT = (
+    os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_BROWSER_SNAPSHOT", "1") != "0"
+)
 
 pytestmark = pytest.mark.integration
+
+
+def _browser_snapshot_group() -> str:
+    """Cache key for a provisioned browser guest."""
+    payload = (
+        f"{version('microsandbox')}|{IMAGE}|{sys.version_info[0]}.{sys.version_info[1]}"
+    )
+    return "dspy-browser-" + hashlib.sha256(payload.encode()).hexdigest()[:12]
+
+
+async def _restore_browser_guest(group: str, workspace: Path):
+    """Boot a fresh microVM from the cached browser snapshot, if present."""
+    if not BROWSER_SNAPSHOT:
+        return None
+    try:
+        from microsandbox import Sandbox as MicroVM
+        from microsandbox import Snapshot, Volume
+
+        snapshot = await (await Snapshot.get(group)).head()
+        if snapshot is None:
+            return None
+        return await MicroVM.restore(
+            snapshot,
+            name=f"dspy-browser-{uuid.uuid4().hex[:12]}",
+            volumes={"/workspace": Volume.bind(str(workspace.resolve()))},
+            workdir="/workspace",
+        )
+    except Exception as exc:  # noqa: BLE001 - a cold cache is expected
+        print(f"browser snapshot unavailable: {exc}", file=sys.stderr)
+        return None
 
 
 def add(a: int, b: int) -> int:
@@ -118,22 +154,32 @@ def test_browser_inside_real_microvm(tmp_path):
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    tools = Sandbox(
-        Browser(),
-        sandbox=IMAGE,
-        path=workspace,
-        name=f"dspy-browser-{os.getpid()}",
-    )
-    by_name = {tool.name: tool for tool in tools}
+    group = _browser_snapshot_group()
 
     async def scenario() -> None:
+        cached = await _restore_browser_guest(group, workspace)
+        tools = Sandbox(
+            Browser(),
+            sandbox=cached if cached is not None else IMAGE,
+            path=workspace,
+            name=f"dspy-browser-{os.getpid()}",
+        )
+        by_name = {tool.name: tool for tool in tools}
         try:
+            await tools.prepare()
+            if cached is None and BROWSER_SNAPSHOT:
+                try:
+                    await tools.sandbox.snapshot(group, initial_checkpoint="ready")
+                except Exception as exc:  # noqa: BLE001 - caching is optional
+                    print(f"browser snapshot not captured: {exc}", file=sys.stderr)
             result = await by_name["browser_open"].acall(
                 url="https://example.com", format="text"
             )
             assert "Example Domain" in str(result)
         finally:
             await tools.aclose()
+            if cached is not None:
+                await cached.destroy()
 
     asyncio.run(scenario())
 
