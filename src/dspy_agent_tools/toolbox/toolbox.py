@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 
 from ..utils.dspy import load_tool
@@ -132,10 +134,26 @@ class Toolbox(list):
         *,
         mode: Literal["search", "code"] | None = None,
         name_prefix: str = "",
+        sandbox: Any = None,
+        path: str | Path = ".",
+        mounts: Sequence[Any] = (),
+        workspace: str = "/workspace",
+        sandbox_options: Mapping[str, Any] | None = None,
     ) -> None:
         if mode is not None and mode not in _TOOLBOX_MODES:
             raise ValueError(
                 f"Unknown mode {mode!r}: expected 'search', 'code', or None"
+            )
+        if sandbox is not None:
+            from ..sandbox import Sandbox
+
+            tools = Sandbox(
+                tools,
+                sandbox=sandbox,
+                path=path,
+                mounts=mounts,
+                workspace=workspace,
+                sandbox_options=sandbox_options,
             )
         Tool = load_tool(
             "dspy_agent_tools.Toolbox requires DSPy. "
