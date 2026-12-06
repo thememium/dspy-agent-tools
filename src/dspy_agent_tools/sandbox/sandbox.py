@@ -126,6 +126,21 @@ chrome=$(find /root/.cache/ms-playwright /home -path '*/chrome-linux/chrome' -ty
 [ -n "$chrome" ] || exit 1
 ln -sf "$chrome" /usr/bin/google-chrome
 """
+_SATISFIED_PACKAGES = r"""
+import importlib.metadata as metadata
+import sys
+
+for spec in sys.argv[1:]:
+    name, separator, version = spec.partition("==")
+    if not separator or not name or not version:
+        raise SystemExit(1)
+    try:
+        installed = metadata.version(name)
+    except metadata.PackageNotFoundError:
+        raise SystemExit(1)
+    if installed != version:
+        raise SystemExit(1)
+"""
 _VERSION_PROBE = "import sys; print('%d.%d' % sys.version_info[:2])"
 _EXTRA_MARKER = re.compile(r"""extra\s*==\s*['"]([^'"]+)['"]""")
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
@@ -218,6 +233,20 @@ def _pin_requirement(requirement: str) -> str:
     except PackageNotFoundError:
         return requirement
     return f"{name}=={installed}"
+
+
+def _exact_pin(requirement: str) -> tuple[str, str] | None:
+    """Return ``(name, version)`` for a plain ``name==version`` requirement."""
+    match = _REQUIREMENT_NAME.match(requirement)
+    if match is None:
+        return None
+    remainder = requirement[match.end() :].strip()
+    if not remainder.startswith("=="):
+        return None
+    version = remainder[2:].split(";", 1)[0].strip()
+    if not version or any(marker in version for marker in "<>!~*,"):
+        return None
+    return match.group(1), version
 
 
 @lru_cache(maxsize=1)
@@ -641,6 +670,17 @@ class Sandbox(Toolbox):
         """
         return await self._ensure_handle()
 
+    async def prepare(self) -> None:
+        """Provision the guest without invoking a tool.
+
+        Creates the microVM if needed, then resolves Python, uploads the
+        wrapper, installs any missing dependencies, links the browser, and
+        starts the worker. Later tool calls reuse the prepared guest. Useful
+        to snapshot a provisioned sandbox before any tool has run.
+        """
+        handle = await self._ensure_handle()
+        await self._prepare(handle)
+
     def _get_lock(self) -> asyncio.Lock:
         if self._lock is None:
             self._lock = asyncio.Lock()
@@ -744,19 +784,56 @@ class Sandbox(Toolbox):
                 "apt-get",
                 apt,
                 "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends",
+                (
+                    "status=$(dpkg-query -W -f='${Status}' \"$package\" "
+                    "2>/dev/null || true)\n"
+                    '      [ "$status" = "install ok installed" ] || missing=1'
+                ),
+                "dpkg-query",
             ),
-            ("apk", apk, "apk add --no-cache"),
-            ("dnf", rpm, "dnf install -y"),
-            ("microdnf", rpm, "microdnf install -y"),
-            ("yum", rpm, "yum install -y"),
+            (
+                "apk",
+                apk,
+                "apk add --no-cache",
+                'apk info -e "$package" >/dev/null 2>&1 || missing=1',
+                "apk",
+            ),
+            (
+                "dnf",
+                rpm,
+                "dnf install -y",
+                'rpm -q "$package" >/dev/null 2>&1 || missing=1',
+                "rpm",
+            ),
+            (
+                "microdnf",
+                rpm,
+                "microdnf install -y",
+                'rpm -q "$package" >/dev/null 2>&1 || missing=1',
+                "rpm",
+            ),
+            (
+                "yum",
+                rpm,
+                "yum install -y",
+                'rpm -q "$package" >/dev/null 2>&1 || missing=1',
+                "rpm",
+            ),
         ]
         commands: list[str] = []
-        for manager, packages, install in blocks:
+        for manager, packages, install, check, query in blocks:
             if not packages:
                 continue
             quoted = " ".join(shlex.quote(name) for name in sorted(packages))
             commands.append(
                 f"if command -v {manager} >/dev/null 2>&1; then\n"
+                f"  if command -v {query} >/dev/null 2>&1; then\n"
+                f"    missing=0\n"
+                f"    for package in {quoted}; do\n"
+                f"      {check}\n"
+                f"    done\n"
+                f'    if [ "$missing" -eq 0 ]; then exit 0; fi\n'
+                f"  fi\n"
                 f"  {install} {quoted}\n"
                 f"  exit 0\n"
                 f"fi"
@@ -868,7 +945,27 @@ class Sandbox(Toolbox):
         return selected
 
     async def _pip_install(self, handle: Any, packages: Sequence[str]) -> None:
-        """Install packages with the resolved guest interpreter."""
+        """Install packages with the resolved guest interpreter.
+
+        All-exact pins are probed first so a guest that already has them (for
+        example a restored snapshot or a prebuilt image) skips pip entirely.
+        """
+        pinned: list[str] = []
+        for package in packages:
+            pin = _exact_pin(package)
+            if pin is None:
+                break
+            pinned.append(f"{pin[0]}=={pin[1]}")
+        else:
+            if pinned:
+                probe = await handle.exec(
+                    self._python,
+                    ["-c", _SATISFIED_PACKAGES, *pinned],
+                    cwd=self._workspace,
+                    timeout=self._setup_timeout,
+                )
+                if probe.exit_code == 0:
+                    return
         argv = [
             "-m",
             "pip",
