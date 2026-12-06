@@ -67,6 +67,7 @@ EXPECTED_EXPORTS = {
     "Patch",
     "QuestionRequest",
     "Run",
+    "Sandbox",
     "Schedule",
     "read_file",
     "web_news",
