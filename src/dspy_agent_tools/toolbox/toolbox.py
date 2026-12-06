@@ -11,6 +11,8 @@ from .facade import _renamed, build_facade
 if TYPE_CHECKING:
     from dspy import Tool
 
+    from ..policy import Policy
+
 _TOOLBOX_MODES = ("search", "code")
 
 
@@ -117,6 +119,10 @@ class Toolbox(list):
     rename the function. Sources that own resources, such as ``MCPTools`` and
     nested ``Toolbox`` instances, are closed by :meth:`close`.
 
+    Pass ``policy=`` to authorize the resolved leaf tool before execution in
+    every mode. The discovery facade ``call_tool`` is not itself an
+    authorization boundary; hidden tools remain protected when invoked.
+
     Example:
         >>> from dspy_agent_tools import MCP, Toolbox, bash_exec, read_file
         >>> catalog = Toolbox(
@@ -132,6 +138,7 @@ class Toolbox(list):
         *,
         mode: Literal["search", "code"] | None = None,
         name_prefix: str = "",
+        policy: Policy | None = None,
     ) -> None:
         if mode is not None and mode not in _TOOLBOX_MODES:
             raise ValueError(
@@ -142,6 +149,16 @@ class Toolbox(list):
             "Install it with: uv add 'dspy-agent-tools[mcp]'"
         )
         entries, sources = _collect_entries(tools, Tool, name_prefix)
+        if policy is not None:
+            entries = [
+                CatalogEntry(
+                    name=entry.name,
+                    description=entry.description,
+                    schema=entry.schema,
+                    tool=policy.wrap(entry.tool, name=entry.name),
+                )
+                for entry in entries
+            ]
         if mode is None:
             loaded = [_renamed(entry.tool, entry.name) for entry in entries]
         else:
@@ -150,6 +167,7 @@ class Toolbox(list):
         self.mode = mode
         self.name_prefix = name_prefix
         self.entries = tuple(entries)
+        self.policy = policy
         self._sources = sources
 
     def close(self) -> None:
