@@ -48,7 +48,7 @@ from .durable import (
 from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPTools
 from .patch import Patch
-from .sandbox import Sandbox
+from .sandbox import Build, Provisioning, Registry, Sandbox
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
 from .toolbox import Toolbox
@@ -61,6 +61,7 @@ __all__ = [
     "Browser",
     "BrowserSession",
     "BrowserTools",
+    "Build",
     "CLITools",
     "CloudpickleSerializer",
     "Command",
@@ -73,7 +74,9 @@ __all__ = [
     "MCPTools",
     "Option",
     "Patch",
+    "Provisioning",
     "QuestionRequest",
+    "Registry",
     "Run",
     "Sandbox",
     "Schedule",
