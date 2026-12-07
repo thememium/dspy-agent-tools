@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import shlex
 from collections.abc import Sequence
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import requires as distribution_requires
 from typing import Any
 from uuid import uuid4
 
@@ -18,7 +16,6 @@ from .archives import (
 )
 from .constants import (
     _BROWSER_LINK,
-    _EXTRA_MARKER,
     _HOST_VERSION,
     _NETWORK_ISOLATION_PROBE,
     _PLAYWRIGHT_LINK,
@@ -27,6 +24,7 @@ from .constants import (
     _VERSION_PROBE,
 )
 from .errors import SandboxError
+from .requirements import _pinned_requirements
 from .worker import _WORKER
 
 logger = logging.getLogger(__name__)
@@ -276,17 +274,7 @@ class ProvisioningMixin:
 
     def _requirements(self: Any) -> list[str]:
         """Core and inferred-extra requirements for the host package."""
-        try:
-            declared = distribution_requires("dspy-agent-tools") or []
-        except PackageNotFoundError:  # pragma: no cover - installed package
-            return []
-        selected: list[str] = []
-        for raw in declared:
-            base, _, marker = raw.partition(";")
-            extra = _EXTRA_MARKER.search(marker)
-            if extra is None or extra.group(1) in self._extras:
-                selected.append(_pin_requirement(base))
-        return selected
+        return _pinned_requirements(self._extras)
 
     async def _pip_install(self: Any, handle: Any, packages: Sequence[str]) -> None:
         """Install packages with the resolved guest interpreter.

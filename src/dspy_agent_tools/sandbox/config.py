@@ -12,9 +12,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .constants import _DEFAULT_PYTHON, _DEFAULT_SETUP_TIMEOUT
+from .constants import (
+    _DEFAULT_PYTHON,
+    _DEFAULT_SETUP_TIMEOUT,
+    _HOST_VERSION,
+    _SYSTEM_PACKAGES,
+)
+from .requirements import _pinned_requirements
 
 Cert = bytes | bytearray | str | Path
+DEFAULT_DOCKERFILE = Path(__file__).with_name("Dockerfile")
+
+
+def _default_build_args() -> dict[str, str]:
+    """Build args that match the host Python and installed package versions."""
+    return {
+        "PYTHON_VERSION": f"{_HOST_VERSION[0]}.{_HOST_VERSION[1]}",
+        "GUEST_SYSTEM_PACKAGES": " ".join(sorted(_SYSTEM_PACKAGES["bash"]["apt"])),
+        "GUEST_REQUIREMENTS": " ".join(_pinned_requirements()),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +50,17 @@ class Build:
     platform: str | None = None
     tag: str | None = None
     no_cache: bool = False
+
+    @classmethod
+    def default(cls) -> Build:
+        """Build the packaged default guest image for the current host.
+
+        The recipe installs the bash/search system tools and pins the host's
+        Python version and core dependency versions. Use
+        :data:`DEFAULT_DOCKERFILE` to inspect or copy the Dockerfile for a
+        custom image.
+        """
+        return cls(dockerfile=DEFAULT_DOCKERFILE, args=_default_build_args())
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,4 +116,10 @@ class Provisioning:
     timeout: float = _DEFAULT_SETUP_TIMEOUT
 
 
-__all__ = ["Build", "Provisioning", "Registry"]
+__all__ = [
+    "DEFAULT_DOCKERFILE",
+    "Build",
+    "Provisioning",
+    "Registry",
+    "Secret",
+]

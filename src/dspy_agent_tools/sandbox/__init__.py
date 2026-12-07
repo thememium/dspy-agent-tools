@@ -7,10 +7,11 @@ in ``Toolbox`` for progressive discovery.
 
 from __future__ import annotations
 
-from .config import Build, Provisioning, Registry, Secret
+from .config import DEFAULT_DOCKERFILE, Build, Provisioning, Registry, Secret
 from .sandbox import Mount, Sandbox, SandboxError, SandboxToolError
 
 __all__ = [
+    "DEFAULT_DOCKERFILE",
     "Build",
     "Mount",
     "Provisioning",
