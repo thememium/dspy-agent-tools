@@ -463,8 +463,11 @@ An owned VM is released by `await tools.aclose()`, `async with`, or
 - `ephemeral=True` (the default) destroys the run and its state. Cleanup calls
   `Sandbox.destroy()`, which stops and removes that exact run, so it cannot
   delete a same-name replacement.
-- `ephemeral=False` stops the run and keeps its state. Give it a `name` and
-  reattach later with `MicroVM.get_running(name)` or `MicroVM.start(name)`.
+- `ephemeral=False` stops the run and keeps its state. Give it a `name`; a
+  later `Sandbox` with that name and `ephemeral=False` starts the preserved VM
+  and reuses it, skipping provisioning probes that already pass. Use
+  `sandbox_options={"replace": True}` to discard the state and create a fresh
+  VM.
 - `keep_alive=True` leaves the VM running when the wrapper closes. It implies
   `ephemeral=False` and sets `detached=True`, so the VM survives the host
   process. Passing `ephemeral=True` explicitly is rejected.
@@ -490,10 +493,29 @@ vm = await MicroVM.get_running("worker")  # attach, or start if stopped
 tools = Sandbox([bash_exec], sandbox=vm, path=".")
 ```
 
-For stopped-but-preserved state, use `ephemeral=False` without `keep_alive`:
-closing stops the VM, and `get_running` starts it again. `keep_alive` only
-controls the wrapper's cleanup; it does not prevent an explicit
-`await tools.sandbox.stop()` or `destroy()`.
+For stopped-but-preserved state, use `ephemeral=False` without `keep_alive`.
+Closing stops the VM; constructing another wrapper with the same name starts
+and reuses it:
+
+```python
+tools = Sandbox(
+    [bash_exec], image="python:3.13", path=".", name="worker", ephemeral=False
+)
+await tools.prepare()
+tools.close()  # stopped, state preserved
+
+# Next process: same configuration, same name
+tools = Sandbox(
+    [bash_exec], image="python:3.13", path=".", name="worker", ephemeral=False
+)
+await tools.prepare()  # starts the preserved VM; provisioned packages remain
+```
+
+`MicroVM.get_running(name)` and `MicroVM.start(name)` remain useful when you
+want to attach a live handle explicitly. Add
+`sandbox_options={"replace": True}` to recreate a stale preserved VM instead
+of reusing it. `keep_alive` only controls the wrapper's cleanup; it does not
+prevent an explicit `await tools.sandbox.stop()` or `destroy()`.
 
 ```python
 async with Sandbox([bash_exec], image="python:3.13", path=".") as tools:

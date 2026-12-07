@@ -28,6 +28,9 @@
 
 ### 🚀 Enhancements
 
+- **sandbox**: reuse a named `ephemeral=False` sandbox by starting it again
+  instead of failing with `SandboxAlreadyExistsError`.
+  `sandbox_options={"replace": True}` recreates it.
 - **sandbox**: add `secrets=` and `Secret(...)` for microsandbox credential
   substitution. Entries accept `Secret` objects, mappings, or native
   `microsandbox.SecretEntry` values; the host environment supplies the value

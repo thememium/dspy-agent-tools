@@ -603,8 +603,11 @@ the working directory. Absolute string arguments under `path` are rewritten to
 guest paths. An image reference is created lazily with `ephemeral=True` and
 `workdir=workspace` defaults and destroyed by `aclose()`/`close()`.
 `ephemeral=False` stops the VM and keeps its state for restart, while
-`keep_alive=True` leaves it running and detached; pass `name=` and reattach the
-restored VM through `sandbox=`. A live handle is caller-owned.
+`keep_alive=True` leaves it running and detached. Pass a stable `name=`; a
+later `Sandbox` with the same name and `ephemeral=False` starts and reuses the
+preserved VM. Use `sandbox_options={"replace": True}` to discard that state,
+or pass a restored handle through `sandbox=` for `keep_alive` VMs. A live
+handle is caller-owned.
 `await tools.ensure_sandbox()` returns the live `microsandbox.Sandbox` for
 execution, filesystem, SSH, snapshots, services, networking, and the rest of
 the SDK. See [docs/sandbox.md](docs/sandbox.md).
