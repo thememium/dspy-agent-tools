@@ -353,3 +353,93 @@ def test_provisioning_defaults_come_from_the_config_object(fake_msb, tmp_path):
     assert tools._install_package is False
     assert tools._packages == ("pandas",)
     assert fake_msb.created[-1]["ephemeral"] is True
+
+
+def host_echo(value: str) -> str:
+    """Echo a string on the host."""
+    return f"host:{value}"
+
+
+async def host_add(a: int, b: int) -> int:
+    """Add two integers on the host."""
+    return a + b
+
+
+def test_host_tools_skip_the_microvm(fake_msb, tmp_path):
+    tools = Sandbox(
+        [host_echo], image="python:3.13", path=tmp_path, host_tools=["host_echo"]
+    )
+
+    assert tools.host_tools == {"host_echo"}
+    assert tools[0](value="x") == "host:x"
+    assert fake_msb.created == []
+    assert tools.sandbox is None
+
+
+def test_async_host_tool_is_awaited(tmp_path):
+    tools = Sandbox(
+        [host_add],
+        sandbox=FakeSandbox(tmp_path),
+        path=tmp_path,
+        host_tools=["host_add"],
+    )
+
+    assert asyncio.run(tools[0].acall(a=2, b=3)) == 5
+
+
+def test_host_tools_runs_named_tools_on_the_host(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path, host_tools=["add"])
+
+    assert tools[0](a=2, b=3) == 5
+    assert tools.host_tools == {"add"}
+    assert handle.detached == []
+    assert handle.execs == []
+
+
+def test_host_tools_rejects_unknown_names(tmp_path):
+    with pytest.raises(ValueError, match="host_tools= names unknown tools: missing"):
+        Sandbox(
+            [add],
+            sandbox=FakeSandbox(tmp_path),
+            path=tmp_path,
+            host_tools=["missing"],
+        )
+
+
+def test_host_tools_are_not_registered_in_the_guest(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [add, host_echo],
+        sandbox=handle,
+        path=tmp_path,
+        host_tools=["host_echo"],
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
+    )
+
+    asyncio.run(tools.prepare())
+
+    assert tools._sent_tools == {"add"}
+
+
+def test_all_host_tools_skip_registration(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        host_tools=["add"],
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
+    )
+
+    asyncio.run(tools.prepare())
+
+    assert tools._sent_tools == set()

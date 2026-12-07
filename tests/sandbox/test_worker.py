@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+from pathlib import Path
 
 import cloudpickle
 import pytest
 
-from dspy_agent_tools import Sandbox
+from dspy_agent_tools import MCP, Sandbox
 from dspy_agent_tools.sandbox import Provisioning, SandboxError, SandboxToolError
 
 from .helpers import (
@@ -227,3 +229,55 @@ def test_worker_start_failure_wraps_in_sandbox_error(tmp_path):
 
     with pytest.raises(SandboxError, match="no runtime"):
         tools[0](a=1, b=2)
+
+
+def test_mcp_tools_run_inside_the_guest(tmp_path):
+    server = Path(__file__).parents[1] / "fixtures" / "mcp_server.py"
+    mcp = MCP(command=sys.executable, args=[str(server)])
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        mcp,
+        sandbox=handle,
+        path=tmp_path,
+        provisioning=Provisioning(
+            python=sys.executable,
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
+    )
+    mcp.close()  # discovery only; the guest opens its own session
+    try:
+        by_name = {tool.name: tool for tool in tools}
+
+        assert by_name["echo"](text="guest") == "guest"
+        assert tools.host_tools == frozenset()
+        assert tools._extras == {"mcp"}
+        assert tools._sent_tools == {"add", "echo"}
+    finally:
+        tools.close()
+
+
+def test_cli_tools_run_inside_the_guest(tmp_path):
+    from tests.cli.helpers import make
+
+    cli = make(tmp_path)
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        cli,
+        sandbox=handle,
+        path=tmp_path,
+        provisioning=Provisioning(
+            python=sys.executable,
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
+    )
+    try:
+        by_name = {tool.name: tool for tool in tools}
+
+        assert by_name["fake_run_command"](command="status").startswith("status ok")
+        assert tools._sent_tools == {"fake_run_command", "fake_get_command_help"}
+    finally:
+        tools.close()
