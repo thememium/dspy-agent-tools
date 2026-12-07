@@ -72,6 +72,7 @@ EXPECTED_EXPORTS = {
     "Run",
     "Sandbox",
     "Schedule",
+    "Secret",
     "read_file",
     "web_news",
     "web_search",
