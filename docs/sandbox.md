@@ -170,6 +170,73 @@ with; the default worker isolation still applies. Pass `network=None` to keep
 the handle's network reachable from tool calls. `network` is a top-level
 option, not a `sandbox_options` key.
 
+## Secrets
+
+`secrets=` lets the guest use a credential without receiving its value. The
+guest sees a placeholder value for an environment variable; microsandbox
+replaces it with the host value only for requests to the allowed hosts, at the
+network boundary.
+
+```python
+from microsandbox import ViolationAction
+
+from dspy_agent_tools import Sandbox, Secret
+
+tools = Sandbox(
+    [bash_exec],
+    image="python:3.13",
+    network=True,
+    secrets=[
+        Secret(env="GITHUB_TOKEN", allow=["api.github.com"]),
+        Secret(
+            env="OPENAI_API_KEY",
+            allow=["api.openai.com"],
+            substitution={"header_fields": ["authorization"]},
+        ),
+    ],
+    secret_violation_action=ViolationAction.BLOCK_AND_LOG,
+)
+```
+
+`Secret(env=...)` reads the host variable of the same name on the first tool
+call; a missing variable raises `SandboxError` before the microVM starts. Pass
+`value=` to inline the value instead. `allow` lists the hosts that may receive
+the real value; `allow_placeholder_for` permits the unchanged placeholder on
+additional hosts, and `placeholder` overrides the guest variable name.
+
+Mappings accept the same fields, with `env_var`, `allowed_hosts`, and
+`passthrough` as aliases:
+
+```python
+tools = Sandbox(
+    [bash_exec],
+    image="python:3.13",
+    network=True,
+    secrets={"env": "GITHUB_TOKEN", "allow": ["api.github.com"]},
+)
+```
+
+A native `microsandbox.Secret.env(...)` entry works too. `substitution`
+accepts a `microsandbox.SecretSubstitution` or a mapping with `headers`,
+`header_fields`, `query`, and `body`. Per-secret `violation_action=` overrides
+`secret_violation_action=`. Header substitution is enabled by default; query
+and body substitution are off. Prefer `header_fields` over substituting in
+every header, since an allowed endpoint could reflect another header back to
+the guest.
+
+Tool calls are network-isolated by default, so the allowed hosts must be
+reachable as well: pass `network=True` or a policy that permits them. Secret
+rules decide where credential substitution happens, not whether the guest can
+open the connection.
+
+With `sandbox=` the handle's network and secrets are caller-configured.
+`secrets` and `secret_violation_action` are reserved `sandbox_options` keys,
+and passing either with a live handle raises `ValueError`.
+
+The SDK stores the resolved value in the host-side sandbox configuration;
+stopping the sandbox does not remove it. Keep secrets out of source files and
+read them from the host environment.
+
 ## System packages
 
 System dependencies are detected from the wrapped tool modules and installed
@@ -267,9 +334,9 @@ keyword arguments: `ephemeral=True` (the default; `ephemeral=False` keeps
 stopped state) and `workdir=workspace`, and `sandbox_options=` forwards the
 rest (`cpus`, `memory`, `max_memory`, `ports`, `max_duration`, `idle_timeout`,
 `detached`, and so on). Use the top-level `network=` option for network policy.
-`image`, `volumes`, `ephemeral`, `network`, `registry_auth`,
-`registry_insecure`, and `registry_ca_certs` are reserved because the wrapper
-manages them.
+`image`, `volumes`, `ephemeral`, `network`, `secrets`,
+`secret_violation_action`, `registry_auth`, `registry_insecure`, and
+`registry_ca_certs` are reserved because the wrapper manages them.
 
 With a live handle, mounts and the image are the caller's responsibility.
 Passing `mounts` together with a live handle raises `ValueError`, because

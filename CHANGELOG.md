@@ -28,6 +28,11 @@
 
 ### 🚀 Enhancements
 
+- **sandbox**: add `secrets=` and `Secret(...)` for microsandbox credential
+  substitution. Entries accept `Secret` objects, mappings, or native
+  `microsandbox.SecretEntry` values; the host environment supplies the value
+  when `value` is omitted, and `secret_violation_action=` sets the VM-wide
+  policy.
 - **sandbox**: add `keep_alive=True` to leave an owned microVM running when the
   wrapper closes. `ephemeral=False` now stops the VM and preserves its state
   instead of destroying it.

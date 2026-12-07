@@ -531,10 +531,11 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 
 | Tool | Use it for |
 | --- | --- |
-| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, and `sandbox_options=`. |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, `secrets=` for credential substitution, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, and `sandbox_options=`. |
 | **`Build`** | Local Docker build: `Build(dockerfile, context=None, args={}, target=None, platform=None, tag=None, no_cache=False)`. The image tag is content-derived unless supplied. |
 | **`Provisioning`** | Guest environment: `Provisioning(python="auto", allow_python_mismatch=False, packages=(), system_packages=(), extras=(), setup=(), install_package=True, install_dependencies=True, install_system_dependencies=True, timeout=600)`. |
 | **`Registry`** | Pull credentials and TLS: `Registry(auth=None, insecure=False, ca_certs=())`. `auth=None` reads Docker's config and credential helpers. |
+| **`Secret`** | One guest credential: `Secret(env, value=None, allow=(), allow_placeholder_for=(), placeholder=None, require_tls_identity=True, violation_action=None, substitution=None)`. `value=None` reads the host variable of the same name on the first call. |
 | **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
 
 ```python
@@ -584,6 +585,18 @@ and the browser reach the public internet, or pass a `microsandbox.Network`,
 a network mapping (`dns`, `tls`, `proxy`, `intercept_tls`, policy fields,
 profiles), or a profile list for finer control. `network` is a top-level
 option; `sandbox_options` rejects it.
+
+`secrets=[Secret(...), ...]` gives the guest placeholders for credentials that
+microsandbox substitutes at the network boundary. `Secret(env="GITHUB_TOKEN",
+allow=["api.github.com"])` reads the host variable on the first call; pass
+`value=` to inline it. Mappings with the same fields (and `env_var`,
+`allowed_hosts`, `passthrough` aliases) and native
+`microsandbox.Secret.env(...)` entries work too. `secret_violation_action=`
+sets the sandbox-wide default and a per-secret `violation_action=` overrides
+it. Tool calls are still network-isolated, so the allowed hosts must also be
+reachable through `network=`. `secrets` and `secret_violation_action` are
+top-level options; `sandbox_options` and live `sandbox=` handles reject them.
+See [docs/sandbox.md](docs/sandbox.md).
 
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to
