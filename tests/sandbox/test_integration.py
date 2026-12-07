@@ -180,6 +180,10 @@ def test_browser_inside_real_microvm(tmp_path):
             )
             assert "Example Domain" in str(result)
 
+            shot = await by_name["browser_screenshot"].acall(path="browser-shot.png")
+            assert shot["status"] == "ok"
+            assert (workspace / "browser-shot.png").exists()
+
             snapshot = await by_name["browser_snapshot"].acall(
                 format="both", max_nodes=200
             )
