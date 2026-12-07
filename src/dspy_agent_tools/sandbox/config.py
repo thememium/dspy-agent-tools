@@ -52,6 +52,28 @@ class Registry:
 
 
 @dataclass(frozen=True, slots=True)
+class Secret:
+    """One credential the guest may use without receiving its value.
+
+    ``env`` names the guest environment variable. When ``value`` is ``None``
+    the host variable of the same name is read on the first tool call.
+    ``allow`` lists the hosts that may receive the real value; microsandbox
+    replaces the guest's placeholder only at those destinations. ``substitution``
+    accepts a ``microsandbox.SecretSubstitution`` or a mapping with ``headers``,
+    ``header_fields``, ``query``, and ``body`` fields.
+    """
+
+    env: str
+    value: str | None = None
+    allow: Sequence[str] = ()
+    allow_placeholder_for: Sequence[str] = ()
+    placeholder: str | None = None
+    require_tls_identity: bool = True
+    violation_action: Any = None
+    substitution: Any = None
+
+
+@dataclass(frozen=True, slots=True)
 class Provisioning:
     """How the guest Python environment is prepared on the first call."""
 

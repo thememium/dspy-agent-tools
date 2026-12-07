@@ -48,7 +48,7 @@ from .durable import (
 from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPTools
 from .patch import Patch
-from .sandbox import Build, Provisioning, Registry, Sandbox
+from .sandbox import Build, Provisioning, Registry, Sandbox, Secret
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
 from .toolbox import Toolbox
@@ -80,6 +80,7 @@ __all__ = [
     "Run",
     "Sandbox",
     "Schedule",
+    "Secret",
     "Skill",
     "SkillTools",
     "Skills",

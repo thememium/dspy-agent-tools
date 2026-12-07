@@ -7,7 +7,7 @@ in ``Toolbox`` for progressive discovery.
 
 from __future__ import annotations
 
-from .config import Build, Provisioning, Registry
+from .config import Build, Provisioning, Registry, Secret
 from .sandbox import Mount, Sandbox, SandboxError, SandboxToolError
 
 __all__ = [
@@ -18,4 +18,5 @@ __all__ = [
     "Sandbox",
     "SandboxError",
     "SandboxToolError",
+    "Secret",
 ]

@@ -27,7 +27,7 @@ from ..toolbox import Toolbox
 from ..toolbox.toolbox import _collect_entries
 from ..utils.dspy import load_tool
 from .archives import _exact_pin, _pin_requirement
-from .config import Build, Provisioning, Registry
+from .config import Build, Provisioning, Registry, Secret
 from .constants import (
     _DEFAULT_IMAGE,
     _DEFAULT_WORKSPACE,
@@ -41,6 +41,7 @@ from .network import _network_option
 from .provisioning import ProvisioningMixin
 from .proxy import _proxied
 from .registry import _docker_registry_auth, _registry_host
+from .secrets import _secret_specs, _secrets_option
 from .worker import WorkerMixin
 
 
@@ -112,6 +113,16 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     dependencies; ``"all"`` allows everything. A live handle keeps its own
     network; only the default worker isolation applies to it.
 
+    ``secrets=`` gives the guest placeholders for credentials that
+    microsandbox substitutes at the network boundary. Each entry is a
+    ``Secret``, a mapping with the same fields, or a native
+    ``microsandbox.SecretEntry``. ``Secret(env="GITHUB_TOKEN")`` reads the
+    host variable on the first call; pass ``value=`` for an explicit value and
+    ``allow=`` for the hosts that may receive it. ``secret_violation_action=``
+    sets the VM-wide default for requests that carry a placeholder to a
+    destination without permission. Tool calls are still network-isolated by
+    default, so the allowed hosts must also be reachable through ``network=``.
+
     Example:
         >>> from dspy_agent_tools import Provisioning, Sandbox, bash_exec, read_file
         >>> tools = Sandbox(
@@ -141,6 +152,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         workspace: str = _DEFAULT_WORKSPACE,
         readonly: bool = False,
         network: Any = False,
+        secrets: Any = None,
+        secret_violation_action: Any = None,
         provisioning: Provisioning | None = None,
         name: str | None = None,
         ephemeral: bool | None = None,
@@ -191,6 +204,10 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._readonly = bool(readonly)
         self._network = network
         self._network_isolated = network is False
+        self._secrets = _secret_specs(secrets)
+        if secret_violation_action is not None and not self._secrets:
+            raise ValueError("secret_violation_action= requires secrets=")
+        self._secret_violation_action = secret_violation_action
         self._python_request = provision.python
         self._python = provision.python
         self._allow_python_mismatch = bool(provision.allow_python_mismatch)
@@ -262,6 +279,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             "volumes",
             "ephemeral",
             "network",
+            "secrets",
+            "secret_violation_action",
             "registry_auth",
             "registry_insecure",
             "registry_ca_certs",
@@ -312,6 +331,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 raise ValueError(
                     "network can only be applied when Sandbox creates the microVM; "
                     "configure it on the live sandbox handle instead"
+                )
+            if self._secrets or secret_violation_action is not None:
+                raise ValueError(
+                    "secrets can only be applied when Sandbox creates the microVM; "
+                    "configure them on the live sandbox handle instead"
                 )
             self._image = None
             self._handle = sandbox
@@ -434,6 +458,13 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 auth = self._image_registry_auth(self._image)
                 if auth is not None:
                     options["registry_auth"] = auth
+            secret_entries, secret_action = _secrets_option(
+                self._secrets, self._secret_violation_action
+            )
+            if secret_entries is not None:
+                options["secrets"] = secret_entries
+            if secret_action is not None:
+                options["secret_violation_action"] = secret_action
             name = self._name
             assert name is not None
             self._handle = await Microsandbox.create(
@@ -521,6 +552,7 @@ __all__ = [
     "Sandbox",
     "SandboxError",
     "SandboxToolError",
+    "Secret",
     "_docker_registry_auth",
     "_exact_pin",
     "_pin_requirement",
