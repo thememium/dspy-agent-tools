@@ -28,6 +28,12 @@
 
 ### 🚀 Enhancements
 
+- **sandbox**: add `keep_alive=True` to leave an owned microVM running when the
+  wrapper closes. `ephemeral=False` now stops the VM and preserves its state
+  instead of destroying it.
+- **sandbox**: group advanced options into `Build`, `Provisioning`, and
+  `Registry` dataclasses. `image=`/`dockerfile=` remain the common-case
+  shortcuts; `sandbox=` now accepts only a live handle.
 - **sandbox**: add a top-level `network` option. Tool calls are blocked from
   external network access by default; `network=True` allows public egress for
   `web_search` and browser tools, and `microsandbox.Network` policies,

@@ -13,7 +13,7 @@ from dspy_agent_tools import Sandbox, bash_exec, read_file, write_file
 
 tools = Sandbox(
     [bash_exec, read_file, write_file],
-    sandbox="python:3.13",
+    image="python:3.13",
     path="./project",
     mounts=["./data"],
 )
@@ -34,10 +34,10 @@ installed on the host, and any extra packages or setup commands you supply.
 
 ## Python version
 
-`python="auto"` (the default) probes `python{major}.{minor}`, `python3`, and
-`python`, and selects the first interpreter whose version equals the host's
-(`sys.version_info[:2]`, the version running DSPy). If none matches, the first
-tool call raises `SandboxError` before any tool runs:
+`Provisioning(python="auto")` (the default) probes `python{major}.{minor}`,
+`python3`, and `python`, and selects the first interpreter whose version
+equals the host's (`sys.version_info[:2]`, the version running DSPy). If none
+matches, the first tool call raises `SandboxError` before any tool runs:
 
 ```text
 Sandbox guest needs Python 3.13 to match the host; found python3 (3.12).
@@ -45,15 +45,16 @@ Sandbox guest needs Python 3.13 to match the host; found python3 (3.12).
 
 The default image is derived from the host version
 (`mirror.gcr.io/library/python:3.13-slim` on Python 3.13), so the default image
-and host always agree. Pass an explicit interpreter with `python="/usr/bin/python3"`
-(verified the same way), or set `allow_python_mismatch=True` to accept the
-first interpreter that responds.
+and host always agree. Pass an explicit interpreter with
+`Provisioning(python="/usr/bin/python3")` (verified the same way), or set
+`Provisioning(allow_python_mismatch=True)` to accept the first interpreter
+that responds.
 
 ## Provisioning
 
 On the first call the wrapper:
 
-1. runs every `setup=` shell command in the workspace — use this for
+1. runs every `setup` shell command in the workspace — use this for
    `apt-get`/`apk`/`pip` steps, compilers, ripgrep, or even installing Python
    itself;
 2. resolves the guest Python as described above;
@@ -63,26 +64,30 @@ On the first call the wrapper:
 5. pip-installs the package's core requirements pinned to the host versions
    (`rgapi==...`, `tree-sitter-language-pack==...`, and so on), plus extras
    inferred from the wrapped tools (`mcp`, `browser`, `dbos`);
-6. pip-installs any `packages=` you provide.
+6. pip-installs any `packages` you provide.
 
 ```python
+from dspy_agent_tools import Provisioning, Sandbox
+
 tools = Sandbox(
     [bash_exec, read_file],
-    sandbox="ubuntu:24.04",
+    image="ubuntu:24.04",
     path="./project",
-    setup=[
-        "apt-get update",
-        "apt-get install -y python3.13 python3.13-venv ripgrep",
-    ],
-    packages=["pandas==2.3.3"],
-    extras=["mcp"],
+    provisioning=Provisioning(
+        setup=[
+            "apt-get update",
+            "apt-get install -y python3.13 python3.13-venv ripgrep",
+        ],
+        packages=["pandas==2.3.3"],
+        extras=["mcp"],
+    ),
 )
 ```
 
-Pin guest dependencies to the host with `packages=` for anything beyond the
-package's own requirements. `install_package=False` skips the source upload;
-`install_dependencies=False` skips the pip install; `extras=` adds an optional
-extra explicitly. Pinning top-level requirements keeps the guest API
+Pin guest dependencies to the host with `packages` for anything beyond the
+package's own requirements. `Provisioning(install_package=False)` skips the
+source upload; `install_dependencies=False` skips the pip install; `extras`
+adds an optional extra explicitly. Pinning top-level requirements keeps the guest API
 compatible with the host, which matters for packages whose major versions
 change behavior (for example `tree-sitter-language-pack`).
 
@@ -96,7 +101,7 @@ example before capturing a snapshot of the installed Chromium and Python
 packages:
 
 ```python
-tools = Sandbox(Browser(), sandbox="python:3.13-slim", path=".")
+tools = Sandbox(Browser(), image="python:3.13-slim", path=".")
 await tools.prepare()
 await tools.sandbox.snapshot("browser-cache", initial_checkpoint="ready")
 
@@ -187,10 +192,11 @@ Browser provisioning also:
 - sets `DSPY_AGENT_TOOLS_SANDBOX=1` for tool calls, which makes the browser
   session add `--no-sandbox` (the microVM is the isolation boundary).
 
-Add your own system packages with `system_packages=["git", "jq"]` (installed
-by whichever manager the image provides). Set
-`install_system_dependencies=False` to skip the automatic family packages
-while keeping explicit `system_packages`.
+Add your own system packages with
+`Provisioning(system_packages=["git", "jq"])` (installed by whichever manager
+the image provides). Set `install_system_dependencies=False` in the same
+object to skip the automatic family packages while keeping explicit
+`system_packages`.
 
 ## What gets mounted
 
@@ -205,7 +211,7 @@ from dspy_agent_tools import Mount, Sandbox
 
 tools = Sandbox(
     [bash_exec],
-    sandbox="python:3.13",
+    image="python:3.13",
     path="./project",
     mounts=[
         "./cache",  # /workspace/cache
@@ -240,8 +246,8 @@ provisioning and stops with the sandbox.
 
 ## Supplying a sandbox
 
-`sandbox=` accepts either an OCI image reference or a live
-`microsandbox.Sandbox`:
+Use `image=` for an OCI reference, `dockerfile=`/`build=` for a local build, or
+`sandbox=` for a live `microsandbox.Sandbox`:
 
 ```python
 from microsandbox import Sandbox as MicroVM
@@ -250,39 +256,52 @@ vm = await MicroVM.create("worker", image="python:3.13")
 tools = Sandbox([bash_exec], sandbox=vm, path="./project")
 ```
 
-With an image reference the wrapper creates the VM lazily on the first tool
-call and owns its lifecycle. The default image is
+With `image=` or a Dockerfile the wrapper creates the VM lazily on the first
+tool call and owns its lifecycle. The default image is
 `mirror.gcr.io/library/python:{host major}.{host minor}-slim`, which matches
-the host Python.
+the host Python. `image=` also accepts a `microsandbox.ImageSource` from
+`Image.oci(...)`, `Image.bind(...)`, or `Image.disk(...)`.
 
-Owned VMs use the SDK's `SandboxConfig` fields directly: the wrapper passes
-`ephemeral=True` (the default; `ephemeral=False` keeps stopped state) and
-`workdir=workspace`, and forwards `sandbox_options=` to `Sandbox.create` for
-the rest (`cpus`, `memory`, `max_memory`, `secrets`, `ports`, `max_duration`,
-`idle_timeout`, `detached`, and so on). Use the top-level `network=` option for
-network policy. `image`, `volumes`, `ephemeral`, and `network` are reserved
-because the wrapper manages them.
+Owned VMs pass the wrapper's settings directly as `microsandbox.Sandbox.create`
+keyword arguments: `ephemeral=True` (the default; `ephemeral=False` keeps
+stopped state) and `workdir=workspace`, and `sandbox_options=` forwards the
+rest (`cpus`, `memory`, `max_memory`, `ports`, `max_duration`, `idle_timeout`,
+`detached`, and so on). Use the top-level `network=` option for network policy.
+`image`, `volumes`, `ephemeral`, `network`, `registry_auth`,
+`registry_insecure`, and `registry_ca_certs` are reserved because the wrapper
+manages them.
 
 With a live handle, mounts and the image are the caller's responsibility.
 Passing `mounts` together with a live handle raises `ValueError`, because
-microsandbox fixes mounts at creation time.
+microsandbox fixes mounts at creation time. `sandbox=` accepts only the live
+handle; pass `image=` for a reference. `image=` does not accept a live handle:
+passing one raises `TypeError` and points at `sandbox=`.
 
 ## Dockerfiles
 
-Pass `dockerfile=` instead of `sandbox=` to build an image locally and import
-it into microsandbox's cache:
+Pass `dockerfile=` instead of `image=` to build an image locally and import it
+into microsandbox's cache. For anything beyond the Dockerfile path, pass a
+`Build` object:
 
 ```python
+from dspy_agent_tools import Build, Sandbox
+
 tools = Sandbox(
     [bash_exec, read_file],
-    dockerfile="./docker/Dockerfile",
-    build_context=".",
-    build_args={"UV_VERSION": "0.13"},
-    build_target="runtime",
-    build_platform="linux/arm64",
+    build=Build(
+        dockerfile="./docker/Dockerfile",
+        context=".",
+        args={"UV_VERSION": "0.13"},
+        target="runtime",
+        platform="linux/arm64",
+        no_cache=True,
+    ),
     path="./project",
 )
 ```
+
+`dockerfile="..."` is shorthand for `Build(dockerfile="...")` and cannot be
+combined with `build=`.
 
 On the first call the wrapper:
 
@@ -292,23 +311,24 @@ On the first call the wrapper:
 3. otherwise runs `docker build`, `docker save`, and `Image.load(..., tag=tag)`;
 4. boots the sandbox from that local tag.
 
-`build_no_cache=True` skips the microsandbox image cache and Docker's layer
-cache. `build_tag=` overrides the derived tag. The tag covers the Dockerfile
-bytes, context path, build args, target, and platform; set `build_tag=` or
-`build_no_cache=True` when other context files change. The Docker CLI must be on `PATH`. `dockerfile=` cannot be combined
-with `sandbox=` — the built image is the sandbox image.
+`Build(no_cache=True)` skips the microsandbox image cache and Docker's layer
+cache. `Build(tag=...)` overrides the derived tag. The tag covers the
+Dockerfile bytes, context path, build args, target, and platform; set `tag` or
+`no_cache=True` when other context files change. The Docker CLI must be on
+`PATH`. A Dockerfile cannot be combined with `image=` or `sandbox=` — the
+built image is the sandbox image.
 
 ## External registries
 
 Any OCI reference works: Docker Hub, AWS ECR, GCP Artifact Registry, GHCR,
-Azure ACR, or a self-hosted registry. Credentials are resolved in this order:
+Azure ACR, or a self-hosted registry. Pass `registry=Registry(...)` to set
+credentials or TLS. Credentials are resolved in this order:
 
-1. an explicit `registry_auth=`:
+1. an explicit `Registry(auth=...)`:
    - `(username, password)`
    - `{"username": ..., "password": ...}`
    - a `microsandbox.RegistryAuth`
-   - `"auto"` to force Docker-config discovery
-2. for non-Docker-Hub references, Docker's own configuration:
+2. Docker's own configuration when `auth` is `None` (the default):
    - `credHelpers[host]` or `credsStore` (including
      `docker-credential-ecr-login`, `docker-credential-gcloud`, and the Docker
      Desktop/keychain helpers)
@@ -316,35 +336,38 @@ Azure ACR, or a self-hosted registry. Credentials are resolved in this order:
 3. anonymous access.
 
 ```python
+from dspy_agent_tools import Registry, Sandbox
+
 # AWS ECR: after `aws ecr get-login-password | docker login ...`
-Sandbox(
-    [bash_exec], sandbox="123456789.dkr.ecr.us-east-1.amazonaws.com/app:1", path="."
-)
+Sandbox([bash_exec], image="123456789.dkr.ecr.us-east-1.amazonaws.com/app:1", path=".")
 
 # GCP Artifact Registry
-Sandbox([bash_exec], sandbox="us-docker.pkg.dev/project/repo:1", path=".")
+Sandbox([bash_exec], image="us-docker.pkg.dev/project/repo:1", path=".")
 
 # Explicit credentials
 Sandbox(
     [bash_exec],
-    sandbox="registry.example.com/app:1",
-    registry_auth=("user", "password"),
+    image="registry.example.com/app:1",
+    registry=Registry(auth=("user", "password")),
     path=".",
 )
 
 # Plain-HTTP self-hosted registry
 Sandbox(
     [bash_exec],
-    sandbox="localhost:5050/app:1",
-    registry_insecure=True,
-    registry_ca_certs=[b"-----BEGIN CERTIFICATE-----..."],
+    image="localhost:5050/app:1",
+    registry=Registry(
+        insecure=True,
+        ca_certs=[b"-----BEGIN CERTIFICATE-----..."],
+    ),
     path=".",
 )
 ```
 
-`registry_auth`, `registry_insecure`, and `registry_ca_certs` are reserved
-top-level options; `sandbox_options` carries everything else from
-`SandboxConfig`.
+`registry`, `image`, and the reserved `sandbox_options` keys are mutually
+exclusive where they overlap: pass pull settings through `Registry(...)`, not
+`sandbox_options`. `sandbox_options` carries the remaining
+`microsandbox.Sandbox.create` keyword arguments.
 
 ## Full SDK access
 
@@ -368,16 +391,46 @@ returned handle is reachable directly.
 ## Lifecycle
 
 An owned VM is released by `await tools.aclose()`, `async with`, or
-`tools.close()`. Cleanup calls the SDK's `Sandbox.destroy()`, which performs a
-graceful stop and removes that exact run, so it can never delete a same-name
-replacement. With `ephemeral=True` (the default), stopped state is removed by
-the SDK as well. `close()` runs cleanup immediately when no event loop is
-running; inside a loop it schedules cleanup as a task. A supplied handle is
-never stopped or destroyed.
+`tools.close()`, according to its persistence settings:
+
+- `ephemeral=True` (the default) destroys the run and its state. Cleanup calls
+  `Sandbox.destroy()`, which stops and removes that exact run, so it cannot
+  delete a same-name replacement.
+- `ephemeral=False` stops the run and keeps its state. Give it a `name` and
+  reattach later with `MicroVM.get_running(name)` or `MicroVM.start(name)`.
+- `keep_alive=True` leaves the VM running when the wrapper closes. It implies
+  `ephemeral=False` and sets `detached=True`, so the VM survives the host
+  process. Passing `ephemeral=True` explicitly is rejected.
+
+`close()` releases immediately when no event loop is running; inside a loop it
+schedules the release as a task. A supplied handle is never stopped or
+destroyed.
 
 ```python
-async with Sandbox([bash_exec], sandbox="python:3.13", path=".") as tools:
-    ...  # microVM stops on exit
+tools = Sandbox(
+    [bash_exec],
+    image="python:3.13",
+    path=".",
+    name="worker",
+    keep_alive=True,
+)
+...  # use the tools
+tools.close()  # the microVM is still running
+
+from microsandbox import Sandbox as MicroVM
+
+vm = await MicroVM.get_running("worker")  # attach, or start if stopped
+tools = Sandbox([bash_exec], sandbox=vm, path=".")
+```
+
+For stopped-but-preserved state, use `ephemeral=False` without `keep_alive`:
+closing stops the VM, and `get_running` starts it again. `keep_alive` only
+controls the wrapper's cleanup; it does not prevent an explicit
+`await tools.sandbox.stop()` or `destroy()`.
+
+```python
+async with Sandbox([bash_exec], image="python:3.13", path=".") as tools:
+    ...  # ephemeral microVM stops and is removed on exit
 ```
 
 ## Toolbox integration
@@ -389,18 +442,18 @@ nested in a discovery catalog:
 from dspy_agent_tools import Toolbox
 
 # Direct wrapper
-catalog = Sandbox([bash_exec, read_file], sandbox="python:3.13", path=".")
+catalog = Sandbox([bash_exec, read_file], image="python:3.13", path=".")
 
 # Progressive discovery over the sandboxed tools
 catalog = Toolbox(
     [bash_exec, read_file],
-    sandbox="python:3.13",
+    image="python:3.13",
     path=".",
     mode="search",
 )
 
 # Equivalent nesting
-catalog = Toolbox(Sandbox([bash_exec, read_file], sandbox="python:3.13", path="."))
+catalog = Toolbox(Sandbox([bash_exec, read_file], image="python:3.13", path="."))
 ```
 
 `mode="search"` returns text results; `mode="code"` returns structured results

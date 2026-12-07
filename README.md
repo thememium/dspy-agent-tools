@@ -531,47 +531,51 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 
 | Tool | Use it for |
 | --- | --- |
-| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `sandbox=` (any OCI reference or a live handle), `dockerfile=` to build locally, `path=` (host workspace mounted at `workspace`; default mounts nothing), `mounts=` for extra bind mounts, `packages=`/`system_packages=`/`extras=`/`setup=` for guest additions, `registry_auth=`/`registry_insecure=` for private registries, plus `python=` (default `"auto"`), `timeout=`, and `sandbox_options=`. |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, and `sandbox_options=`. |
+| **`Build`** | Local Docker build: `Build(dockerfile, context=None, args={}, target=None, platform=None, tag=None, no_cache=False)`. The image tag is content-derived unless supplied. |
+| **`Provisioning`** | Guest environment: `Provisioning(python="auto", allow_python_mismatch=False, packages=(), system_packages=(), extras=(), setup=(), install_package=True, install_dependencies=True, install_system_dependencies=True, timeout=600)`. |
+| **`Registry`** | Pull credentials and TLS: `Registry(auth=None, insecure=False, ca_certs=())`. `auth=None` reads Docker's config and credential helpers. |
 | **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
 
 ```python
-from dspy_agent_tools import Sandbox
+from dspy_agent_tools import Provisioning, Sandbox
 
 tools = Sandbox(
     [bash_exec, read_file, write_file],
-    sandbox="python:3.13",
+    image="python:3.13",
     path="./project",
     mounts=["./data"],
+    provisioning=Provisioning(packages=["pandas"]),
 )
 
 # Or let Toolbox add discovery over the same sandboxed tools.
 catalog = Toolbox(
     [bash_exec, read_file],
-    sandbox="python:3.13",
+    image="python:3.13",
     path="./project",
     mode="search",
 )
 ```
 
 The host keeps each tool's schema; the call is pickled into the guest with
-`cloudpickle` and executed by the guest's Python interpreter. `python="auto"`
-selects a guest interpreter matching the host's major/minor version and raises
-`SandboxError` on a mismatch (`allow_python_mismatch=True` overrides it). The
-default image is derived from the host version
-(`mirror.gcr.io/library/python:{major}.{minor}-slim`).
+`cloudpickle` and executed by the guest's Python interpreter.
+`Provisioning(python="auto")` selects a guest interpreter matching the host's
+major/minor version and raises `SandboxError` on a mismatch
+(`allow_python_mismatch=True` overrides it). The default image is derived from
+the host version (`mirror.gcr.io/library/python:{major}.{minor}-slim`).
 
-On the first call the wrapper runs `setup=` commands, then uploads
+On the first call the wrapper runs `setup` commands, then uploads
 `cloudpickle` and the host's `dspy_agent_tools` source, and pip-installs the
 package's core requirements pinned to the host versions plus extras inferred
-from the wrapped tools. `packages=` adds more pip requirements;
-`system_packages=` adds distro packages. Bash tools install shell/ripgrep
+from the wrapped tools. `packages` adds more pip requirements;
+`system_packages` adds distro packages. Bash tools install shell/ripgrep
 dependencies, and browser tools install Chromium, ffmpeg, fonts, and a
 `/usr/bin/google-chrome` link (with a Playwright fallback). Tool calls run with
 `DSPY_AGENT_TOOLS_SANDBOX=1`, so Chrome adds `--no-sandbox` inside the microVM.
 `install_package=False` / `install_dependencies=False` /
-`install_system_dependencies=False` disable the automatic parts. Any image
-with a compatible Python works — `setup` runs first, so it can install Python
-or system tools.
+`install_system_dependencies=False` in `Provisioning` disable the automatic
+parts. Any image with a compatible Python works — `setup` runs first, so it
+can install Python or system tools.
 
 Tool calls are network-isolated by default (`network=False`). Provisioning
 still has the microVM's network so dependencies can install; the worker then
@@ -583,12 +587,14 @@ option; `sandbox_options` rejects it.
 
 `path` is mounted at `/workspace` (configurable with `workspace=`) and used as
 the working directory. Absolute string arguments under `path` are rewritten to
-guest paths. An image reference is created lazily with the SDK's
-`ephemeral=True` and `workdir=workspace` defaults and released with
-`destroy()` by `aclose()`/`close()`; a live handle is caller-owned. `await tools.ensure_sandbox()`
-returns the live `microsandbox.Sandbox` for execution, filesystem, SSH,
-snapshots, services, networking, and the rest of the SDK. See
-[docs/sandbox.md](docs/sandbox.md).
+guest paths. An image reference is created lazily with `ephemeral=True` and
+`workdir=workspace` defaults and destroyed by `aclose()`/`close()`.
+`ephemeral=False` stops the VM and keeps its state for restart, while
+`keep_alive=True` leaves it running and detached; pass `name=` and reattach the
+restored VM through `sandbox=`. A live handle is caller-owned.
+`await tools.ensure_sandbox()` returns the live `microsandbox.Sandbox` for
+execution, filesystem, SSH, snapshots, services, networking, and the rest of
+the SDK. See [docs/sandbox.md](docs/sandbox.md).
 
 ### Batching
 
