@@ -370,6 +370,37 @@ tools = Sandbox(
 `dockerfile="..."` is shorthand for `Build(dockerfile="...")` and cannot be
 combined with `build=`.
 
+### Bundled default image
+
+`Build.default()` builds a guest image from the recipe shipped with the
+package. It selects the host's Python major/minor, installs the bash/search
+system tools, and pins the host's installed core dependency versions:
+
+```python
+from dspy_agent_tools import Build, Sandbox
+
+tools = Sandbox(
+    [bash_exec, bash_ripgrep, bash_find, read_file, write_file],
+    build=Build.default(),
+    path=".",
+    ephemeral=True,
+)
+```
+
+The first run builds and imports the image; later runs reuse the
+content-derived tag and skip `apt`/`pip`, so an ephemeral sandbox prepares in
+about a second. Build args are part of the tag: a host package upgrade or a
+different host Python builds a fresh image. Import `DEFAULT_DOCKERFILE` to
+inspect the recipe or copy it as the starting point for a custom image. The
+default covers core requirements; optional extras (for example `browser`) are
+still installed by provisioning on first use unless you bake them into a
+custom image.
+
+The packaged Dockerfile defaults its `PYTHON_VERSION` arg to `3.13`. Use
+`Build.default()` so it fills in the host version and dependency build args;
+passing `dockerfile=DEFAULT_DOCKERFILE` directly requires supplying those args
+yourself.
+
 On the first call the wrapper:
 
 1. computes a content-derived tag (`dspy-sandbox:<12 hex>`) from the
