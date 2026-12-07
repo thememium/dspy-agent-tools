@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
 
-from dspy_agent_tools import Build, Sandbox
+from dspy_agent_tools import DEFAULT_DOCKERFILE, Build, Sandbox
 from dspy_agent_tools.sandbox import SandboxError
+from dspy_agent_tools.sandbox.requirements import _pinned_requirements
 
 from .helpers import (
     FakeImage,
@@ -15,6 +17,56 @@ from .helpers import (
     _dockerfile,
     add,
 )
+
+
+def test_default_dockerfile_is_packaged():
+    assert DEFAULT_DOCKERFILE.is_file()
+    recipe = DEFAULT_DOCKERFILE.read_text()
+    assert "ARG PYTHON_VERSION" in recipe
+    assert "ARG GUEST_REQUIREMENTS" in recipe
+    assert "mirror.gcr.io/library/python:${PYTHON_VERSION}-slim" in recipe
+
+
+def test_build_default_tracks_the_host_environment():
+    build = Build.default()
+
+    assert build.dockerfile == DEFAULT_DOCKERFILE
+    assert build.args["PYTHON_VERSION"] == (
+        f"{sys.version_info.major}.{sys.version_info.minor}"
+    )
+    requirements = build.args["GUEST_REQUIREMENTS"]
+    assert "plumbum==" in requirements
+    assert "mcp==" not in requirements
+    system = build.args["GUEST_SYSTEM_PACKAGES"].split()
+    assert system == sorted(system)
+    assert {"bash", "curl", "fd-find", "ripgrep"} <= set(system)
+
+
+def test_pinned_requirements_select_extras():
+    core = _pinned_requirements()
+    selected = _pinned_requirements(["mcp"])
+
+    assert any(requirement.startswith("rgapi==") for requirement in core)
+    assert not any(requirement.startswith("mcp==") for requirement in core)
+    assert any(requirement.startswith("mcp==") for requirement in selected)
+
+
+def test_build_default_builds_with_packaged_recipe(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.images as sandbox_module
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(sandbox_module.subprocess, "run", _docker_runner(calls))
+
+    tools = Sandbox([add], build=Build.default(), path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    build = next(call for call in calls if "build" in call)
+    assert build[build.index("-f") + 1] == str(DEFAULT_DOCKERFILE.resolve())
+    assert any(arg.startswith("PYTHON_VERSION=") for arg in build)
+    assert any(arg.startswith("GUEST_SYSTEM_PACKAGES=") for arg in build)
+    assert any(arg.startswith("GUEST_REQUIREMENTS=") for arg in build)
+    assert build[-1] == str(DEFAULT_DOCKERFILE.parent.resolve())
 
 
 def test_docker_build_failure_reports_output(monkeypatch, tmp_path):
