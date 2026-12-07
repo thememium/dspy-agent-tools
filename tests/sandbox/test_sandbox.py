@@ -78,6 +78,70 @@ def test_ephemeral_can_be_disabled(fake_msb, tmp_path):
     assert fake_msb.created[-1]["ephemeral"] is False
 
 
+def test_named_non_ephemeral_sandbox_reattaches(fake_msb, tmp_path):
+    existing = FakeSandbox(tmp_path)
+    fake_msb.existing["worker"] = existing
+
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        name="worker",
+        ephemeral=False,
+    )
+
+    assert asyncio.run(tools.ensure_sandbox()) is existing
+    assert fake_msb.reattach_calls == ["worker"]
+    assert fake_msb.created == []
+
+
+def test_named_non_ephemeral_sandbox_creates_when_absent(fake_msb, tmp_path):
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        name="worker",
+        ephemeral=False,
+    )
+
+    handle = asyncio.run(tools.ensure_sandbox())
+
+    assert fake_msb.reattach_calls == ["worker"]
+    assert fake_msb.created[-1]["handle"] is handle
+
+
+def test_replace_bypasses_reattach(fake_msb, tmp_path):
+    existing = FakeSandbox(tmp_path)
+    fake_msb.existing["worker"] = existing
+
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        name="worker",
+        ephemeral=False,
+        sandbox_options={"replace": True},
+    )
+
+    handle = asyncio.run(tools.ensure_sandbox())
+
+    assert handle is fake_msb.created[-1]["handle"]
+    assert handle is not existing
+    assert fake_msb.reattach_calls == []
+    assert fake_msb.created[-1]["replace"] is True
+
+
+def test_ephemeral_sandbox_ignores_existing_name(fake_msb, tmp_path):
+    existing = FakeSandbox(tmp_path)
+    fake_msb.existing["worker"] = existing
+
+    tools = Sandbox([add], image="python:3.13", path=tmp_path, name="worker")
+
+    assert asyncio.run(tools.ensure_sandbox()) is not existing
+    assert fake_msb.reattach_calls == []
+    assert fake_msb.created[-1]["name"] == "worker"
+
+
 def test_non_ephemeral_close_stops_instead_of_destroying(fake_msb, tmp_path):
     tools = Sandbox([add], image="python:3.13", path=tmp_path, ephemeral=False)
     assert tools[0](a=1, b=2) == 3

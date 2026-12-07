@@ -473,11 +473,25 @@ def _docker_runner(calls):
     return run
 
 
+class FakeSandboxNotFoundError(Exception):
+    """Raised by the fake when no sandbox has the requested name."""
+
+
 class FakeMicrosandbox:
     created: ClassVar[list[dict]] = []
+    existing: ClassVar[dict[str, FakeSandbox]] = {}
+    reattach_calls: ClassVar[list[str]] = []
 
     @classmethod
     async def create(cls, name: str, **kwargs) -> FakeSandbox:
         handle = FakeSandbox(Path(kwargs.pop("root")))
         cls.created.append({"name": name, **kwargs, "handle": handle})
         return handle
+
+    @classmethod
+    async def get_running(cls, name: str) -> FakeSandbox:
+        cls.reattach_calls.append(name)
+        try:
+            return cls.existing[name]
+        except KeyError as exc:
+            raise FakeSandboxNotFoundError(name) from exc

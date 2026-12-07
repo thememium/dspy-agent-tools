@@ -31,12 +31,15 @@ def cleanup_fake_sandboxes():
 @pytest.fixture
 def fake_msb(monkeypatch, tmp_path):
     FakeMicrosandbox.created = []
+    FakeMicrosandbox.existing = {}
+    FakeMicrosandbox.reattach_calls = []
     FakeImage.cached = set()
     FakeImage.loaded = []
     FakeImage.load_error = False
     module = types.ModuleType("microsandbox")
     fake_module = cast(Any, module)
     fake_module.Sandbox = FakeMicrosandbox
+    fake_module.SandboxNotFoundError = helpers.FakeSandboxNotFoundError
     fake_module.Volume = FakeVolume
     fake_module.Image = FakeImage
     fake_module.RegistryAuth = FakeRegistryAuth

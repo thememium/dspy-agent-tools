@@ -76,12 +76,15 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     With an image or Dockerfile the wrapper creates the VM on the first tool
     call. ``ephemeral=True`` (the default) destroys it on :meth:`aclose` /
     :meth:`close`; ``ephemeral=False`` stops it and keeps its state; and
-    ``keep_alive=True`` leaves it running and detached. Pass ``name=`` when the
-    sandbox must be reattached later, then give the restored handle as
-    ``sandbox=``. By default the wrapper mounts nothing; ``workspace`` (default
-    ``/workspace``) is created inside the guest root filesystem and discarded
-    with the VM. Pass ``path=`` to bind-mount a host folder there, and
-    ``mounts=`` for additional host folders.
+    ``keep_alive=True`` leaves it running and detached. Pass a stable ``name=``
+    when the sandbox must survive the process: a later ``Sandbox`` with the
+    same name and ``ephemeral=False`` starts and reuses that VM instead of
+    creating it again. Pass ``sandbox_options={"replace": True}`` to discard
+    the preserved state and create a fresh VM. A live handle can also be
+    supplied directly as ``sandbox=``. By default the wrapper mounts nothing;
+    ``workspace`` (default ``/workspace``) is created inside the guest root
+    filesystem and discarded with the VM. Pass ``path=`` to bind-mount a host
+    folder there, and ``mounts=`` for additional host folders.
 
     ``provisioning=Provisioning(...)`` controls the guest environment: Python
     resolution, package installs, system packages, and setup commands. Python
@@ -306,6 +309,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._handle: Any = None
         self._owned = False
         self._name = name
+        self._name_supplied = name is not None
         token = uuid4().hex
         self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{token}.zip"
         self._package_path = f"/tmp/dspy-agent-tools-package-{token}.zip"
@@ -422,7 +426,12 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             if self._handle is not None:
                 return self._handle
             try:
-                from microsandbox import Network, NetworkProfile, Volume
+                from microsandbox import (
+                    Network,
+                    NetworkProfile,
+                    SandboxNotFoundError,
+                    Volume,
+                )
                 from microsandbox import Sandbox as Microsandbox
             except ImportError as exc:  # pragma: no cover - environment specific
                 raise ImportError(
@@ -439,6 +448,19 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 guest = mount.guest
                 assert guest is not None  # resolved in _parse_mount
                 volumes[guest] = Volume.bind(mount.host, readonly=mount.readonly)
+            name = self._name
+            assert name is not None
+            if (
+                self._name_supplied
+                and not self._ephemeral
+                and not self._options.get("replace")
+            ):
+                try:
+                    self._handle = await Microsandbox.get_running(name)
+                except SandboxNotFoundError:
+                    pass
+                else:
+                    return self._handle
             if self._build is not None:
                 await self._build_local_image()
             assert self._image is not None  # only image-backed sandboxes get here
@@ -465,8 +487,6 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 options["secrets"] = secret_entries
             if secret_action is not None:
                 options["secret_violation_action"] = secret_action
-            name = self._name
-            assert name is not None
             self._handle = await Microsandbox.create(
                 name,
                 image=self._image,
