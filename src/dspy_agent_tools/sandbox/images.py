@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import SandboxError
-from .registry import _docker_registry_auth, _registry_host
+from .registry import _docker_registry_auth
 
 logger = logging.getLogger(__name__)
 
@@ -20,15 +20,12 @@ logger = logging.getLogger(__name__)
 class ImageMixin:
     """Build local images and resolve private-registry auth."""
 
-    def _image_registry_auth(self: Any, image: str) -> Any:
+    def _image_registry_auth(self: Any, image: Any) -> Any:
         """Resolve an explicit, mapping, tuple, or Docker-config credential."""
-        if self._registry_auth is None:
-            if _registry_host(image) == "docker.io":
+        credentials = self._registry.auth
+        if credentials is None:
+            if not isinstance(image, str):
                 return None
-            credentials: Any = "auto"
-        else:
-            credentials = self._registry_auth
-        if credentials == "auto":
             credentials = _docker_registry_auth(image)
             if credentials is None:
                 return None

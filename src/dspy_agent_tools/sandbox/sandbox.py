@@ -27,10 +27,9 @@ from ..toolbox import Toolbox
 from ..toolbox.toolbox import _collect_entries
 from ..utils.dspy import load_tool
 from .archives import _exact_pin, _pin_requirement
+from .config import Build, Provisioning, Registry
 from .constants import (
     _DEFAULT_IMAGE,
-    _DEFAULT_PYTHON,
-    _DEFAULT_SETUP_TIMEOUT,
     _DEFAULT_WORKSPACE,
     _EXTRA_MODULES,
     _FAMILY_MODULES,
@@ -45,24 +44,51 @@ from .registry import _docker_registry_auth, _registry_host
 from .worker import WorkerMixin
 
 
+def _strings(value: Any) -> tuple[str, ...]:
+    """Treat a bare string as one item, not an iterable of characters."""
+    return (value,) if isinstance(value, str) else tuple(value)
+
+
+def _reject_live_image(image: Any) -> None:
+    """Fail clearly when a live handle is passed as an image source."""
+    try:
+        from microsandbox import Sandbox as Microsandbox
+    except ImportError:  # pragma: no cover - the first call imports it again
+        return
+    if isinstance(image, Microsandbox):
+        raise TypeError(
+            "image= takes an OCI reference, a path, or microsandbox.ImageSource; "
+            "pass a live microsandbox.Sandbox with sandbox="
+        )
+
+
 class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     """Run a tool catalog inside a microsandbox microVM.
 
-    ``sandbox`` is either a live ``microsandbox.Sandbox`` handle or an OCI
-    image reference (for example ``"python:3.13"``). With an image the
-    wrapper creates the VM on the first tool call and stops and removes it
-    from :meth:`aclose` / :meth:`close`. By default it mounts nothing;
-    ``workspace`` (default ``/workspace``) is created inside the guest root
-    filesystem and discarded with the VM. Pass ``path=`` to bind-mount a host
-    folder there, and ``mounts=`` for additional host folders. With a live
-    handle the caller owns the VM and must have configured the same mounts.
+    ``image`` is any OCI reference (``"python:3.13"``), path, or
+    ``microsandbox.ImageSource``. ``dockerfile`` builds a local image instead;
+    use ``build=Build(...)`` for build args, context, target, or platform.
+    ``registry=Registry(...)`` supplies pull credentials and TLS settings. A
+    live ``microsandbox.Sandbox`` may be passed as ``sandbox``; the caller then
+    owns the VM and must have configured the same mounts.
 
-    Python is resolved after the VM starts. ``python="auto"`` (the default)
-    searches for an interpreter matching the host's major/minor version and
-    raises ``SandboxError`` on a mismatch unless
-    ``allow_python_mismatch=True``.
+    With an image or Dockerfile the wrapper creates the VM on the first tool
+    call. ``ephemeral=True`` (the default) destroys it on :meth:`aclose` /
+    :meth:`close`; ``ephemeral=False`` stops it and keeps its state; and
+    ``keep_alive=True`` leaves it running and detached. Pass ``name=`` when the
+    sandbox must be reattached later, then give the restored handle as
+    ``sandbox=``. By default the wrapper mounts nothing; ``workspace`` (default
+    ``/workspace``) is created inside the guest root filesystem and discarded
+    with the VM. Pass ``path=`` to bind-mount a host folder there, and
+    ``mounts=`` for additional host folders.
 
-    The wrapper also provisions the guest on the first call:
+    ``provisioning=Provisioning(...)`` controls the guest environment: Python
+    resolution, package installs, system packages, and setup commands. Python
+    is resolved after the VM starts. The default ``python="auto"`` searches
+    for an interpreter matching the host's major/minor version and raises
+    ``SandboxError`` on a mismatch unless ``allow_python_mismatch=True``.
+
+    The wrapper provisions the guest on the first call:
 
     - it uploads its own ``cloudpickle`` and ``dspy_agent_tools`` source as
       zip files (``install_package=False`` disables the package),
@@ -87,14 +113,16 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     network; only the default worker isolation applies to it.
 
     Example:
-        >>> from dspy_agent_tools import Sandbox, bash_exec, read_file
+        >>> from dspy_agent_tools import Provisioning, Sandbox, bash_exec, read_file
         >>> tools = Sandbox(
         ...     [bash_exec, read_file],
-        ...     sandbox="python:3.13",
+        ...     image="python:3.13",
         ...     path="./project",
         ...     mounts=["./data"],
-        ...     packages=["pandas"],
-        ...     setup=["apt-get update && apt-get install -y ripgrep"],
+        ...     provisioning=Provisioning(
+        ...         packages=["pandas"],
+        ...         setup=["apt-get update && apt-get install -y ripgrep"],
+        ...     ),
         ... )
         >>> agent = dspy.ReActV2("question -> answer", tools=tools)
     """
@@ -103,41 +131,57 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self,
         tools: Any = (),
         *,
+        image: Any = None,
+        dockerfile: str | Path | None = None,
+        build: Build | None = None,
+        registry: Registry | None = None,
         sandbox: Any = None,
         path: str | Path | None = None,
-        image: str = _DEFAULT_IMAGE,
-        dockerfile: str | Path | None = None,
-        build_context: str | Path | None = None,
-        build_args: Mapping[str, str] | None = None,
-        build_target: str | None = None,
-        build_platform: str | None = None,
-        build_tag: str | None = None,
-        build_no_cache: bool = False,
-        registry_auth: Any = None,
-        registry_insecure: bool = False,
-        registry_ca_certs: Sequence[Any] | None = None,
-        name: str | None = None,
         mounts: Sequence[Any] = (),
         workspace: str = _DEFAULT_WORKSPACE,
         readonly: bool = False,
         network: Any = False,
-        python: str = _DEFAULT_PYTHON,
-        allow_python_mismatch: bool = False,
-        packages: Sequence[str] = (),
-        system_packages: Sequence[str] = (),
-        extras: Sequence[str] = (),
-        setup: Sequence[str] = (),
-        install_package: bool = True,
-        install_dependencies: bool = True,
-        install_system_dependencies: bool = True,
-        ephemeral: bool = True,
-        setup_timeout: float = _DEFAULT_SETUP_TIMEOUT,
+        provisioning: Provisioning | None = None,
+        name: str | None = None,
+        ephemeral: bool | None = None,
+        keep_alive: bool = False,
         timeout: float | None = None,
         rewrite_paths: bool = True,
         sandbox_options: Mapping[str, Any] | None = None,
         mode: Literal["search", "code"] | None = None,
         name_prefix: str = "",
     ) -> None:
+        if provisioning is not None and not isinstance(provisioning, Provisioning):
+            raise TypeError("provisioning= must be a Provisioning instance")
+        if registry is not None and not isinstance(registry, Registry):
+            raise TypeError("registry= must be a Registry instance")
+        if build is not None and not isinstance(build, Build):
+            raise TypeError("build= must be a Build instance")
+        if dockerfile is not None and build is not None:
+            raise ValueError("Pass either dockerfile= or build=, not both")
+        if dockerfile is not None:
+            build = Build(dockerfile=dockerfile)
+        if image is not None:
+            _reject_live_image(image)
+        if sandbox is not None:
+            if isinstance(sandbox, (str, Path)):
+                raise TypeError(
+                    "sandbox= takes a live microsandbox.Sandbox handle; pass "
+                    "image= for an OCI reference"
+                )
+            if image is not None:
+                raise ValueError("Pass either image= or sandbox=, not both")
+            if build is not None:
+                raise ValueError("Pass either dockerfile=/build= or sandbox=, not both")
+            if registry is not None:
+                raise ValueError(
+                    "registry= applies only when Sandbox pulls the image; "
+                    "configure the live sandbox handle instead"
+                )
+        elif build is not None and image is not None:
+            raise ValueError("Pass either image= or dockerfile=/build=, not both")
+
+        provision = provisioning or Provisioning()
         host = None if path is None else Path(path).expanduser().resolve()
         if host is not None and not host.is_dir():
             raise ValueError(f"Sandbox workspace path is not a directory: {host}")
@@ -147,48 +191,65 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._readonly = bool(readonly)
         self._network = network
         self._network_isolated = network is False
-        self._python_request = python
-        self._python = python
-        self._allow_python_mismatch = bool(allow_python_mismatch)
-        self._packages = tuple(packages)
-        self._system_packages = tuple(system_packages)
-        self._extras = set(extras)
+        self._python_request = provision.python
+        self._python = provision.python
+        self._allow_python_mismatch = bool(provision.allow_python_mismatch)
+        self._packages = _strings(provision.packages)
+        self._system_packages = _strings(provision.system_packages)
+        self._extras = set(_strings(provision.extras))
         self._families: set[str] = set()
-        self._setup = tuple(setup)
-        self._install_package = bool(install_package)
-        self._install_dependencies = bool(install_dependencies)
-        self._install_system_dependencies = bool(install_system_dependencies)
+        self._setup = _strings(provision.setup)
+        self._install_package = bool(provision.install_package)
+        self._install_dependencies = bool(provision.install_dependencies)
+        self._install_system_dependencies = bool(provision.install_system_dependencies)
+        self._keep_alive = bool(keep_alive)
+        if ephemeral is None:
+            ephemeral = not self._keep_alive
+        elif self._keep_alive and ephemeral:
+            raise ValueError("keep_alive=True requires ephemeral=False")
         self._ephemeral = bool(ephemeral)
-        self._setup_timeout = setup_timeout
+        self._setup_timeout = provision.timeout
         self._timeout = timeout
         self._rewrite_paths = rewrite_paths
-        self._registry_auth = registry_auth
+        self._registry = registry or Registry()
         self._options = dict(sandbox_options or {})
+        self._build: Build | None = None
         self._dockerfile_path: str | None = None
-        if dockerfile is not None:
-            path = Path(dockerfile).expanduser().resolve()
-            if not path.is_file():
-                raise ValueError(f"Dockerfile does not exist: {path}")
+        if build is not None:
+            dockerfile_path = Path(build.dockerfile).expanduser().resolve()
+            if not dockerfile_path.is_file():
+                raise ValueError(f"Dockerfile does not exist: {dockerfile_path}")
             context = (
-                Path(build_context).expanduser().resolve()
-                if build_context is not None
-                else path.parent
+                Path(build.context).expanduser().resolve()
+                if build.context is not None
+                else dockerfile_path.parent
             )
             if not context.is_dir():
                 raise ValueError(f"Docker build context is not a directory: {context}")
-            self._dockerfile_path = str(path)
-            self._build_context = str(context)
-            self._build_args = dict(build_args or {})
-            self._build_target = build_target
-            self._build_platform = build_platform
-            self._build_no_cache = bool(build_no_cache)
+            build_args = {str(key): str(value) for key, value in build.args.items()}
             digest = hashlib.sha256()
-            digest.update(path.read_bytes())
+            digest.update(dockerfile_path.read_bytes())
             digest.update(str(context).encode())
-            digest.update(json.dumps(self._build_args, sort_keys=True).encode())
-            digest.update((build_target or "").encode())
-            digest.update((build_platform or "").encode())
-            self._build_tag = build_tag or f"dspy-sandbox:{digest.hexdigest()[:12]}"
+            digest.update(json.dumps(build_args, sort_keys=True).encode())
+            digest.update((build.target or "").encode())
+            digest.update((build.platform or "").encode())
+            tag = build.tag or f"dspy-sandbox:{digest.hexdigest()[:12]}"
+            self._build = Build(
+                dockerfile=dockerfile_path,
+                context=context,
+                args=build_args,
+                target=build.target,
+                platform=build.platform,
+                tag=tag,
+                no_cache=build.no_cache,
+            )
+            self._dockerfile_path = str(dockerfile_path)
+            self._build_context = str(context)
+            self._build_args = build_args
+            self._build_target = build.target
+            self._build_platform = build.platform
+            self._build_no_cache = bool(build.no_cache)
+            self._build_tag = tag
         else:
             self._build_context = ""
             self._build_args = {}
@@ -209,11 +270,16 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 raise ValueError(
                     f"Pass {reserved!r} to Sandbox directly, not sandbox_options."
                 )
-        if registry_insecure:
+        if self._registry.insecure:
             self._options["registry_insecure"] = True
-        if registry_ca_certs:
-            self._options["registry_ca_certs"] = list(registry_ca_certs)
+        if self._registry.ca_certs:
+            certs = self._registry.ca_certs
+            if isinstance(certs, (bytes, bytearray, str, Path)):
+                certs = (certs,)
+            self._options["registry_ca_certs"] = list(certs)
         self._options.setdefault("ephemeral", self._ephemeral)
+        if self._keep_alive:
+            self._options.setdefault("detached", True)
         self._options.setdefault(
             "workdir", "/" if self._host is None else self._workspace
         )
@@ -233,16 +299,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._close_task: asyncio.Task[None] | None = None
         self._lock: asyncio.Lock | None = None
 
-        if self._dockerfile_path is not None:
-            if sandbox is not None:
-                raise ValueError(
-                    "Pass either dockerfile= or sandbox=, not both; the built "
-                    "image becomes the sandbox image."
-                )
-            self._image: str | None = None
-            self._handle = None
-        elif isinstance(sandbox, str):
-            self._image = sandbox
+        if self._build is not None:
+            self._image: Any = None
             self._handle = None
         elif sandbox is not None:
             if self._mounts:
@@ -259,10 +317,10 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             self._handle = sandbox
             self._owned = False
         else:
-            self._image = image
+            self._image = _DEFAULT_IMAGE if image is None else image
             self._handle = None
 
-        if self._dockerfile_path is not None or self._image is not None:
+        if self._build is not None or self._image is not None:
             self._owned = True
             if self._name is None:
                 self._name = f"dspy-sandbox-{uuid4().hex[:12]}"
@@ -357,7 +415,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                 guest = mount.guest
                 assert guest is not None  # resolved in _parse_mount
                 volumes[guest] = Volume.bind(mount.host, readonly=mount.readonly)
-            if self._dockerfile_path is not None:
+            if self._build is not None:
                 await self._build_local_image()
             assert self._image is not None  # only image-backed sandboxes get here
             options = dict(self._options)
@@ -372,7 +430,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
                         f"Pass {key!r} in network= or sandbox_options, not both"
                     )
                 options[key] = value
-            if "registry_auth" not in options and self._dockerfile_path is None:
+            if "registry_auth" not in options and self._build is None:
                 auth = self._image_registry_auth(self._image)
                 if auth is not None:
                     options["registry_auth"] = auth
@@ -387,15 +445,17 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             return self._handle
 
     async def aclose(self) -> None:
-        """Stop and remove a sandbox this wrapper created, then close sources."""
+        """Release the owned microVM according to its persistence settings."""
         await self._stop_owned()
         super().close()
 
     def close(self) -> None:
         """Close sources and release the owned microVM.
 
-        Inside a running event loop the stop is scheduled as a task; use
-        ``await aclose()`` when the caller must observe completion.
+        Ephemeral sandboxes are destroyed. With ``ephemeral=False`` the VM is
+        stopped and its state kept; with ``keep_alive=True`` it is left
+        running. Inside a running event loop the release is scheduled as a
+        task; use ``await aclose()`` when the caller must observe completion.
         """
         if self._stop_requested:
             return
@@ -409,7 +469,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         super().close()
 
     async def _stop_owned(self) -> None:
-        if not self._owned or self._handle is None:
+        if not self._owned or self._handle is None or self._keep_alive:
             return
         handle = self._handle
         self._handle = None
@@ -419,9 +479,12 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._worker_job = None
         self._sent_tools = set()
         self._python = self._python_request
-        # The SDK's destroy() stops and removes this exact run, so it cannot
-        # delete a same-name replacement.
-        await handle.destroy()
+        if self._ephemeral:
+            # destroy() stops and removes this exact run, so it cannot delete
+            # a same-name replacement.
+            await handle.destroy()
+        else:
+            await handle.stop()
 
     def __enter__(self) -> Self:
         return self
@@ -451,7 +514,10 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
 
 
 __all__ = [
+    "Build",
     "Mount",
+    "Provisioning",
+    "Registry",
     "Sandbox",
     "SandboxError",
     "SandboxToolError",
