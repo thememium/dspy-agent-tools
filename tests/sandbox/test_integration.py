@@ -16,11 +16,12 @@ import sys
 import uuid
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from dspy_agent_tools import Sandbox, read_file
-from dspy_agent_tools.sandbox import SandboxToolError
+from dspy_agent_tools.sandbox import Provisioning, SandboxToolError
 
 RUN = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_INTEGRATION") == "1"
 BROWSER = os.environ.get("DSPY_AGENT_TOOLS_SANDBOX_BROWSER") == "1"
@@ -116,7 +117,7 @@ def test_wrapper_round_trip_in_real_microvm(tmp_path):
 
     tools = Sandbox(
         [add, read_text, cloudpickle_origin, explode, package_origin, read_file],
-        sandbox=IMAGE,
+        image=IMAGE,
         path=workspace,
         name=f"dspy-integration-{os.getpid()}",
     )
@@ -158,9 +159,12 @@ def test_browser_inside_real_microvm(tmp_path):
 
     async def scenario() -> None:
         cached = await _restore_browser_guest(group, workspace)
+        source: dict[str, Any] = (
+            {"sandbox": cached} if cached is not None else {"image": IMAGE}
+        )
         tools = Sandbox(
             Browser(),
-            sandbox=cached if cached is not None else IMAGE,
+            **source,
             path=workspace,
             # A restored handle keeps its own network; skip the default worker
             # isolation there. Image-created guests opt into public egress.
@@ -227,9 +231,11 @@ def test_dockerfile_is_built_and_used(tmp_path):
         dockerfile=dockerfile,
         path=workspace,
         name=f"dspy-docker-{os.getpid()}",
-        install_package=False,
-        install_dependencies=False,
-        install_system_dependencies=False,
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
     )
 
     async def scenario() -> None:

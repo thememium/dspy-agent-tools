@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dspy_agent_tools import Sandbox
+from dspy_agent_tools import Build, Sandbox
 from dspy_agent_tools.sandbox import SandboxError
 
 from .helpers import (
@@ -62,12 +62,14 @@ def test_dockerfile_builds_and_loads_the_image(fake_msb, monkeypatch, tmp_path):
 
     tools = Sandbox(
         [add],
-        dockerfile=_dockerfile(tmp_path),
-        build_context=context,
-        build_args={"TOKEN": "x"},
-        build_target="base",
-        build_platform="linux/arm64",
-        build_no_cache=True,
+        build=Build(
+            dockerfile=_dockerfile(tmp_path),
+            context=context,
+            args={"TOKEN": "x"},
+            target="base",
+            platform="linux/arm64",
+            no_cache=True,
+        ),
         path=tmp_path,
     )
 
@@ -88,11 +90,28 @@ def test_dockerfile_builds_and_loads_the_image(fake_msb, monkeypatch, tmp_path):
     assert FakeImage.loaded[-1]["data"] == b"docker-archive"
 
 
+def test_build_tag_override(fake_msb, monkeypatch, tmp_path):
+    import dspy_agent_tools.sandbox.images as sandbox_module
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sandbox_module.shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(sandbox_module.subprocess, "run", _docker_runner(calls))
+    tools = Sandbox(
+        [add],
+        build=Build(dockerfile=_dockerfile(tmp_path), tag="app:local"),
+        path=tmp_path,
+    )
+
+    assert tools._build_tag == "app:local"
+    assert tools[0](a=1, b=2) == 3
+    assert fake_msb.created[-1]["image"] == "app:local"
+
+
 def test_dockerfile_conflicts_with_sandbox(fake_msb, tmp_path):
-    with pytest.raises(ValueError, match="either dockerfile= or sandbox="):
+    with pytest.raises(ValueError, match="either image= or dockerfile="):
         Sandbox(
             [add],
-            sandbox="python:3.13",
+            image="python:3.13",
             dockerfile=_dockerfile(tmp_path),
             path=tmp_path,
         )
@@ -129,8 +148,10 @@ def test_dockerfile_validation(tmp_path):
     with pytest.raises(ValueError, match="build context is not a directory"):
         Sandbox(
             [add],
-            dockerfile=_dockerfile(tmp_path),
-            build_context=tmp_path / "missing",
+            build=Build(
+                dockerfile=_dockerfile(tmp_path),
+                context=tmp_path / "missing",
+            ),
             path=tmp_path,
         )
 

@@ -20,7 +20,7 @@ from .helpers import FakeNetwork, FakeNetworkProfile, FakeSandbox, add
 
 
 def test_default_blocks_tool_network_but_still_provisions(fake_msb, tmp_path):
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path)
 
     assert tools[0](a=1, b=2) == 3
 
@@ -33,7 +33,7 @@ def test_default_blocks_tool_network_but_still_provisions(fake_msb, tmp_path):
 
 
 def test_true_allows_public_internet(fake_msb, tmp_path):
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path, network=True)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path, network=True)
 
     assert tools[0](a=1, b=2) == 3
 
@@ -45,7 +45,7 @@ def test_true_allows_public_internet(fake_msb, tmp_path):
 def test_named_profiles_and_lists(fake_msb, tmp_path):
     tools = Sandbox(
         [add],
-        sandbox="python:3.13",
+        image="python:3.13",
         path=tmp_path,
         network=["public", "private"],
     )
@@ -63,14 +63,14 @@ def test_named_profiles_and_lists(fake_msb, tmp_path):
 
 def test_none_and_all_policies(fake_msb, tmp_path):
     for value, expected in (("none", FakeNetwork("none")), ("all", FakeNetwork("all"))):
-        tools = Sandbox([add], sandbox="python:3.13", path=tmp_path, network=value)
+        tools = Sandbox([add], image="python:3.13", path=tmp_path, network=value)
         assert tools[0](a=1, b=2) == 3
         assert fake_msb.created[-1]["network"] == expected
 
 
 def test_native_network_is_passed_through(fake_msb, tmp_path):
     policy = FakeNetwork("custom")
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path, network=policy)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path, network=policy)
 
     assert tools[0](a=1, b=2) == 3
     assert fake_msb.created[-1]["network"] is policy
@@ -87,7 +87,7 @@ def test_network_is_reserved_in_sandbox_options(tmp_path):
     with pytest.raises(ValueError, match="Pass 'network'"):
         Sandbox(
             [add],
-            sandbox="python:3.13",
+            image="python:3.13",
             path=tmp_path,
             sandbox_options={"network": None},
         )
@@ -95,12 +95,12 @@ def test_network_is_reserved_in_sandbox_options(tmp_path):
 
 def test_invalid_network_values_are_rejected(tmp_path):
     with pytest.raises(TypeError, match="Sandbox network"):
-        Sandbox([add], sandbox="python:3.13", path=tmp_path, network=object())[0](
+        Sandbox([add], image="python:3.13", path=tmp_path, network=object())[0](
             a=1, b=2
         )
 
     with pytest.raises(ValueError, match="network profile"):
-        Sandbox([add], sandbox="python:3.13", path=tmp_path, network="loopback")[0](
+        Sandbox([add], image="python:3.13", path=tmp_path, network="loopback")[0](
             a=1, b=2
         )
 

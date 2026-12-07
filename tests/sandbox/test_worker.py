@@ -8,7 +8,7 @@ import cloudpickle
 import pytest
 
 from dspy_agent_tools import Sandbox
-from dspy_agent_tools.sandbox import SandboxError, SandboxToolError
+from dspy_agent_tools.sandbox import Provisioning, SandboxError, SandboxToolError
 
 from .helpers import (
     FakeSandbox,
@@ -39,9 +39,11 @@ def test_empty_catalog_skips_registration(fake_msb, tmp_path):
     tools = Sandbox(
         [],
         path=tmp_path,
-        install_package=False,
-        install_dependencies=False,
-        install_system_dependencies=False,
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
     )
 
     async def scenario() -> None:
@@ -117,9 +119,11 @@ def test_rejected_registration_falls_back(tmp_path):
         [add],
         sandbox=handle,
         path=tmp_path,
-        install_package=False,
-        install_dependencies=False,
-        install_system_dependencies=False,
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
     )
 
     async def scenario() -> None:

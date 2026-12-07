@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from dspy_agent_tools import Sandbox
-from dspy_agent_tools.sandbox import SandboxError
+from dspy_agent_tools.sandbox import Provisioning, SandboxError
 
 from .helpers import (
     FakeSandbox,
@@ -113,7 +113,12 @@ def test_ensurepip_retry(tmp_path):
 
 def test_explicit_python_interpreter(tmp_path):
     handle = FakeSandbox(tmp_path)
-    tools = Sandbox([add], sandbox=handle, path=tmp_path, python="custom-python")
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        provisioning=Provisioning(python="custom-python"),
+    )
 
     assert tools[0](a=1, b=2) == 3
     assert handle.execs[-1]["cmd"] == "custom-python"
@@ -125,8 +130,9 @@ def test_explicit_system_packages_always_install(tmp_path):
         [add],
         sandbox=handle,
         path=tmp_path,
-        install_system_dependencies=False,
-        system_packages=["git"],
+        provisioning=Provisioning(
+            install_system_dependencies=False, system_packages=["git"]
+        ),
     )
 
     tools[0](a=1, b=2)
@@ -147,8 +153,7 @@ def test_provisioning_can_be_disabled(tmp_path):
         [add],
         sandbox=handle,
         path=tmp_path,
-        install_package=False,
-        install_dependencies=False,
+        provisioning=Provisioning(install_package=False, install_dependencies=False),
     )
 
     assert tools[0](a=1, b=2) == 3
@@ -160,7 +165,12 @@ def test_provisioning_can_be_disabled(tmp_path):
 
 def test_python_mismatch_can_be_allowed(tmp_path):
     handle = FakeSandbox(tmp_path, python_version=(3, 12))
-    tools = Sandbox([add], sandbox=handle, path=tmp_path, allow_python_mismatch=True)
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        provisioning=Provisioning(allow_python_mismatch=True),
+    )
 
     assert tools[0](a=1, b=2) == 3
 
@@ -177,7 +187,12 @@ def test_python_probe_failures_fall_through(tmp_path):
         Sandbox([add], sandbox=garbage, path=tmp_path)[0](a=1, b=2)
 
     absent = FakeSandbox(tmp_path, probe_error_for="only-python")
-    tools = Sandbox([add], sandbox=absent, path=tmp_path, python="only-python")
+    tools = Sandbox(
+        [add],
+        sandbox=absent,
+        path=tmp_path,
+        provisioning=Provisioning(python="only-python"),
+    )
     with pytest.raises(SandboxError, match="no Python interpreter found"):
         tools[0](a=1, b=2)
 
@@ -222,7 +237,9 @@ def test_setup_commands_run_before_pip(tmp_path):
         [add],
         sandbox=handle,
         path=tmp_path,
-        setup=["apt-get update", "apt-get install -y ripgrep"],
+        provisioning=Provisioning(
+            setup=["apt-get update", "apt-get install -y ripgrep"]
+        ),
     )
 
     assert tools[0](a=1, b=2) == 3
@@ -236,7 +253,9 @@ def test_setup_commands_run_before_pip(tmp_path):
 
 def test_setup_failure_raises(tmp_path):
     handle = FakeSandbox(tmp_path, shell_exit=1)
-    tools = Sandbox([add], sandbox=handle, path=tmp_path, setup=["false"])
+    tools = Sandbox(
+        [add], sandbox=handle, path=tmp_path, provisioning=Provisioning(setup=["false"])
+    )
 
     with pytest.raises(SandboxError, match="setup command failed"):
         tools[0](a=1, b=2)
@@ -260,7 +279,7 @@ def test_system_packages_can_be_disabled(tmp_path):
         [_family_tool("dspy_agent_tools.bash.exec")],
         sandbox=handle,
         path=tmp_path,
-        install_system_dependencies=False,
+        provisioning=Provisioning(install_system_dependencies=False),
     )
 
     tools[0]()
@@ -269,7 +288,12 @@ def test_system_packages_can_be_disabled(tmp_path):
 
 def test_user_packages_are_installed(tmp_path):
     handle = FakeSandbox(tmp_path)
-    tools = Sandbox([add], sandbox=handle, path=tmp_path, packages=["pandas"])
+    tools = Sandbox(
+        [add],
+        sandbox=handle,
+        path=tmp_path,
+        provisioning=Provisioning(packages=["pandas"]),
+    )
 
     tools[0](a=1, b=2)
     assert "pandas" in handle.pip_calls[0]

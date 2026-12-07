@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from dspy_agent_tools import Sandbox
-from dspy_agent_tools.sandbox import Mount
+from dspy_agent_tools.sandbox import Mount, Provisioning
 
 from .helpers import (
     FakeSandbox,
@@ -25,7 +25,7 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
 
     tools = Sandbox(
         [add],
-        sandbox="python:3.13",
+        image="python:3.13",
         name="worker",
         path=workspace,
         mounts=[extra, Mount(str(other), "/data", True)],
@@ -72,22 +72,22 @@ def test_mount_validation(tmp_path):
     with pytest.raises(ValueError, match="Duplicate sandbox mount destination"):
         Sandbox(
             [add],
-            sandbox="python:3.13",
+            image="python:3.13",
             path=tmp_path,
             mounts=[(first, "/data"), (second, "/data")],
         )
     with pytest.raises(ValueError, match="must be absolute"):
         Sandbox(
             [add],
-            sandbox="python:3.13",
+            image="python:3.13",
             path=tmp_path,
             mounts=[Mount(str(first), "data")],
         )
     with pytest.raises(TypeError, match="mounts entries"):
-        Sandbox([add], sandbox="python:3.13", path=tmp_path, mounts=[(str(first),)])
+        Sandbox([add], image="python:3.13", path=tmp_path, mounts=[(str(first),)])
     with pytest.raises(ValueError, match="not a directory"):
         Sandbox(
-            [add], sandbox="python:3.13", path=tmp_path, mounts=[tmp_path / "missing"]
+            [add], image="python:3.13", path=tmp_path, mounts=[tmp_path / "missing"]
         )
 
 
@@ -124,20 +124,20 @@ def test_path_rewriting_can_be_disabled(tmp_path):
 
 def test_workspace_and_path_validation(tmp_path):
     with pytest.raises(ValueError, match="must be absolute"):
-        Sandbox([add], sandbox="python:3.13", path=tmp_path, workspace="workspace")
+        Sandbox([add], image="python:3.13", path=tmp_path, workspace="workspace")
     with pytest.raises(ValueError, match="not a directory"):
-        Sandbox([add], sandbox="python:3.13", path=tmp_path / "missing")
+        Sandbox([add], image="python:3.13", path=tmp_path / "missing")
     with pytest.raises(ValueError, match="Pass 'volumes'"):
         Sandbox(
             [add],
-            sandbox="python:3.13",
+            image="python:3.13",
             path=tmp_path,
             sandbox_options={"volumes": {}},
         )
     with pytest.raises(ValueError, match="Pass 'ephemeral'"):
         Sandbox(
             [add],
-            sandbox="python:3.13",
+            image="python:3.13",
             path=tmp_path,
             sandbox_options={"ephemeral": True},
         )
@@ -146,11 +146,13 @@ def test_workspace_and_path_validation(tmp_path):
 def test_path_none_mounts_nothing(fake_msb, tmp_path):
     tools = Sandbox(
         [echo],
-        sandbox="python:3.13",
+        image="python:3.13",
         path=None,
-        install_package=False,
-        install_dependencies=False,
-        install_system_dependencies=False,
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
     )
     assert tools.mounts == ()
 
@@ -171,10 +173,12 @@ def test_path_none_creates_the_workspace_in_the_guest(tmp_path):
 def test_default_mounts_nothing(fake_msb):
     tools = Sandbox(
         [add],
-        sandbox="python:3.13",
-        install_package=False,
-        install_dependencies=False,
-        install_system_dependencies=False,
+        image="python:3.13",
+        provisioning=Provisioning(
+            install_package=False,
+            install_dependencies=False,
+            install_system_dependencies=False,
+        ),
     )
 
     assert tools.mounts == ()

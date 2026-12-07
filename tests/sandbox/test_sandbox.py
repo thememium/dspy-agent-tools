@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 
-from dspy_agent_tools import Sandbox, Toolbox
+import pytest
+
+from dspy_agent_tools import Build, Provisioning, Registry, Sandbox, Toolbox
 from dspy_agent_tools.sandbox import Mount
 
-from .helpers import FakeMicrosandbox, FakeSandbox, add
+from .helpers import FakeMicrosandbox, FakeSandbox, _dockerfile, add
 
 
 def test_async_context_manager_stops_owned_sandbox(fake_msb, tmp_path):
     async def scenario() -> None:
-        async with Sandbox([add], sandbox="python:3.13", path=tmp_path) as tools:
+        async with Sandbox([add], image="python:3.13", path=tmp_path) as tools:
             assert await tools[0].acall(a=2, b=2) == 4
         handle = fake_msb.created[-1]["handle"]
         assert handle.destroyed is True
@@ -22,7 +25,7 @@ def test_async_context_manager_stops_owned_sandbox(fake_msb, tmp_path):
 
 def test_close_inside_running_loop_schedules_stop(fake_msb, tmp_path):
     async def scenario() -> None:
-        tools = Sandbox([add], sandbox="python:3.13", path=tmp_path)
+        tools = Sandbox([add], image="python:3.13", path=tmp_path)
         assert await tools[0].acall(a=1, b=2) == 3
         handle = fake_msb.created[-1]["handle"]
         tools.close()
@@ -44,7 +47,7 @@ def test_concurrent_calls_create_one_sandbox(fake_msb, tmp_path, monkeypatch):
         return await original_create(cls, name, **kwargs)
 
     monkeypatch.setattr(FakeMicrosandbox, "create", classmethod(slow_create))
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path)
 
     async def scenario():
         return await asyncio.gather(
@@ -70,13 +73,50 @@ def test_empty_catalog_still_validates_path(tmp_path):
 
 
 def test_ephemeral_can_be_disabled(fake_msb, tmp_path):
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path, ephemeral=False)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path, ephemeral=False)
     assert tools[0](a=1, b=2) == 3
     assert fake_msb.created[-1]["ephemeral"] is False
 
 
+def test_non_ephemeral_close_stops_instead_of_destroying(fake_msb, tmp_path):
+    tools = Sandbox([add], image="python:3.13", path=tmp_path, ephemeral=False)
+    assert tools[0](a=1, b=2) == 3
+    handle = fake_msb.created[-1]["handle"]
+
+    asyncio.run(tools.aclose())
+
+    assert handle.stopped is True
+    assert handle.destroyed is False
+
+
+def test_keep_alive_leaves_the_sandbox_running(fake_msb, tmp_path):
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        name="persistent",
+        keep_alive=True,
+    )
+    assert tools[0](a=1, b=2) == 3
+    handle = fake_msb.created[-1]["handle"]
+    created = fake_msb.created[-1]
+
+    asyncio.run(tools.aclose())
+
+    assert created["ephemeral"] is False
+    assert created["detached"] is True
+    assert handle.stopped is False
+    assert handle.destroyed is False
+    assert tools.sandbox is handle
+
+
+def test_keep_alive_rejects_explicit_ephemeral(tmp_path):
+    with pytest.raises(ValueError, match="keep_alive=True requires ephemeral=False"):
+        Sandbox([add], path=tmp_path, keep_alive=True, ephemeral=True)
+
+
 def test_handle_is_exposed_and_created_lazily(fake_msb, tmp_path):
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path)
     assert tools.sandbox is None
 
     handle = asyncio.run(tools.ensure_sandbox())
@@ -94,7 +134,7 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
 
     tools = Sandbox(
         [add],
-        sandbox="python:3.13",
+        image="python:3.13",
         name="worker",
         path=workspace,
         mounts=[extra, Mount(str(other), "/data", True)],
@@ -135,7 +175,7 @@ def test_supplied_handle_is_never_stopped(tmp_path):
 
 
 def test_sync_close_stops_owned_sandbox(fake_msb, tmp_path):
-    tools = Sandbox([add], sandbox="python:3.13", path=tmp_path)
+    tools = Sandbox([add], image="python:3.13", path=tmp_path)
     assert tools[0](a=1, b=2) == 3
     handle = fake_msb.created[-1]["handle"]
 
@@ -186,3 +226,66 @@ def test_toolbox_wraps_a_sandbox_catalog(tmp_path):
 
     assert [tool.name for tool in catalog] == ["add"]
     assert catalog[0](a=1, b=2) == 3
+
+
+def test_constructor_accepts_one_image_source(tmp_path):
+    dockerfile = _dockerfile(tmp_path)
+    handle = FakeSandbox(tmp_path)
+
+    with pytest.raises(TypeError, match="live microsandbox"):
+        Sandbox([add], sandbox="python:3.13", path=tmp_path)
+    with pytest.raises(ValueError, match="either image= or sandbox="):
+        Sandbox([add], image="python:3.13", sandbox=handle, path=tmp_path)
+    with pytest.raises(ValueError, match="dockerfile=/build= or sandbox="):
+        Sandbox([add], dockerfile=dockerfile, sandbox=handle, path=tmp_path)
+    with pytest.raises(ValueError, match="registry= applies"):
+        Sandbox([add], sandbox=handle, registry=Registry(), path=tmp_path)
+    with pytest.raises(ValueError, match="either image= or dockerfile="):
+        Sandbox([add], image="python:3.13", dockerfile=dockerfile, path=tmp_path)
+    with pytest.raises(ValueError, match="either dockerfile= or build="):
+        Sandbox(
+            [add],
+            dockerfile=dockerfile,
+            build=Build(dockerfile=dockerfile),
+            path=tmp_path,
+        )
+
+
+def test_image_rejects_a_live_handle(fake_msb, monkeypatch, tmp_path):
+    import microsandbox
+
+    monkeypatch.setattr(microsandbox, "Sandbox", FakeSandbox)
+    with pytest.raises(
+        TypeError, match="pass a live microsandbox.Sandbox with sandbox="
+    ):
+        Sandbox([add], image=FakeSandbox(tmp_path), path=tmp_path)
+
+
+def test_config_objects_are_type_checked(tmp_path):
+    with pytest.raises(TypeError, match="provisioning="):
+        Sandbox([add], path=tmp_path, provisioning=cast(Any, {}))
+    with pytest.raises(TypeError, match="registry="):
+        Sandbox([add], path=tmp_path, registry=cast(Any, {}))
+    with pytest.raises(TypeError, match="build="):
+        Sandbox([add], path=tmp_path, build=cast(Any, {}))
+
+
+def test_toolbox_forwards_image_and_path(fake_msb, tmp_path):
+    catalog = Toolbox([add], image="python:3.13", path=tmp_path)
+
+    assert catalog[0](a=2, b=2) == 4
+    assert fake_msb.created[-1]["image"] == "python:3.13"
+
+
+def test_provisioning_defaults_come_from_the_config_object(fake_msb, tmp_path):
+    tools = Sandbox(
+        [add],
+        image="python:3.13",
+        path=tmp_path,
+        provisioning=Provisioning(install_package=False, packages="pandas"),
+    )
+
+    assert tools[0](a=1, b=2) == 3
+    assert tools._install_package is False
+    assert tools._packages == ("pandas",)
+    assert fake_msb.created[-1]["ephemeral"] is True

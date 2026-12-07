@@ -6,7 +6,7 @@ import base64
 import json
 from types import SimpleNamespace
 
-from dspy_agent_tools import Sandbox
+from dspy_agent_tools import Registry, Sandbox
 from dspy_agent_tools.sandbox.sandbox import (
     _docker_registry_auth,
     _registry_host,
@@ -28,8 +28,8 @@ def test_registry_auth_auto_for_docker_hub(fake_msb, monkeypatch, tmp_path):
     monkeypatch.setenv("DOCKER_CONFIG", str(config))
     tools = Sandbox(
         [add],
-        sandbox="python:3.13",
-        registry_auth="auto",
+        image="python:3.13",
+        registry=Registry(),
         path=tmp_path,
     )
 
@@ -41,8 +41,8 @@ def test_registry_auth_auto_for_docker_hub(fake_msb, monkeypatch, tmp_path):
 def test_registry_auth_explicit_forms(fake_msb, tmp_path):
     tools = Sandbox(
         [add],
-        sandbox="registry.example.com/app:1",
-        registry_auth=("user", "secret"),
+        image="registry.example.com/app:1",
+        registry=Registry(auth=("user", "secret")),
         path=tmp_path,
     )
     assert tools[0](a=1, b=2) == 3
@@ -51,8 +51,8 @@ def test_registry_auth_explicit_forms(fake_msb, tmp_path):
 
     mapping = Sandbox(
         [add],
-        sandbox="registry.example.com/app:1",
-        registry_auth={"username": "mapped", "password": "pw"},
+        image="registry.example.com/app:1",
+        registry=Registry(auth={"username": "mapped", "password": "pw"}),
         path=tmp_path,
     )
     assert mapping[0](a=1, b=2) == 3
@@ -80,7 +80,7 @@ def test_registry_auth_falls_back_when_helper_fails(fake_msb, monkeypatch, tmp_p
         "run",
         lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=""),
     )
-    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+    tools = Sandbox([add], image="registry.example.com/app:1", path=tmp_path)
 
     assert tools[0](a=1, b=2) == 3
     auth = fake_msb.created[-1]["registry_auth"]
@@ -103,7 +103,7 @@ def test_registry_auth_from_credential_helper(fake_msb, monkeypatch, tmp_path):
             returncode=0, stdout='{"Username": "helper", "Secret": "token"}'
         ),
     )
-    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+    tools = Sandbox([add], image="registry.example.com/app:1", path=tmp_path)
 
     assert tools[0](a=1, b=2) == 3
     auth = fake_msb.created[-1]["registry_auth"]
@@ -120,7 +120,7 @@ def test_registry_auth_from_docker_auths(fake_msb, monkeypatch, tmp_path):
     monkeypatch.setenv("DOCKER_CONFIG", str(config))
     tools = Sandbox(
         [add],
-        sandbox="registry.example.com/app:1",
+        image="registry.example.com/app:1",
         path=tmp_path,
     )
 
@@ -141,12 +141,19 @@ def test_registry_auth_invalid_utf8(monkeypatch, tmp_path):
     assert _docker_registry_auth("registry.example.com/app:1") is None
 
 
+def test_registry_auth_skips_discovery_for_non_string_image(fake_msb, tmp_path):
+    tools = Sandbox([add], image=object(), path=tmp_path)
+
+    assert tools[0](a=1, b=2) == 3
+    assert "registry_auth" not in fake_msb.created[-1]
+
+
 def test_registry_auth_object_is_passed_through(fake_msb, tmp_path):
     auth = FakeRegistryAuth("direct", "value")
     tools = Sandbox(
         [add],
-        sandbox="registry.example.com/app:1",
-        registry_auth=auth,
+        image="registry.example.com/app:1",
+        registry=Registry(auth=auth),
         path=tmp_path,
     )
 
@@ -177,7 +184,7 @@ def test_registry_helper_exception_is_ignored(fake_msb, monkeypatch, tmp_path):
         raise OSError("no helper")
 
     monkeypatch.setattr(sandbox_module.subprocess, "run", explode)
-    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+    tools = Sandbox([add], image="registry.example.com/app:1", path=tmp_path)
 
     assert tools[0](a=1, b=2) == 3
     assert "registry_auth" not in fake_msb.created[-1]
@@ -195,7 +202,7 @@ def test_registry_helper_invalid_json(fake_msb, monkeypatch, tmp_path):
         "run",
         lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="not-json"),
     )
-    tools = Sandbox([add], sandbox="registry.example.com/app:1", path=tmp_path)
+    tools = Sandbox([add], image="registry.example.com/app:1", path=tmp_path)
 
     assert tools[0](a=1, b=2) == 3
     assert "registry_auth" not in fake_msb.created[-1]
@@ -224,10 +231,8 @@ def test_registry_invalid_auth_entry(monkeypatch, tmp_path):
 def test_registry_options_are_forwarded(fake_msb, tmp_path):
     tools = Sandbox(
         [add],
-        sandbox="registry.example.com/app:1",
-        registry_auth=("user", "secret"),
-        registry_insecure=True,
-        registry_ca_certs=[b"cert"],
+        image="registry.example.com/app:1",
+        registry=Registry(auth=("user", "secret"), insecure=True, ca_certs=b"cert"),
         path=tmp_path,
     )
     assert tools[0](a=1, b=2) == 3
