@@ -28,6 +28,10 @@
 
 ### 🚀 Enhancements
 
+- **sandbox**: run MCP and CLI tools inside the guest. An `MCP(...)` tool
+  carries its transport into the sandbox and opens its own session there, and
+  CLI discovery state is serializable, so both execute in the microVM.
+  `host_tools=` remains an explicit opt-out for callables that cannot cross.
 - **sandbox**: add `Build.default()` and the packaged `DEFAULT_DOCKERFILE` so
   an ephemeral sandbox can start from a cached image with the host Python,
   bash/search system tools, and core dependencies preinstalled.

@@ -115,6 +115,44 @@ vm = await MicroVM.restore(
 tools = Sandbox(Browser(), sandbox=vm, path=".")
 ```
 
+## MCP and CLI
+
+`MCP(...)` and `CLI(...)` tools cross into the guest like any other tool.
+
+- `MCP(...)`: the host session is used only to discover the tool list and
+  schemas. The serialized call carries the transport rather than the live
+  session, and the guest opens its own session on first use. With
+  `command=...` the server process starts in the guest, so install its
+  runtime and dependencies in the image; a host `cwd` is not valid at the
+  same path in the guest. With `url=...` the guest connects directly, so
+  allow the endpoint with `network=True` or a policy. The transport arguments
+  (`env`, stdio argv, headers) are serialized into the guest, so sandboxed
+  code can read them; use `secrets=` placeholders for credentials sent to an
+  allowed host. Custom `transport=` factories and `http_client_factory=`
+  values must be serializable.
+- `CLI(...)`: the executable runs in the guest. Install it with `setup` or
+  `packages`, and leave `cwd` unset so commands run in the mounted workspace.
+  A host path passed to `CLI(cwd=...)` is not valid at the same location in
+  the guest.
+
+`MCP(...)` still opens one session on the host to discover its tools. Tool
+calls in the sandbox use the guest session instead. Call `MCPTools.close()`
+after constructing the sandbox if that discovery session must not stay alive.
+
+Tools that cannot cross at all can be named in `host_tools=`; they keep
+running in the host process, outside the microVM and `Sandbox(timeout=...)`.
+This is an explicit opt-out, not the default:
+
+```python
+tools = Sandbox(
+    [bash_exec, live_client],
+    image="python:3.13",
+    host_tools=["live_client"],
+)
+
+assert tools.host_tools == {"live_client"}
+```
+
 ## Network
 
 Tool calls are network-isolated by default (`network=False`). Provisioning

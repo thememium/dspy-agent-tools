@@ -531,7 +531,7 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 
 | Tool | Use it for |
 | --- | --- |
-| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, `secrets=` for credential substitution, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, and `sandbox_options=`. |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, `secrets=` for credential substitution, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, `host_tools=`, and `sandbox_options=`. |
 | **`Build`** | Local Docker build: `Build(dockerfile, context=None, args={}, target=None, platform=None, tag=None, no_cache=False)`. `Build.default()` builds the packaged image recipe for the current host; `DEFAULT_DOCKERFILE` is that recipe. The image tag is content-derived unless supplied. |
 | **`Provisioning`** | Guest environment: `Provisioning(python="auto", allow_python_mismatch=False, packages=(), system_packages=(), extras=(), setup=(), install_package=True, install_dependencies=True, install_system_dependencies=True, timeout=600)`. |
 | **`Registry`** | Pull credentials and TLS: `Registry(auth=None, insecure=False, ca_certs=())`. `auth=None` reads Docker's config and credential helpers. |
@@ -565,6 +565,11 @@ The first call provisions the guest — an interpreter matching the host, the
 family-specific system packages — so any image with a compatible Python works.
 `Build.default()` builds a cached image that skips that first-run install.
 
+`MCP(...)` tools re-open their session inside the guest, so the server and
+the calls run in the VM; install the server runtime in the image, and allow
+the endpoint with `network=` for remote servers. `CLI(...)` tools execute the
+guest's copy of the executable. `host_tools=` is an explicit opt-out for a
+tool that cannot cross at all.
 Tool calls are network-isolated by default; `network=True` or a policy opts in
 for tools such as `web_search` and the browser. `secrets=` passes credentials
 as placeholders that microsandbox substitutes at the network boundary. `path`
