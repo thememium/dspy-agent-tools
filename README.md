@@ -532,7 +532,7 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 | Tool | Use it for |
 | --- | --- |
 | **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, `secrets=` for credential substitution, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, and `sandbox_options=`. |
-| **`Build`** | Local Docker build: `Build(dockerfile, context=None, args={}, target=None, platform=None, tag=None, no_cache=False)`. The image tag is content-derived unless supplied. |
+| **`Build`** | Local Docker build: `Build(dockerfile, context=None, args={}, target=None, platform=None, tag=None, no_cache=False)`. `Build.default()` builds the packaged image recipe for the current host; `DEFAULT_DOCKERFILE` is that recipe. The image tag is content-derived unless supplied. |
 | **`Provisioning`** | Guest environment: `Provisioning(python="auto", allow_python_mismatch=False, packages=(), system_packages=(), extras=(), setup=(), install_package=True, install_dependencies=True, install_system_dependencies=True, timeout=600)`. |
 | **`Registry`** | Pull credentials and TLS: `Registry(auth=None, insecure=False, ca_certs=())`. `auth=None` reads Docker's config and credential helpers. |
 | **`Secret`** | One guest credential: `Secret(env, value=None, allow=(), allow_placeholder_for=(), placeholder=None, require_tls_identity=True, violation_action=None, substitution=None)`. `value=None` reads the host variable of the same name on the first call. |
@@ -577,6 +577,12 @@ dependencies, and browser tools install Chromium, ffmpeg, fonts, and a
 `install_system_dependencies=False` in `Provisioning` disable the automatic
 parts. Any image with a compatible Python works — `setup` runs first, so it
 can install Python or system tools.
+
+`Build.default()` preinstalls the host Python version, the bash/search system
+packages, and the host-pinned core dependencies from the packaged
+`DEFAULT_DOCKERFILE`. First use builds and caches the image; later ephemeral
+runs skip `apt` and `pip`. Optional extras still provision on first use unless
+you bake them into a custom image.
 
 Tool calls are network-isolated by default (`network=False`). Provisioning
 still has the microVM's network so dependencies can install; the worker then

@@ -28,6 +28,9 @@
 
 ### 🚀 Enhancements
 
+- **sandbox**: add `Build.default()` and the packaged `DEFAULT_DOCKERFILE` so
+  an ephemeral sandbox can start from a cached image with the host Python,
+  bash/search system tools, and core dependencies preinstalled.
 - **sandbox**: reuse a named `ephemeral=False` sandbox by starting it again
   instead of failing with `SandboxAlreadyExistsError`.
   `sandbox_options={"replace": True}` recreates it.
