@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.21 (2026-12-07)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.20...v0.1.21)
+
+### 🚀 Enhancements
+
+- **sandbox**: add sandbox wrapper and toolbox integration (#21) ([f7ef752](https://github.com/thememium/dspy-agent-tools/commit/f7ef7521578375ebabca8efd704c6b3e3d34f544))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.20 (2026-12-06)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.19...v0.1.20)
@@ -29,31 +41,12 @@
 ### 🚀 Enhancements
 
 - **sandbox**: run MCP and CLI tools inside the guest. An `MCP(...)` tool
-  carries its transport into the sandbox and opens its own session there, and
-  CLI discovery state is serializable, so both execute in the microVM.
-  `host_tools=` remains an explicit opt-out for callables that cannot cross.
 - **sandbox**: add `Build.default()` and the packaged `DEFAULT_DOCKERFILE` so
-  an ephemeral sandbox can start from a cached image with the host Python,
-  bash/search system tools, and core dependencies preinstalled.
 - **sandbox**: reuse a named `ephemeral=False` sandbox by starting it again
-  instead of failing with `SandboxAlreadyExistsError`.
-  `sandbox_options={"replace": True}` recreates it.
 - **sandbox**: add `secrets=` and `Secret(...)` for microsandbox credential
-  substitution. Entries accept `Secret` objects, mappings, or native
-  `microsandbox.SecretEntry` values; the host environment supplies the value
-  when `value` is omitted, and `secret_violation_action=` sets the VM-wide
-  policy.
 - **sandbox**: add `keep_alive=True` to leave an owned microVM running when the
-  wrapper closes. `ephemeral=False` now stops the VM and preserves its state
-  instead of destroying it.
 - **sandbox**: group advanced options into `Build`, `Provisioning`, and
-  `Registry` dataclasses. `image=`/`dockerfile=` remain the common-case
-  shortcuts; `sandbox=` now accepts only a live handle.
 - **sandbox**: add a top-level `network` option. Tool calls are blocked from
-  external network access by default; `network=True` allows public egress for
-  `web_search` and browser tools, and `microsandbox.Network` policies,
-  profiles, mappings (DNS, TLS, proxy, interception, policy fields), and
-  profile lists pass through.
 - **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
 - **durable**: adopt an existing process-wide DBOS runtime instead of
 - **durable**: make `schedule()` idempotent across restarts with
