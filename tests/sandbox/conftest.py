@@ -7,6 +7,7 @@ import types
 from typing import Any, cast
 
 import pytest
+from microsandbox import Secret, SecretEntry, SecretSubstitution, ViolationAction
 
 from . import helpers
 from .helpers import (
@@ -41,6 +42,10 @@ def fake_msb(monkeypatch, tmp_path):
     fake_module.RegistryAuth = FakeRegistryAuth
     fake_module.Network = FakeNetwork
     fake_module.NetworkProfile = FakeNetworkProfile
+    fake_module.Secret = Secret
+    fake_module.SecretEntry = SecretEntry
+    fake_module.SecretSubstitution = SecretSubstitution
+    fake_module.ViolationAction = ViolationAction
     monkeypatch.setitem(sys.modules, "microsandbox", module)
 
     original_create = FakeMicrosandbox.create.__func__
