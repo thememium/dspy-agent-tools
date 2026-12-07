@@ -244,6 +244,35 @@ class _Connection:
         self._session = None
         _CONNECTIONS.discard(self)
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Keep the session description instead of the live loop and thread.
+
+        A sandbox ships tools into the guest with cloudpickle. The guest
+        cannot reuse a session owned by another process, so unpickling opens
+        a fresh session there from the same transport.
+        """
+        return {
+            "transport": self._transport,
+            "client_session": self._client_session,
+            "label": self._label,
+            "startup_timeout": self._startup_timeout,
+            "failures": self._failures,
+        }
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        fresh = type(self)(
+            state["transport"],
+            state["client_session"],
+            state["label"],
+            state["startup_timeout"],
+            state.get("failures"),
+        )
+        self.__dict__.update(fresh.__dict__)
+        # ``fresh`` owns the started loop and thread now; keep its finalizer
+        # from closing the session it just handed to ``self``.
+        fresh._closed = True
+        _CONNECTIONS.add(self)
+
     def __del__(self) -> None:
         try:
             self.close()

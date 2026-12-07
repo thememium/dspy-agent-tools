@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import posixpath
 from collections.abc import Mapping, Sequence
@@ -25,7 +26,7 @@ from uuid import uuid4
 
 from ..toolbox import Toolbox
 from ..toolbox.toolbox import _collect_entries
-from ..utils.dspy import load_tool
+from ..utils.dspy import _sandbox_extras, load_tool
 from .archives import _exact_pin, _pin_requirement
 from .config import Build, Provisioning, Registry, Secret
 from .constants import (
@@ -103,6 +104,14 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     Any image with a compatible ``python`` works; ``setup`` runs first so an
     image can install Python or system tools before provisioning.
 
+    Every tool call runs in the guest by default. ``MCP(...)`` tools carry
+    their transport into the guest and open their own session there, so the
+    server process and the tool calls stay inside the microVM; ``CLI(...)``
+    tools execute the guest's copy of the executable. Install those programs
+    and their dependencies through ``provisioning=``. ``host_tools=`` is an
+    explicit opt-out that names tools to keep in the host process and outside
+    ``timeout=``; use it only when a callable cannot cross at all.
+
     ``network=False`` (the default) blocks network access for tool calls:
     provisioning still uses the microVM's default network, then the worker
     starts in a private network namespace with only loopback. ``network=True``
@@ -166,6 +175,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         sandbox_options: Mapping[str, Any] | None = None,
         mode: Literal["search", "code"] | None = None,
         name_prefix: str = "",
+        host_tools: Sequence[str] = (),
     ) -> None:
         if provisioning is not None and not isinstance(provisioning, Provisioning):
             raise TypeError("provisioning= must be a Provisioning instance")
@@ -366,8 +376,15 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             for prefix, family in _FAMILY_MODULES:
                 if module.startswith(prefix):
                     self._families.add(family)
+            self._extras.update(_sandbox_extras(entry.tool))
+        self._host_tools = frozenset(_strings(host_tools))
+        unknown = self._host_tools - {entry.name for entry in entries}
+        if unknown:
+            raise ValueError(
+                "host_tools= names unknown tools: " + ", ".join(sorted(unknown))
+            )
         self._originals = {entry.name: entry.tool.func for entry in entries}
-        proxied = [_proxied(entry.tool, entry.name, self._invoke) for entry in entries]
+        proxied = [_proxied(entry.tool, entry.name, self._call) for entry in entries]
         super().__init__(proxied, mode=mode, name_prefix="")
         self._sources.extend(sources)
         self.name_prefix = name_prefix
@@ -393,6 +410,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     def sandbox(self) -> Any:
         """The live microsandbox handle, or ``None`` before the first call."""
         return self._handle
+
+    @property
+    def host_tools(self) -> frozenset[str]:
+        """Names of tools that execute in the host process, not the guest."""
+        return self._host_tools
 
     async def ensure_sandbox(self) -> Any:
         """Return the live handle, creating an image-backed sandbox if needed.
@@ -550,6 +572,15 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         await self.aclose()
 
     # -- call path ---------------------------------------------------------
+
+    async def _call(self, func: Any, kwargs: dict[str, Any], name: str) -> Any:
+        """Run a tool in the guest, or in the host process when it cannot cross."""
+        if name in self._host_tools:
+            value = func(**kwargs)
+            if inspect.isawaitable(value):
+                value = await value
+            return value
+        return await self._invoke(func, kwargs, name)
 
     def _rewrite(self, value: str) -> str:
         if self._host is None or not value.startswith(("/", "~")):

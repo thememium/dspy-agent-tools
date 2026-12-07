@@ -131,8 +131,13 @@ class WorkerMixin:
         ``BrowserSession`` captured by several tool closures. Registering each
         tool separately would give every call its own session.
         """
-        entries = list(self._originals.items())
+        entries = [
+            (name, func)
+            for name, func in self._originals.items()
+            if name not in self._host_tools
+        ]
         if not entries:
+            self._sent_tools = set()
             return
         try:
             import cloudpickle
