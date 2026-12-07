@@ -267,9 +267,9 @@ object to skip the automatic family packages while keeping explicit
 
 ## What gets mounted
 
-`path` is the host folder used as the workspace. It is bind-mounted at
-`workspace` (default `/workspace`) and every tool call runs with that working
-directory.
+`path` is the host folder used as the workspace. It is bind-mounted at the
+`workspace=` path (default `/workspace`) and every tool call runs with that
+working directory.
 
 `mounts` adds more host folders:
 
@@ -309,7 +309,8 @@ Tool calls run in a persistent guest worker, not a fresh Python process per
 call. Stateful tools therefore keep their state between calls: a `Browser`
 session opens Chrome once and reuses the same tabs, cookies, and page across
 `browser_open`, `browser`, and `browser_snapshot`. The worker is created after
-provisioning and stops with the sandbox.
+provisioning and stops with the sandbox. `Sandbox(timeout=...)` caps each call;
+an overrun raises `SandboxError`.
 
 ## Supplying a sandbox
 

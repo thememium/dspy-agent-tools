@@ -558,65 +558,23 @@ catalog = Toolbox(
 )
 ```
 
-The host keeps each tool's schema; the call is pickled into the guest with
-`cloudpickle` and executed by the guest's Python interpreter.
-`Provisioning(python="auto")` selects a guest interpreter matching the host's
-major/minor version and raises `SandboxError` on a mismatch
-(`allow_python_mismatch=True` overrides it). The default image is derived from
-the host version (`mirror.gcr.io/library/python:{major}.{minor}-slim`).
+Tool calls run inside a microVM. The host keeps each tool's schema; the call
+is pickled into the guest with `cloudpickle` and executed by the guest's Python.
+The first call provisions the guest — an interpreter matching the host, the
+`dspy_agent_tools` source, dependencies pinned to the host versions, and
+family-specific system packages — so any image with a compatible Python works.
+`Build.default()` builds a cached image that skips that first-run install.
 
-On the first call the wrapper runs `setup` commands, then uploads
-`cloudpickle` and the host's `dspy_agent_tools` source, and pip-installs the
-package's core requirements pinned to the host versions plus extras inferred
-from the wrapped tools. `packages` adds more pip requirements;
-`system_packages` adds distro packages. Bash tools install shell/ripgrep
-dependencies, and browser tools install Chromium, ffmpeg, fonts, and a
-`/usr/bin/google-chrome` link (with a Playwright fallback). Tool calls run with
-`DSPY_AGENT_TOOLS_SANDBOX=1`, so Chrome adds `--no-sandbox` inside the microVM.
-`install_package=False` / `install_dependencies=False` /
-`install_system_dependencies=False` in `Provisioning` disable the automatic
-parts. Any image with a compatible Python works — `setup` runs first, so it
-can install Python or system tools.
+Tool calls are network-isolated by default; `network=True` or a policy opts in
+for tools such as `web_search` and the browser. `secrets=` passes credentials
+as placeholders that microsandbox substitutes at the network boundary. `path`
+is mounted at `/workspace` (the `workspace=` option) and is the working
+directory. Owned VMs are lazy and ephemeral; `ephemeral=False` with `name=`
+preserves state, `keep_alive=True` leaves the VM running, and
+`await tools.ensure_sandbox()` exposes the full microsandbox SDK.
 
-`Build.default()` preinstalls the host Python version, the bash/search system
-packages, and the host-pinned core dependencies from the packaged
-`DEFAULT_DOCKERFILE`. First use builds and caches the image; later ephemeral
-runs skip `apt` and `pip`. Optional extras still provision on first use unless
-you bake them into a custom image.
-
-Tool calls are network-isolated by default (`network=False`). Provisioning
-still has the microVM's network so dependencies can install; the worker then
-runs with only loopback. Pass `network=True` to let tools such as `web_search`
-and the browser reach the public internet, or pass a `microsandbox.Network`,
-a network mapping (`dns`, `tls`, `proxy`, `intercept_tls`, policy fields,
-profiles), or a profile list for finer control. `network` is a top-level
-option; `sandbox_options` rejects it.
-
-`secrets=[Secret(...), ...]` gives the guest placeholders for credentials that
-microsandbox substitutes at the network boundary. `Secret(env="GITHUB_TOKEN",
-allow=["api.github.com"])` reads the host variable on the first call; pass
-`value=` to inline it. Mappings with the same fields (and `env_var`,
-`allowed_hosts`, `passthrough` aliases) and native
-`microsandbox.Secret.env(...)` entries work too. `secret_violation_action=`
-sets the sandbox-wide default and a per-secret `violation_action=` overrides
-it. Tool calls are still network-isolated, so the allowed hosts must also be
-reachable through `network=`. `secrets` and `secret_violation_action` are
-top-level options; `sandbox_options` and live `sandbox=` handles reject them.
-See [docs/sandbox.md](docs/sandbox.md).
-
-`path` is mounted at `/workspace` (configurable with `workspace=`) and used as
-the working directory. Absolute string arguments under `path` are rewritten to
-guest paths. An image reference is created lazily with `ephemeral=True` and
-`workdir=workspace` defaults and destroyed by `aclose()`/`close()`.
-`ephemeral=False` stops the VM and keeps its state for restart, while
-`keep_alive=True` leaves it running and detached. Pass a stable `name=`; a
-later `Sandbox` with the same name and `ephemeral=False` starts and reuses the
-preserved VM. Use `sandbox_options={"replace": True}` to discard that state,
-or pass a restored handle through `sandbox=` for `keep_alive` VMs. A live
-handle is caller-owned.
-`await tools.ensure_sandbox()` returns the live `microsandbox.Sandbox` for
-execution, filesystem, SSH, snapshots, services, networking, and the rest of
-the SDK. See [docs/sandbox.md](docs/sandbox.md).
+See [docs/sandbox.md](docs/sandbox.md) for provisioning order, network
+policies, secrets, mounts, lifecycle, registries, Dockerfiles, and errors.
 
 ### Batching
 
