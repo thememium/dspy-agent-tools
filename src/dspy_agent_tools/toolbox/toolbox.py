@@ -132,11 +132,16 @@ class Toolbox(list):
         *,
         mode: Literal["search", "code"] | None = None,
         name_prefix: str = "",
+        **sandbox_options: Any,
     ) -> None:
         if mode is not None and mode not in _TOOLBOX_MODES:
             raise ValueError(
                 f"Unknown mode {mode!r}: expected 'search', 'code', or None"
             )
+        if sandbox_options:
+            from ..sandbox import Sandbox
+
+            tools = Sandbox(tools, **sandbox_options)
         Tool = load_tool(
             "dspy_agent_tools.Toolbox requires DSPy. "
             "Install it with: uv add 'dspy-agent-tools[mcp]'"

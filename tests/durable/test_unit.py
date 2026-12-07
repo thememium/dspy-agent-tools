@@ -285,6 +285,7 @@ def test_runtime_helpers(monkeypatch):
 
 
 def test_runtime_adopts_existing_dbos():
+    Durable.launch()
     live = runtime_module._live_instance()
     assert live is not None
     live_config = live._config
@@ -358,6 +359,22 @@ def test_runtime_manage_runtime_false_requires_launched(monkeypatch):
     )
     needed.ensure_launched()
     assert needed.adopted is True
+
+
+def test_runtime_adopt_rejects_database_url_mismatch(monkeypatch):
+    fake_live = SimpleNamespace(
+        _config={"name": "host", "system_database_url": "sqlite:///host.sqlite"},
+        _launched=True,
+    )
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: fake_live)
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(
+            manage_runtime=False,
+            database_url="sqlite:///other.sqlite",
+        )
+    )
+    with pytest.raises(DurableError, match="already configured"):
+        rt.ensure_launched()
 
 
 def test_runtime_adopts_unlaunched_instance(monkeypatch):

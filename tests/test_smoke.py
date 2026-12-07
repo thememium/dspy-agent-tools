@@ -10,8 +10,11 @@ local checkout. Also runnable standalone or via pytest.
 
 import importlib.metadata
 import sys
+from pathlib import Path
 
 import dspy_agent_tools
+
+DATA_EXPORTS = {"DEFAULT_DOCKERFILE"}
 
 EXPECTED_EXPORTS = {
     "ApprovalRequest",
@@ -25,7 +28,9 @@ EXPECTED_EXPORTS = {
     "Browser",
     "BrowserSession",
     "BrowserTools",
+    "Build",
     "CLI",
+    "DEFAULT_DOCKERFILE",
     "CLITools",
     "Command",
     "CloudpickleSerializer",
@@ -65,9 +70,13 @@ EXPECTED_EXPORTS = {
     "delete_file",
     "edit_file",
     "Patch",
+    "Provisioning",
     "QuestionRequest",
+    "Registry",
     "Run",
+    "Sandbox",
     "Schedule",
+    "Secret",
     "read_file",
     "web_news",
     "web_search",
@@ -76,10 +85,14 @@ EXPECTED_EXPORTS = {
 
 
 def test_public_api_imports():
-    """Top-level import pulls in every tool module; exports are callable."""
+    """Top-level import pulls in every tool module; exports are usable."""
     assert set(dspy_agent_tools.__all__) == EXPECTED_EXPORTS
     for name in EXPECTED_EXPORTS:
-        assert callable(getattr(dspy_agent_tools, name)), name
+        value = getattr(dspy_agent_tools, name)
+        if name in DATA_EXPORTS:
+            assert Path(value).is_file(), name
+        else:
+            assert callable(value), name
 
 
 def test_distribution_metadata():

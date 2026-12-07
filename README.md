@@ -52,6 +52,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Patch** — add tools to a built agent and inject one guidance section per tool family. See [docs/patch.md](docs/patch.md).
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
 - **Toolbox** — mix MCP servers, tools, and functions; optional progressive discovery.
+- **Sandbox** (optional) — run a tool catalog inside a microsandbox microVM, with bind mounts and a workspace. See [docs/sandbox.md](docs/sandbox.md).
 - **Durable** (optional) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
 
 Tools are just Python functions, exactly as
@@ -62,8 +63,9 @@ that purpose — each one tells the model WHAT the tool does, WHEN to use it
 instead of a sibling tool, and HOW to pass arguments.
 
 Requires **Python 3.13+**; run agents with **DSPy 3.1+**. The `[browser]` extra
-installs DSPy; `[mcp]` requires **DSPy 3.4.1+** for its MCP result conversion API.
-`[all]` installs every optional bridge at once.
+installs DSPy; `[mcp]` requires **DSPy 3.4.1+** for its MCP result conversion API;
+`[sandbox]` adds `microsandbox` and `cloudpickle`. `[all]` installs every
+optional bridge at once.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -524,6 +526,60 @@ ownership, duplicate-name checks, and `name_prefix` handling.
 - `Toolbox` owns its sources: `catalog.close()` or `with` stops every MCP
   server; `catalog + [other_tool]` keeps that ownership.
 - `MCP` always returns the eager list; pass it to `Toolbox` for discovery.
+
+### Sandbox (`dspy_agent_tools.sandbox`)
+
+| Tool | Use it for |
+| --- | --- |
+| **`Sandbox`** | Wrap a tool catalog so every call runs inside a microsandbox microVM. Takes `image=` (OCI reference, path, or `ImageSource`), `dockerfile=`/`build=` to build locally, `sandbox=` for a live handle, `path=`/`mounts=` for host folders, `provisioning=` for guest Python/packages/setup, `registry=` for private registries, `secrets=` for credential substitution, plus `network=`, `ephemeral=`, `keep_alive=`, `timeout=`, `host_tools=`, and `sandbox_options=`. |
+| **`Build`** | Local Docker build: `Build(dockerfile, context=None, args={}, target=None, platform=None, tag=None, no_cache=False)`. `Build.default()` builds the packaged image recipe for the current host; `DEFAULT_DOCKERFILE` is that recipe. The image tag is content-derived unless supplied. |
+| **`Provisioning`** | Guest environment: `Provisioning(python="auto", allow_python_mismatch=False, packages=(), system_packages=(), extras=(), setup=(), install_package=True, install_dependencies=True, install_system_dependencies=True, timeout=600)`. |
+| **`Registry`** | Pull credentials and TLS: `Registry(auth=None, insecure=False, ca_certs=())`. `auth=None` reads Docker's config and credential helpers. |
+| **`Secret`** | One guest credential: `Secret(env, value=None, allow=(), allow_placeholder_for=(), placeholder=None, require_tls_identity=True, violation_action=None, substitution=None)`. `value=None` reads the host variable of the same name on the first call. |
+| **`Mount`** | One bind mount: `Mount(host, guest=None, readonly=False)`. A missing guest path defaults to `/workspace/<folder name>`. |
+
+```python
+from dspy_agent_tools import Provisioning, Sandbox
+
+tools = Sandbox(
+    [bash_exec, read_file, write_file],
+    image="python:3.13",
+    path="./project",
+    mounts=["./data"],
+    provisioning=Provisioning(packages=["pandas"]),
+)
+
+# Or let Toolbox add discovery over the same sandboxed tools.
+catalog = Toolbox(
+    [bash_exec, read_file],
+    image="python:3.13",
+    path="./project",
+    mode="search",
+)
+```
+
+Tool calls run inside a microVM. The host keeps each tool's schema; the call
+is pickled into the guest with `cloudpickle` and executed by the guest's Python.
+The first call provisions the guest — an interpreter matching the host, the
+`dspy_agent_tools` source, dependencies pinned to the host versions, and
+family-specific system packages — so any image with a compatible Python works.
+`Build.default()` builds a cached image that skips that first-run install.
+
+`MCP(...)` tools re-open their session inside the guest, so the server and
+the calls run in the VM; install the server runtime in the image, and allow
+the endpoint with `network=` for remote servers. `CLI(...)` tools execute the
+guest's copy of the executable. `host_tools=` is an explicit opt-out for a
+tool that cannot cross at all.
+Tool calls are network-isolated by default; `network=True` or a policy opts in
+for tools such as `web_search` and the browser. `secrets=` passes credentials
+as placeholders that microsandbox substitutes at the network boundary. `path`
+is mounted at `/workspace` (the `workspace=` option) and is the working
+directory. Owned VMs are lazy and ephemeral; `ephemeral=False` with `name=`
+preserves state, `keep_alive=True` leaves the VM running, and
+`await tools.ensure_sandbox()` exposes the full microsandbox SDK.
+
+See [docs/sandbox.md](docs/sandbox.md) for provisioning order, network
+policies, secrets, mounts, lifecycle, registries, Dockerfiles, and errors.
 
 ### Batching
 

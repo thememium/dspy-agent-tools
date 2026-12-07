@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import ClassVar
 
+import cloudpickle
 import dspy
 import pytest
 from dspy.utils.dummies import DummyLM
@@ -15,6 +16,7 @@ from mcp.types import Tool as MCPTool
 from dspy_agent_tools import MCP, MCPTools
 from dspy_agent_tools.mcp.retry import _HTTPFailures
 from dspy_agent_tools.mcp.tools import _http_transport, _sse_transport
+from dspy_agent_tools.utils.dspy import _sandbox_extras
 
 from .helpers import start, tools_module
 
@@ -40,6 +42,14 @@ class TestFactory:
     def test_name_prefix(self):
         with start(name_prefix="srv_") as tools:
             assert {tool.name for tool in tools} == {"srv_add", "srv_echo"}
+
+    def test_tools_are_marked_with_the_mcp_extra(self, tools):
+        assert all(_sandbox_extras(tool) == ("mcp",) for tool in tools)
+
+    def test_tools_survive_pickling_into_a_sandbox(self, tools):
+        func = cloudpickle.loads(cloudpickle.dumps(tools[0].func))
+
+        assert asyncio.run(func(a=2, b=3)) == "5"
 
 
 class TestToolCalls:
@@ -441,3 +451,28 @@ class TestPaginatedDiscovery:
         with pytest.raises(TimeoutError, match="tool listing exceeded"):
             MCP(command="unused", startup_timeout=1)
         assert made[0].closed
+
+
+class TestSandboxTransport:
+    def test_http_and_sse_transports_are_serializable(self):
+        http = _http_transport(
+            "https://example.com/mcp",
+            headers={"Authorization": "Bearer token"},
+            timeout=30.0,
+            sse_read_timeout=300.0,
+            auth=None,
+            http_client_factory=None,
+            terminate_on_close=True,
+            failures=_HTTPFailures(),
+        )
+        sse = _sse_transport(
+            "https://example.com/sse",
+            headers={"Authorization": "Bearer token"},
+            timeout=5.0,
+            sse_read_timeout=300.0,
+            auth=None,
+            httpx_client_factory=None,
+        )
+
+        assert callable(cloudpickle.loads(cloudpickle.dumps(http)))
+        assert callable(cloudpickle.loads(cloudpickle.dumps(sse)))

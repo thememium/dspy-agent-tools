@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, Self, cast
 
 from ..toolbox.catalog import CatalogEntry
+from ..utils.dspy import _mark_sandbox_extras
 from .adapter import (
     _accepted_kwargs,
     _as_sync_capable,
@@ -171,6 +172,7 @@ def _build_tools(
             if _read_only(advertised):
                 func = _retrying(func, timeout=retry_timeout)
             tool = _as_sync_capable(tool, signature, func=func, renames=renames)
+            _mark_sandbox_extras(tool.func, "mcp")
             if recover is not None:
                 vars(tool.func)["__durable_recover__"] = recover
             if name_prefix:

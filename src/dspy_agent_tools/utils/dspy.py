@@ -25,6 +25,24 @@ def load_tool(message: str) -> type[Tool]:
 
 _SYNC_TOOL_CLASSES: dict[bool, Any] = {}
 
+_SANDBOX_EXTRAS_ATTR = "__dspy_agent_tools_sandbox_extras__"
+
+
+def _mark_sandbox_extras(func: Any, *extras: str) -> Any:
+    """Record package extras a sandbox guest needs to import ``func``."""
+    current = tuple(getattr(func, _SANDBOX_EXTRAS_ATTR, ()))
+    try:
+        setattr(func, _SANDBOX_EXTRAS_ATTR, tuple(dict.fromkeys((*current, *extras))))
+    except (AttributeError, TypeError):  # pragma: no cover - builtins
+        pass
+    return func
+
+
+def _sandbox_extras(value: Any) -> tuple[str, ...]:
+    """Extras recorded on a ``dspy.Tool`` or raw callable."""
+    func = getattr(value, "func", value)
+    return tuple(getattr(func, _SANDBOX_EXTRAS_ATTR, ()))
+
 
 def sync_tool_class(*, drop_nulls: bool = False) -> type[Tool]:
     """Build once a ``Tool`` whose sync path converts async results.
