@@ -1,6 +1,9 @@
 """Tests for the discovery tool facade and code-mode tools."""
 
+import cloudpickle
+
 from dspy_agent_tools import Toolbox
+from dspy_agent_tools.utils.dspy import _sandbox_extras
 
 from .helpers import by_name, make
 
@@ -38,3 +41,9 @@ class TestCodeMode:
             "list": "List pull requests",
             "view": "View a pull request",
         }
+
+
+def test_facade_tools_cross_into_a_sandbox(tmp_path):
+    for tool in make(tmp_path, include_search=True):
+        assert _sandbox_extras(tool) == ()
+        assert cloudpickle.loads(cloudpickle.dumps(tool.func))

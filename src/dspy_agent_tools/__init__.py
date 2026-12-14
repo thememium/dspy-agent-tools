@@ -67,12 +67,21 @@ from .policy import (
     PolicySession,
     PolicySessionError,
 )
+from .sandbox import (
+    DEFAULT_DOCKERFILE,
+    Build,
+    Provisioning,
+    Registry,
+    Sandbox,
+    Secret,
+)
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
 from .toolbox import Toolbox
 
 __all__ = [
     "CLI",
+    "DEFAULT_DOCKERFILE",
     "MCP",
     "ApprovalRequest",
     "Argument",
@@ -81,6 +90,7 @@ __all__ = [
     "Browser",
     "BrowserSession",
     "BrowserTools",
+    "Build",
     "CLITools",
     "CloudpickleSerializer",
     "Command",
@@ -108,9 +118,13 @@ __all__ = [
     "PolicyScope",
     "PolicySession",
     "PolicySessionError",
+    "Provisioning",
     "QuestionRequest",
+    "Registry",
     "Run",
+    "Sandbox",
     "Schedule",
+    "Secret",
     "Skill",
     "SkillTools",
     "Skills",

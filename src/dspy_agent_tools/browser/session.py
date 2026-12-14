@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -183,6 +184,35 @@ class BrowserSession:
         self.last_recording: dict[str, Any] | None = None
         self._exit_hook_registered = False
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Drop live browser runtime state so sessions can cross a sandbox boundary."""
+        state = dict(self.__dict__)
+        for key in (
+            "_lock",
+            "_browser",
+            "_tab",
+            "_watch",
+            "_watched",
+            "_snapshot_refs",
+            "_recorder",
+            "last_recording",
+            "_exit_hook_registered",
+        ):
+            state.pop(key, None)
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.RLock()
+        self._browser = None
+        self._tab = None
+        self._watch = watch._PageWatch()
+        self._watched = set()
+        self._snapshot_refs = {}
+        self._recorder = None
+        self.last_recording = None
+        self._exit_hook_registered = False
+
     def _check_url(self, url: str) -> str:
         scheme = urlsplit(url).scheme.lower()
         if scheme not in self.allowed_schemes:
@@ -204,6 +234,11 @@ class BrowserSession:
         )
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--disable-gpu")
+        if os.environ.get("DSPY_AGENT_TOOLS_SANDBOX") == "1":
+            # microVM guests run as root and often lack user namespaces; the
+            # VM boundary is the isolation boundary here.
+            options.add_argument("--no-sandbox")
+            options.add_argument("--disable-setuid-sandbox")
         options.add_argument("--hide-scrollbars")
         if self.user_data_dir is not None:
             # pydoll only adds a temporary --user-data-dir when none is set,

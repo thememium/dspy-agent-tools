@@ -1120,6 +1120,8 @@ def test_async_enqueue_for_agents_and_workers():
 
 
 def test_durable_step_inside_foreign_workflow():
+    Durable.launch()
+
     @Durable.step(name=unique_name("foreign-step"))
     def double(value: int) -> int:
         """Double a value."""

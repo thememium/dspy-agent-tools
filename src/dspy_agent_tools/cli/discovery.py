@@ -7,6 +7,7 @@ import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import runner
 from .help import _clean, _Flag, _is_man_page, _parse_help
@@ -84,6 +85,14 @@ class _Discovery:
         self._lock = threading.RLock()
         self.root = _Node("", ())
         self._nodes: dict[tuple[str, ...], _Node] = {(): self.root}
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Drop the lock so discovery tools can cross a sandbox boundary."""
+        return {key: value for key, value in self.__dict__.items() if key != "_lock"}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.RLock()
 
     def refresh(self) -> None:
         """Drop every cached help page and start from the root again."""

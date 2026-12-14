@@ -1,24 +1,17 @@
-"""Test-run environment isolation."""
+"""Suite-wide isolation from host process instrumentation.
+
+Coding-agent harnesses and other launchers may export ``NODE_OPTIONS`` with a
+``--require`` preload. Deno honors ``NODE_OPTIONS`` too, but runs the preload
+inside its permission sandbox, where the hook's environment access aborts
+Deno's health check before dspy's RLM interpreter can start. No test depends on
+the host's Node instrumentation, so tests run without it.
+"""
 
 from __future__ import annotations
-
-import os
-from collections.abc import Generator
 
 import pytest
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _sanitize_node_options() -> Generator[None]:
-    """Drop ambient Node preloads before DSPy starts Deno.
-
-    ``dspy.RLM`` runs code in Deno. Deno inherits ``NODE_OPTIONS`` from the
-    test process and refuses env access from an inherited preload hook, which
-    fails the interpreter health check. Host tooling (editors, agent
-    harnesses) sets that variable for its own Node processes; tests must not
-    depend on it.
-    """
-    original = os.environ.pop("NODE_OPTIONS", None)
-    yield
-    if original is not None:
-        os.environ["NODE_OPTIONS"] = original
+@pytest.fixture(autouse=True)
+def _strip_node_preload_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)

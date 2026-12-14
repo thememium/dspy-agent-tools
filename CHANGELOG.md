@@ -1,16 +1,36 @@
 # Changelog
 
-## v0.1.19 (2026-11-28)
+## v0.1.21 (2026-12-07)
 
-[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.18...v0.1.19)
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.20...v0.1.21)
 
 ### 🚀 Enhancements
 
-- **durable**: add tool and agent wrapper (#20) ([d32631d](https://github.com/thememium/dspy-agent-tools/commit/d32631d04c4b9f30ee831e84058e28eaa35fd074))
+- **sandbox**: add sandbox wrapper and toolbox integration (#21) ([f7ef752](https://github.com/thememium/dspy-agent-tools/commit/f7ef7521578375ebabca8efd704c6b3e3d34f544))
 
-### 🩹 Fixes
+### Contributors
 
-- file edit line number (#19) ([1901b40](https://github.com/thememium/dspy-agent-tools/commit/1901b403a05b1d2f1272aa0f5472e052e732ee6b))
+- Edward Boswell <thememium@gmail.com>
+
+## v0.1.20 (2026-12-06)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.19...v0.1.20)
+
+### 🏡 Chore
+
+- **files**: add tree‑sitter dependency and compatibility layer ([074ab9f](https://github.com/thememium/dspy-agent-tools/commit/074ab9f875fa0bb82f414bbb050d95b2edc392d5))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
+## v0.1.19 (2026-12-06)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.18...v0.1.19)
+
+### 🏡 Chore
+
+- **files**: add tree‑sitter dependency and compatibility layer ([074ab9f](https://github.com/thememium/dspy-agent-tools/commit/074ab9f875fa0bb82f414bbb050d95b2edc392d5))
 
 ### Contributors
 
@@ -44,6 +64,13 @@
   session is reused, including its backend state. `open_session`/`close_session`
   (and `PolicySession.release`) support session reuse without a `with` block.
 
+- **sandbox**: run MCP and CLI tools inside the guest. An `MCP(...)` tool
+- **sandbox**: add `Build.default()` and the packaged `DEFAULT_DOCKERFILE` so
+- **sandbox**: reuse a named `ephemeral=False` sandbox by starting it again
+- **sandbox**: add `secrets=` and `Secret(...)` for microsandbox credential
+- **sandbox**: add `keep_alive=True` to leave an owned microVM running when the
+- **sandbox**: group advanced options into `Build`, `Provisioning`, and
+- **sandbox**: add a top-level `network` option. Tool calls are blocked from
 - **durable**: add a DBOS-backed `Durable` layer for agents, tools, and
 - **durable**: adopt an existing process-wide DBOS runtime instead of
 - **durable**: make `schedule()` idempotent across restarts with

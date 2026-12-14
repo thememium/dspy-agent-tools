@@ -3,8 +3,7 @@
 import difflib
 import textwrap
 
-from tree_sitter_language_pack import get_parser
-
+from ._tree_sitter import get_parser
 from .io import _checked, _hash, _unnumber
 
 

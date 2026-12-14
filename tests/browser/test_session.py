@@ -282,3 +282,55 @@ def test_fingerprint_is_applied_to_each_new_tab(fake_chrome):
         assert fake_chrome.instances[0].tab.fingerprints == [{"locale": "en-US"}]
     finally:
         session.close()
+
+
+def test_sandbox_env_disables_chrome_sandbox(session, fake_chrome, monkeypatch):
+    monkeypatch.setenv("DSPY_AGENT_TOOLS_SANDBOX", "1")
+    session.browser("navigate", value="https://example.com")
+    arguments = fake_chrome.instances[0].options.arguments
+    assert "--no-sandbox" in arguments
+    assert "--disable-setuid-sandbox" in arguments
+
+
+def test_browser_tools_are_picklable():
+    import cloudpickle
+
+    from dspy_agent_tools import Browser
+
+    tools = Browser()
+    try:
+        assert cloudpickle.dumps([tool.func for tool in tools])
+    finally:
+        tools.close()
+
+
+def test_session_pickle_round_trip_resets_runtime_state(fake_chrome):
+    import pickle
+
+    session = BrowserSession(headless=False, timeout=7)
+    try:
+        session.browser("navigate", value="https://example.com")
+        session._watched.add("https://example.com")
+        session._snapshot_refs["1"] = {"ref-1"}
+        session.last_recording = {"status": "ok"}
+        assert session._exit_hook_registered is True
+
+        restored = pickle.loads(pickle.dumps(session))
+
+        assert restored.headless is False
+        assert restored.timeout == 7
+        assert restored._browser is None
+        assert restored._tab is None
+        assert restored._watched == set()
+        assert restored._snapshot_refs == {}
+        assert restored.last_recording is None
+        assert restored._exit_hook_registered is False
+        assert isinstance(restored._lock, type(threading.RLock()))
+        assert isinstance(restored._watch, browser_session.watch._PageWatch)
+
+        result = restored.browser("navigate", value="https://restored.example")
+        assert result["status"] == "ok"
+        assert len(fake_chrome.instances) == 2
+        BrowserSession.close(restored)
+    finally:
+        session.close()
