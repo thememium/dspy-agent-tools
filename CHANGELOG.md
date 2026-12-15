@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.1.22 (2026-12-15)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.21...v0.1.22)
+
+### 🩹 Fixes
+
+- **_pydoll.py**: provide missing TargetCrashed exception for pydoll 3.0.0 ([67ba319](https://github.com/thememium/dspy-agent-tools/commit/67ba3196cd83f2ebf4862ccbc8a49280e0671f2d))
+
+### 💅 Refactors
+
+- **dspy-agent-tools**: add nosec comments to suppress false positives ([9b67e45](https://github.com/thememium/dspy-agent-tools/commit/9b67e458054a6fc2bd4dd73b23ac581bc22b6bfa))
+
+### 🏡 Chore
+
+- **pyproject.toml**: exclude tests from bandit security checks ([7495ebc](https://github.com/thememium/dspy-agent-tools/commit/7495ebca8d87dede1245fb333995d1c3c0df4d4e))
+- **deps**: pin pydoll-python to 3.0.0 for compatibility ([a0297ef](https://github.com/thememium/dspy-agent-tools/commit/a0297efcb5a9ba9bc65c189f054647e5895c0369))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.21 (2026-12-07)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.20...v0.1.21)
