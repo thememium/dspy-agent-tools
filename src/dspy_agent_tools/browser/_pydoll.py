@@ -47,18 +47,22 @@ _IMPORT_HINT = (
 _loaded = False
 
 
+class _MissingTargetCrashed(Exception):
+    """Stand-in for pydoll 3.0.0, which has no TargetCrashed exception."""
+
+
 def require() -> None:
     """Import pydoll on first use so the package works without the extra."""
     global _loaded
     if _loaded:
         return
     try:
+        from pydoll import exceptions as _exceptions
         from pydoll.commands import BrowserCommands as _BrowserCommands
         from pydoll.commands import PageCommands as _PageCommands
         from pydoll.constants import ScrollPosition as _ScrollPosition
         from pydoll.exceptions import BrowserException as _BrowserException
         from pydoll.exceptions import ConnectionException as _ConnectionException
-        from pydoll.exceptions import TargetCrashed as _TargetCrashed
         from pydoll.exceptions import TimeoutException as _TimeoutException
         from pydoll.protocol.network.events import NetworkEvent as _NetworkEvent
         from pydoll.protocol.page.types import ScreencastFormat as _ScreencastFormat
@@ -77,7 +81,7 @@ def require() -> None:
         "ScrollPosition": _ScrollPosition,
         "BrowserException": _BrowserException,
         "ConnectionException": _ConnectionException,
-        "TargetCrashed": _TargetCrashed,
+        "TargetCrashed": getattr(_exceptions, "TargetCrashed", _MissingTargetCrashed),
         "ScreencastFormat": _ScreencastFormat,
         "CallArgument": _CallArgument,
         "Chrome": _Chrome,
