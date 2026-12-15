@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import pickle
+import pickle  # nosec  # sandbox protocol payloads
 from typing import Any
 from uuid import uuid4
 
@@ -161,7 +161,7 @@ class WorkerMixin:
             await _discard(handle, request_path)
             await _discard(handle, response_path)
         try:
-            result = pickle.loads(raw)
+            result = pickle.loads(raw)  # nosec  # trusted worker protocol
         except Exception as exc:  # noqa: BLE001 - retry lazily on first call
             logger.debug("Could not read the registration response: %s", exc)
             return
@@ -260,7 +260,7 @@ class WorkerMixin:
             raise SandboxError(f"{name} failed in the sandbox: {exc}") from exc
 
         try:
-            result = pickle.loads(raw)
+            result = pickle.loads(raw)  # nosec  # trusted worker protocol
         except Exception as exc:
             raise SandboxError(f"{name} returned an unreadable result") from exc
         if not result.get("ok"):

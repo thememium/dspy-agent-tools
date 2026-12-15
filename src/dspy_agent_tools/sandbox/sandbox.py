@@ -321,8 +321,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
         self._name = name
         self._name_supplied = name is not None
         token = uuid4().hex
-        self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{token}.zip"
-        self._package_path = f"/tmp/dspy-agent-tools-package-{token}.zip"
+        self._cloudpickle_path = f"/tmp/dspy-agent-tools-cloudpickle-{token}.zip"  # nosec  # guest tmp
+        self._package_path = f"/tmp/dspy-agent-tools-package-{token}.zip"  # nosec  # guest tmp
         self._guest_paths: list[str] = []
         self._worker_root = ""
         self._worker_job: Any = None

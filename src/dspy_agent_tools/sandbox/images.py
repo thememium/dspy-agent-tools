@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
-import subprocess
+import subprocess  # nosec  # fixed argv, no shell
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -94,7 +94,9 @@ class ImageMixin:
         if self._build_no_cache:
             argv.append("--no-cache")
         argv.append(self._build_context)
-        process = subprocess.run(argv, capture_output=True, text=True, check=False)
+        process = subprocess.run(  # nosec  # fixed argv, no shell
+            argv, capture_output=True, text=True, check=False
+        )
         if process.returncode != 0:
             detail = (process.stderr or process.stdout).strip()[-4000:]
             raise SandboxError(
@@ -102,7 +104,7 @@ class ImageMixin:
             )
 
     def _docker_save(self: Any, docker: str, archive: Path) -> None:
-        process = subprocess.run(
+        process = subprocess.run(  # nosec  # fixed argv, no shell
             [docker, "save", self._build_tag, "-o", str(archive)],
             capture_output=True,
             text=True,

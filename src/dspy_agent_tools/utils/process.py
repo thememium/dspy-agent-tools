@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess
+import subprocess  # nosec  # process management, no shell
 import time
 from pathlib import Path
 from typing import cast

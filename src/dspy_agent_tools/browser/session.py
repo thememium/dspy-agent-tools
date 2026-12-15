@@ -60,11 +60,11 @@ def _page_info(tab: Any) -> dict[str, Any]:
     info: dict[str, Any] = {}
     try:
         info["url"] = tab.current_url()
-    except Exception:  # noqa: BLE001, S110 - page metadata is optional
+    except Exception:  # noqa: BLE001, S110 - metadata optional  # nosec
         pass
     try:
         info["title"] = tab.title()
-    except Exception:  # noqa: BLE001, S110 - page metadata is optional
+    except Exception:  # noqa: BLE001, S110 - metadata optional  # nosec
         pass
     return info
 

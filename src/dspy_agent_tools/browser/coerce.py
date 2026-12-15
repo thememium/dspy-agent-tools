@@ -119,6 +119,6 @@ def _normalize_url(value: str | None) -> str:
         ("about:", "data:", "file:", "mailto:", "chrome:", "view-source:")
     ):
         return url
-    if url.startswith(("localhost", "127.", "0.0.0.0", "[::1]")):
+    if url.startswith(("localhost", "127.", "0.0.0.0", "[::1]")):  # nosec  # hostname check
         return "http://" + url
     return "https://" + url

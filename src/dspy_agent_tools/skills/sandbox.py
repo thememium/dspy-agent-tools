@@ -36,7 +36,7 @@ import logging
 import os
 import shutil
 import signal
-import subprocess
+import subprocess  # nosec  # fixed argv, no shell
 import sys
 import tempfile
 import time
@@ -200,7 +200,7 @@ def bwrap_argv(
         "--proc",
         "/proc",
         "--tmpfs",
-        "/tmp",
+        "/tmp",  # nosec  # bwrap tmpfs target
     ]
     # Re-expose the skill after /tmp is masked, including skills stored there.
     argv += ["--bind" if allow_write else "--ro-bind", str(skill_dir), str(skill_dir)]
@@ -393,7 +393,7 @@ class ScriptSandbox:
             else None
         )
         try:
-            inside_tmp = str(host_tmp) if host_tmp is not None else "/tmp"
+            inside_tmp = str(host_tmp) if host_tmp is not None else "/tmp"  # nosec  # private tmp
             env = self._environment(skill_dir, inside_tmp)
             argv = self._wrap(tail, skill_dir, host_tmp)
             output, exit_code, elapsed, timed_out = self._execute(argv, skill_dir, env)
@@ -421,7 +421,7 @@ class ScriptSandbox:
     ) -> tuple[str, int | None, float, bool]:
         """Run argv in its own process group with a kill-on-timeout deadline."""
         started = time.monotonic()
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # nosec  # fixed argv, no shell
             list(argv),
             cwd=str(cwd),
             env=dict(env),

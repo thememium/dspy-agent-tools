@@ -72,7 +72,7 @@ class ProvisioningMixin:
                 await self._ensure_browser(handle)
             if self._network_isolated:
                 await self._check_network_isolation(handle)
-            self._worker_root = f"/tmp/dspy-agent-tools-worker-{uuid4().hex}"
+            self._worker_root = f"/tmp/dspy-agent-tools-worker-{uuid4().hex}"  # nosec  # guest tmp
             await handle.fs.mkdir(self._worker_root)
             env = {"DSPY_AGENT_TOOLS_SANDBOX": "1"}
             if self._network_isolated:

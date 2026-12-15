@@ -40,7 +40,7 @@ def _tab_text(tab: Any) -> str:
     for name in ("current_url", "title"):
         try:
             parts.append(str(getattr(tab, name)()))
-        except Exception:  # noqa: BLE001, S112 - a tab may have gone away
+        except Exception:  # noqa: BLE001, S112 - tab may be gone  # nosec
             continue
     return " ".join(parts).lower()
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
-import subprocess
+import subprocess  # nosec  # fixed credential helper argv
 from pathlib import Path
 
 
@@ -34,7 +34,7 @@ def _docker_registry_auth(reference: str) -> tuple[str, str] | None:
     if helper:
         server = "https://index.docker.io/v1/" if host == "docker.io" else host
         try:
-            process = subprocess.run(
+            process = subprocess.run(  # nosec  # fixed argv, no shell
                 [f"docker-credential-{helper}", "get"],
                 input=server,
                 capture_output=True,

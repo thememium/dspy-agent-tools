@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import shutil
-import subprocess
+import subprocess  # nosec  # fixed argv, no shell
 import tempfile
 import threading
 import time
@@ -309,7 +309,7 @@ def _finalize_recording(recorder: _VideoRecorder) -> dict[str, Any]:
         durations = _frame_durations(frames, recorder.fps)
         concat = _write_concat(recorder, frames, durations)
         recorder.path.parent.mkdir(parents=True, exist_ok=True)
-        completed = subprocess.run(
+        completed = subprocess.run(  # nosec  # fixed argv, no shell
             _ffmpeg_command(recorder, concat, output),
             capture_output=True,
             text=True,

@@ -13,7 +13,7 @@ because cloudpickle emits the standard pickle protocol.
 from __future__ import annotations
 
 import base64
-import pickle
+import pickle  # nosec  # fallback for internal durable values
 from typing import Any
 
 
@@ -29,7 +29,7 @@ def _loads(data: bytes) -> Any:
     try:
         import cloudpickle
     except ImportError:  # pragma: no cover - DSPy installs cloudpickle
-        return pickle.loads(data)
+        return pickle.loads(data)  # nosec  # internal durable payload
     return cloudpickle.loads(data)
 
 

@@ -140,7 +140,7 @@ def _require_actionable(element: Any, action: str) -> None:
     # ``type`` clicks the field to focus it, so both actions need the point.
     try:
         element.scroll_into_view()
-    except Exception:  # noqa: BLE001, S110 - pydoll scrolls again inside click
+    except Exception:  # noqa: BLE001, S110 - pydoll scrolls on click  # nosec
         pass
     if not _probe_bool(element, "is_on_top") and not _shadow_on_top(element):
         raise errors._ToolError(

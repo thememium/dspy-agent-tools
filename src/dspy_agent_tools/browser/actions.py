@@ -203,7 +203,7 @@ def _settle(tab: Any, timeout: float, *, previous_url: str | None = None) -> boo
     if previous_url is not None:
         try:
             tab.wait_for_url(lambda url: url != previous_url, timeout=budget)
-        except Exception:  # noqa: BLE001, S110 - the action already succeeded
+        except Exception:  # noqa: BLE001, S110 - action succeeded  # nosec
             pass
         remaining = max(0.1, deadline - time.monotonic())
     try:

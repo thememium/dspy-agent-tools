@@ -230,9 +230,9 @@ class _Connection:
                 self._serve_future.cancel()
                 try:
                     self._serve_future.result(timeout=_CLOSE_TIMEOUT)
-                except Exception:  # noqa: BLE001, S110 - shutdown is best-effort
+                except Exception:  # noqa: BLE001, S110 - best-effort  # nosec
                     pass
-            except Exception:  # noqa: BLE001, S110 - shutdown is best-effort
+            except Exception:  # noqa: BLE001, S110 - best-effort  # nosec
                 pass  # startup errors already surfaced
 
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -276,7 +276,7 @@ class _Connection:
     def __del__(self) -> None:
         try:
             self.close()
-        except Exception:  # noqa: BLE001, S110 - interpreter shutdown, best-effort
+        except Exception:  # noqa: BLE001, S110 - best-effort  # nosec
             pass
 
 
