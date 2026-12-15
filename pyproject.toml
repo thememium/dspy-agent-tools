@@ -28,7 +28,9 @@ dependencies = [
 dspy-durable = "dspy_agent_tools.durable.cli:main"
 
 [project.optional-dependencies]
-browser = ["dspy>=3.1", "pydoll-python>=3.0.1"]
+# pydoll 3.0.1 caps pydantic below 2.14 for its own type check; 3.0.0 allows
+# newer pydantic, so keep both resolvable and fall back to 3.0.0 when needed.
+browser = ["dspy>=3.1", "pydoll-python>=3.0.0"]
 # Durable execution. dbos brings dspy because agents need it; plain durable
 # functions and tools work with dbos alone.
 dbos = ["cloudpickle>=3.0.0", "dbos>=3.6.0,<3.7", "dspy>=3.4.1"]
@@ -46,7 +48,7 @@ all = [
   "imageio-ffmpeg>=0.8.1",
   "mcp>=2",
   "microsandbox>=0.8.4",
-  "pydoll-python>=3.0.1",
+  "pydoll-python>=3.0.0",
 ]
 
 [build-system]
@@ -65,7 +67,7 @@ dev = [
   "mcp>=2",
   "microsandbox>=0.8.4",
   "poethepoet>=0.49.0",
-  "pydoll-python>=3.0.1",
+  "pydoll-python>=3.0.0",
   "pytest>=9.1.1",
   "pytest-cov>=7.1.0",
   "pytest-xdist[psutil]>=3.8.0",
