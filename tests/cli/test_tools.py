@@ -1,5 +1,7 @@
 """Tests for the discovery tool facade and code-mode tools."""
 
+import asyncio
+
 import cloudpickle
 
 from dspy_agent_tools import Toolbox
@@ -16,6 +18,13 @@ class TestToolboxIntegration:
             "fake_get_command_help",
             "fake_run_command",
         }
+
+    def test_discovery_tools_run_from_event_loop(self, tmp_path):
+        tools = by_name(make(tmp_path))
+
+        result = asyncio.run(tools["fake_run_command"].acall(command="status"))
+
+        assert result.startswith("status ok")
 
 
 class TestCodeMode:

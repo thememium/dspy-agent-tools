@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, cast, get_args
 
 import dspy
@@ -38,6 +39,13 @@ class TestToolSurface:
         tools = Skills(SKILLS, name_prefix="skill_")
 
         assert "skill_list_skills" in by_name(tools)
+
+    def test_tools_run_from_event_loop(self):
+        tools = by_name(Skills(SKILLS))
+
+        result = asyncio.run(tools["list_skills"].acall())
+
+        assert "demo-skill" in result
 
     def test_name_prefix_must_form_identifiers(self):
         with pytest.raises(ValueError, match="valid Python identifiers"):

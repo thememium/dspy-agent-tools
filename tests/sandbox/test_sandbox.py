@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, cast
 
+import dspy
 import pytest
 
 from dspy_agent_tools import Build, Provisioning, Registry, Sandbox, Toolbox
@@ -387,11 +388,49 @@ def test_async_host_tool_is_awaited(tmp_path):
     assert asyncio.run(tools[0].acall(a=2, b=3)) == 5
 
 
+def lazy_echo(value: str) -> Any:
+    """Return an awaitable without being a coroutine function."""
+
+    async def inner() -> str:
+        return f"lazy:{value}"
+
+    return inner()
+
+
+@pytest.mark.asyncio
+async def test_async_host_tool_function_is_awaited(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [dspy.Tool(host_add)],
+        sandbox=handle,
+        path=tmp_path,
+        host_tools=["host_add"],
+    )
+
+    assert await tools[0].acall(a=2, b=3) == 5
+    assert handle.execs == []
+
+
+@pytest.mark.asyncio
+async def test_host_tool_returning_awaitable_is_awaited(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox(
+        [dspy.Tool(lazy_echo)],
+        sandbox=handle,
+        path=tmp_path,
+        host_tools=["lazy_echo"],
+    )
+
+    assert await tools[0].acall(value="x") == "lazy:x"
+    assert handle.execs == []
+
+
 def test_host_tools_runs_named_tools_on_the_host(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([add], sandbox=handle, path=tmp_path, host_tools=["add"])
 
     assert tools[0](a=2, b=3) == 5
+    assert asyncio.run(tools[0].acall(a=2, b=3)) == 5
     assert tools.host_tools == {"add"}
     assert handle.detached == []
     assert handle.execs == []

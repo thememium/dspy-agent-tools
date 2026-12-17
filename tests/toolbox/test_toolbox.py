@@ -40,6 +40,12 @@ class TestSearchMode:
         assert "Add two integers." in tools["get_tool_details"](name="add")
         assert tools["call_tool"](name="add", arguments={"a": 2, "b": 3}) == 5
         assert (
+            asyncio.run(
+                tools["call_tool"].acall(name="add", arguments={"a": 2, "b": 3})
+            )
+            == 5
+        )
+        assert (
             asyncio.run(tools["call_tool"].acall(name="greet", arguments={}))
             == "hello world"
         )
