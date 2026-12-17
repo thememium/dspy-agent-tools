@@ -475,5 +475,5 @@ untrusted pickle data can execute code.
 
 Keep old workflow versions registered until their runs finish. A name or
 version change creates a different workflow identity; test upgrades against
-in-flight runs before deploying. Durable currently supports DBOS 3.6.x because
-the event integration uses DBOS internals.
+in-flight runs before deploying. Durable supports DBOS 3.6.x through 3.8.x
+because the event integration uses DBOS internals.
