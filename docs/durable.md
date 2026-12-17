@@ -131,9 +131,11 @@ Workflow arguments and results are serialized with cloudpickle, so
 
 The public surface is typed for type checkers: `Durable(module)` returns
 `DurableAgent`, `Durable(fn)` and `@Durable.workflow` return
-`DurableFunction`, `Durable.tool(fn)` and `Durable.step(fn)` preserve the
-callable's signature, `Human(fn)` preserves its name/signature, and
-`Worker(...)` returns a `WorkerHandle` with `start`/`enqueue`/`result`.
+`DurableFunction`, `Durable.tool(fn)`, `Durable.step(fn)`, and
+`@Durable.workflow_tool` preserve the callable's signature, `Human(fn)`
+preserves its name/signature, and `Worker(...)` returns a `WorkerHandle` with
+`start`/`enqueue`/`result`. `DurableDSPyModule` is exported when the `[dbos]`
+extra is installed.
 
 ## Workflows and steps
 
@@ -263,11 +265,20 @@ terminal when it is interactive, and raise `HumanInputRequired` otherwise.
 
 ## Durable object workflow tools
 
-DBOS durable objects (DBOS 3.8+) store long-lived state and expose workflow
-methods. A bound `@DBOS.workflow` method can be passed directly to ReAct or
-RLM as a tool. Durable detects it and runs it at workflow level, so the call is
-recorded as a child workflow with its own durable state steps instead of
-failing inside the tool step:
+Ordinary tools remain steps by default: `Durable` wraps each call in
+`DBOS.run_step`, so it gets one checkpointed input/output row inside the agent
+workflow. That is the right shape for bounded operations such as bash, file
+access, HTTP calls, or a single database query.
+
+DBOS durable objects (DBOS 3.8+) are different. An object such as
+`Document.ref("doc-42")` is a long-lived, addressable entity whose state lives
+outside any one run, and its `@DBOS.workflow` methods are themselves durable
+workflows. DBOS does not allow a workflow to start inside a step, so calling a
+durable-object workflow method from inside an ordinary tool fails with an
+`AssertionError` (`# Not in a step`). Durable instead detects a bound
+`@DBOS.workflow` method and runs it in the agent's workflow body; the call is
+recorded as a child workflow (`DBOS.getResult` in the parent) while the object
+workflow's own state reads/writes and other steps are checkpointed separately.
 
 ```python
 from dbos import DBOS, DurableObject
@@ -289,11 +300,37 @@ agent = Durable(
 )
 ```
 
-Reading or writing durable object state from an ordinary tool runs as part of
-that tool's step, not as separate checkpoints. Calling a durable object
-workflow method directly inside an ordinary tool is not legal in DBOS because
-tools execute inside steps. If a tool function wraps such a call, mark it with
-`@Durable.workflow_tool` so it runs in the workflow body:
+The same detection works for `dspy.RLM` and for `dspy.Tool(counter.bump)`
+wrappers, and for the Toolbox dispatcher.
+
+Use a workflow tool when:
+
+- The tool calls a durable-object workflow method, or starts/enqueues another
+  DBOS workflow.
+- The operation belongs to a persistent entity shared across agent runs or
+  callers, e.g. a document, chat session, account, or cart.
+- The operation needs its own workflow identity: status, cancellation,
+  recovery, timeouts, queueing, or Argus visibility independent of the parent
+  agent run. A workflow tool can wait for the child or start it in the
+  background and return its run ID.
+- You need per-entity ordering via a partitioned queue/mailbox, where the
+  object ID is the partition key and `partition_concurrency=1`.
+- The object operation is itself multi-step (state reads/writes plus external
+  work) and benefits from checkpointing each state transition.
+
+Do not turn every tool into a workflow:
+
+- Simple side effects (bash, file read/write, single API/DB call) belong in an
+  ordinary checkpointed tool step; a child workflow adds rows and overhead
+  without adding useful boundaries.
+- Reading or writing durable-object state from an ordinary tool works and runs
+  as part of that tool's step, not as separate checkpoints. Use that for simple
+  state-only operations.
+- Use `Durable.tool(retries=...)` / `Durable.step(retries=...)` when you only
+  need retries for one call.
+
+If a regular Python function wraps a durable-object workflow call, mark it so
+Durable runs it at workflow level instead of inside a step:
 
 ```python
 @Durable.workflow_tool
@@ -301,9 +338,86 @@ def bump() -> int:
     return counter.bump()
 ```
 
-Workflow tools are not wrapped in `DBOS.run_step`; the child workflow is the
-durable unit. Use `Durable.tool` for ordinary functions that need their own
-checkpointed step.
+`Durable.workflow_tool` works as a decorator with or without parentheses and
+accepts plain functions, bound methods, and `dspy.Tool` instances. Workflow
+tools are not wrapped in `DBOS.run_step`; they are not checkpointed as a tool
+step — the child workflow is the durable unit. `Durable.tool` and
+`Durable.tools` leave workflow tools unchanged. Durable-object workflow tools
+require DBOS 3.8+; on DBOS 3.6.x there are no durable objects.
+
+## Durable DSPy modules
+
+`DurableDSPyModule` is a public base class available when the `[dbos]` extra is
+installed (and lazily exported only then):
+
+```python
+from dspy_agent_tools import DurableDSPyModule
+# or: from dspy_agent_tools.durable import DurableDSPyModule
+```
+
+It combines `dbos.DurableObject` with `dspy.Module`, so one addressable object
+is both a durable entity and a DSPy module. Decorate the subclass with
+`@DBOS.durable_object(name)`, build the DSPy program in `__init__` after
+`super().__init__()`, and implement `forward` as a `@DBOS.workflow()` method.
+Put LM/tool work in `@DBOS.step()` methods so each step is checkpointed.
+
+```python
+import dspy
+from dbos import DBOS
+from dspy_agent_tools import DurableDSPyModule, web_search
+
+
+class QuestionAnswer(dspy.Signature):
+    question: str = dspy.InputField()
+    chat_history: dspy.History = dspy.InputField()
+    answer: str = dspy.OutputField()
+
+
+@DBOS.durable_object("QuestionAgent")
+class QuestionAgent(DurableDSPyModule):
+    def __init__(self) -> None:
+        super().__init__()
+        self.program = dspy.ReAct(QuestionAnswer, tools=[web_search])
+
+    @DBOS.workflow()
+    def forward(self, question: str) -> dspy.Prediction:
+        history = self.state.get("history", default=dspy.History(messages=[]))
+        prediction = self.generate_answer(question, history)
+        history.messages.append({"question": question, "answer": prediction.answer})
+        self.state.set("history", history)
+        return prediction
+
+    @DBOS.step()
+    def generate_answer(
+        self, question: str, history: dspy.History
+    ) -> dspy.Prediction:
+        return self.program(question=question, chat_history=history)
+
+
+DBOS(config={"name": "question-agent"})
+DBOS.launch()
+
+agent = QuestionAgent.ref("user-42")
+prediction = agent(question="What changed today?")
+```
+
+- The object ID (`"user-42"`) addresses persistent state across calls and
+  processes; `self.state` is the durable object's key/value store.
+- Calling `agent(question=...)` goes through `dspy.Module.__call__` into the
+  `@DBOS.workflow()` `forward`, so the call is a durable workflow. Methods
+  decorated with `@DBOS.step()` are checkpointed individually; without a step
+  boundary, the surrounding workflow is the durable unit.
+- Importing `DurableDSPyModule` registers a `copyreg` reducer for DSPy
+  `SignatureMeta` classes so DBOS's pickle serializer can checkpoint
+  `Prediction` values whose completions embed dynamically generated signatures.
+  Importable signature classes round-trip by reference; dynamic ones are
+  rebuilt from their fields and instructions.
+- This class is separate from `Durable(module)`: `Durable` wraps a module to
+  automatically checkpoint every predictor and tool call as steps in one run.
+  Use `DurableDSPyModule` when you want a long-lived, addressable DSPy entity
+  with its own workflow methods and state.
+- Requires DBOS 3.8+ because durable objects were added there. Calling it
+  without the `dbos`/`dspy` extra raises an `ImportError` with the install hint.
 
 ## Workers, queues, and schedules
 
@@ -478,9 +592,11 @@ tools register their session reconnects automatically.
 
 ## What is durable, and what is not
 
-- **LLM predictions** and **tool calls** are steps. `Durable.tool` can wrap a
-  single function; agent instrumentation wraps every predictor and tool
-  automatically.
+- **LLM predictions** and **ordinary tool calls** are steps. `Durable.tool`
+  can wrap a single function; agent instrumentation wraps every predictor and
+  tool automatically. Bound durable-object `@DBOS.workflow` methods and tools
+  marked with `@Durable.workflow_tool` run at workflow level as child workflows
+  instead (see [Durable object workflow tools](#durable-object-workflow-tools)).
 - **ReAct, ReActV2, RLM**: the loop itself is deterministic replay. RLM
   regenerates the code from recorded predictions, re-executes it, and reuses
   recorded host tool and `llm_query` results. Sandbox sub-agent predictors and
