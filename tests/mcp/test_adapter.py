@@ -1,6 +1,5 @@
 """Tests for dspy_agent_tools.mcp.adapter."""
 
-import asyncio
 import inspect
 from types import SimpleNamespace
 
@@ -101,7 +100,37 @@ class TestInternals:
 
         assert tool(query="dspy", limit=None, note=None) == []
         assert session.arguments == {"query": "dspy"}
-        assert asyncio.run(tool.acall(query="rlm", limit=None, note=None)) == []
+
+    async def test_mcp_tools_expose_schema_signatures_async(self):
+        class Session:
+            def __init__(self):
+                self.arguments = None
+
+            async def call_tool(self, name, arguments=None):
+                self.arguments = arguments
+                return SimpleNamespace(content=[], is_error=False)
+
+        advertised = MCPTool(
+            name="search",
+            description="Search things.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "limit": {"type": "integer", "default": 10},
+                    "note": {"type": "string"},
+                },
+                "required": ["query"],
+            },
+        )
+        session = Session()
+        base = dspy.Tool.from_mcp_tool(session, advertised)
+        signature, renames = adapter_module._mcp_signature(
+            advertised, base.args or {}, base.arg_types or {}
+        )
+        tool = adapter_module._as_sync_capable(base, signature, renames=renames)
+
+        assert await tool.acall(query="rlm", limit=None, note=None) == []
         assert session.arguments == {"query": "rlm"}
 
     @pytest.mark.parametrize(
@@ -137,8 +166,41 @@ class TestInternals:
         )
         tool = adapter_module._as_sync_capable(base, signature, renames=renames)
         assert tool(value=None) == []
-        assert asyncio.run(tool.acall(value=None)) == []
-        assert seen == [{"value": None}, {"value": None}]
+        assert seen == [{"value": None}]
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            {"type": ["string", "null"]},
+        ],
+    )
+    async def test_nullable_mcp_argument_reaches_server_async(self, schema):
+        seen = []
+
+        class Session:
+            async def call_tool(self, name, arguments=None):
+                seen.append(arguments)
+                return SimpleNamespace(content=[], is_error=False)
+
+        session = Session()
+        advertised = MCPTool(
+            name="clear",
+            input_schema={
+                "type": "object",
+                "properties": {"value": schema},
+                "required": ["value"],
+            },
+        )
+        base = dspy.Tool.from_mcp_tool(
+            session, adapter_module._dspy_compatible(advertised)
+        )
+        signature, renames = adapter_module._mcp_signature(
+            advertised, base.args or {}, base.arg_types or {}
+        )
+        tool = adapter_module._as_sync_capable(base, signature, renames=renames)
+        assert await tool.acall(value=None) == []
+        assert seen == [{"value": None}]
 
     def test_non_python_parameter_names_are_renamed(self):
         advertised = MCPTool(
@@ -175,14 +237,40 @@ class TestInternals:
         )
         tool = adapter_module._as_sync_capable(base, signature, renames=renames)
         assert tool(class_="A", repo_name="org/repo", kwargs=1) == []
-        assert asyncio.run(tool.acall(class_="A", repo_name="org/repo", kwargs=1)) == []
-        assert seen == [
-            {"class": "A", "repo-name": "org/repo", "kwargs": 1},
-            {"class": "A", "repo-name": "org/repo", "kwargs": 1},
-        ]
+        assert seen == [{"class": "A", "repo-name": "org/repo", "kwargs": 1}]
         assert tool.format_as_litellm_function_call()["function"]["parameters"][
             "required"
         ] == ["class_", "repo_name"]
+
+    async def test_non_python_parameter_names_are_renamed_async(self):
+        advertised = MCPTool(
+            name="lookup",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "class": {"type": "string"},
+                    "repo-name": {"type": "string"},
+                    "kwargs": {"type": "integer"},
+                },
+                "required": ["class", "repo-name"],
+            },
+        )
+        signature, renames = adapter_module._mcp_signature(
+            advertised, advertised.input_schema["properties"], {}
+        )
+        seen = []
+
+        class Session:
+            async def call_tool(self, name, arguments=None):
+                seen.append(arguments)
+                return SimpleNamespace(content=[], is_error=False)
+
+        base = dspy.Tool.from_mcp_tool(
+            Session(), adapter_module._dspy_compatible(advertised)
+        )
+        tool = adapter_module._as_sync_capable(base, signature, renames=renames)
+        assert await tool.acall(class_="A", repo_name="org/repo", kwargs=1) == []
+        assert seen == [{"class": "A", "repo-name": "org/repo", "kwargs": 1}]
 
     def test_renames_cover_invalid_names_and_collisions(self):
         properties = {

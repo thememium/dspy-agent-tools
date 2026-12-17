@@ -9,7 +9,6 @@ but not cloudpickle, pip, or network access inside the guest.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import os
 import sys
@@ -104,7 +103,7 @@ def require_microsandbox():
     pytest.importorskip("microsandbox")
 
 
-def test_wrapper_round_trip_in_real_microvm(tmp_path):
+async def test_wrapper_round_trip_in_real_microvm(tmp_path):
     import cloudpickle
 
     # The guest has no pytest or test package, so serialize these functions by
@@ -122,27 +121,24 @@ def test_wrapper_round_trip_in_real_microvm(tmp_path):
         name=f"dspy-integration-{os.getpid()}",
     )
 
-    async def scenario() -> None:
-        try:
-            assert await tools[0].acall(a=20, b=22) == 42
-            assert (
-                await tools[1].acall(path=str(workspace / "hello.txt"))
-                == "hello from the real guest"
-            )
-            origin = await tools[2].acall()
-            assert origin.startswith("/tmp/dspy-agent-tools-cloudpickle-")
-            assert origin.endswith(".zip/cloudpickle/__init__.py")
-            with pytest.raises(SandboxToolError, match="integration failure"):
-                await tools[3].acall()
-            package = await tools[4].acall()
-            assert package.startswith("/tmp/dspy-agent-tools-package-")
-            assert package.endswith(".zip/dspy_agent_tools/__init__.py")
-            content, _snapshot = await tools[5].acall(path=str(workspace / "hello.txt"))
-            assert "hello from the real guest" in content
-        finally:
-            await tools.aclose()
-
-    asyncio.run(scenario())
+    try:
+        assert await tools[0].acall(a=20, b=22) == 42
+        assert (
+            await tools[1].acall(path=str(workspace / "hello.txt"))
+            == "hello from the real guest"
+        )
+        origin = await tools[2].acall()
+        assert origin.startswith("/tmp/dspy-agent-tools-cloudpickle-")
+        assert origin.endswith(".zip/cloudpickle/__init__.py")
+        with pytest.raises(SandboxToolError, match="integration failure"):
+            await tools[3].acall()
+        package = await tools[4].acall()
+        assert package.startswith("/tmp/dspy-agent-tools-package-")
+        assert package.endswith(".zip/dspy_agent_tools/__init__.py")
+        content, _snapshot = await tools[5].acall(path=str(workspace / "hello.txt"))
+        assert "hello from the real guest" in content
+    finally:
+        await tools.aclose()
     assert tools.sandbox is None
 
 
@@ -150,72 +146,65 @@ def test_wrapper_round_trip_in_real_microvm(tmp_path):
     not BROWSER,
     reason="set DSPY_AGENT_TOOLS_SANDBOX_BROWSER=1 to install and run Chrome",
 )
-def test_browser_inside_real_microvm(tmp_path):
+async def test_browser_inside_real_microvm(tmp_path):
     from dspy_agent_tools import Browser
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     group = _browser_snapshot_group()
 
-    async def scenario() -> None:
-        cached = await _restore_browser_guest(group, workspace)
-        source: dict[str, Any] = (
-            {"sandbox": cached} if cached is not None else {"image": IMAGE}
+    cached = await _restore_browser_guest(group, workspace)
+    source: dict[str, Any] = (
+        {"sandbox": cached} if cached is not None else {"image": IMAGE}
+    )
+    tools = Sandbox(
+        Browser(),
+        **source,
+        path=workspace,
+        # A restored handle keeps its own network; skip the default worker
+        # isolation there. Image-created guests opt into public egress.
+        network=None if cached is not None else True,
+        name=f"dspy-browser-{os.getpid()}",
+    )
+    by_name = {tool.name: tool for tool in tools}
+    try:
+        await tools.prepare()
+        if cached is None and BROWSER_SNAPSHOT:
+            try:
+                await tools.sandbox.snapshot(group, initial_checkpoint="ready")
+            except Exception as exc:  # noqa: BLE001 - caching is optional
+                print(f"browser snapshot not captured: {exc}", file=sys.stderr)
+        result = await by_name["browser_open"].acall(
+            url="https://example.com", format="text"
         )
-        tools = Sandbox(
-            Browser(),
-            **source,
-            path=workspace,
-            # A restored handle keeps its own network; skip the default worker
-            # isolation there. Image-created guests opt into public egress.
-            network=None if cached is not None else True,
-            name=f"dspy-browser-{os.getpid()}",
+        assert "Example Domain" in str(result)
+
+        shot = await by_name["browser_screenshot"].acall(path="browser-shot.png")
+        assert shot["status"] == "ok"
+        assert (workspace / "browser-shot.png").exists()
+
+        snapshot = await by_name["browser_snapshot"].acall(format="both", max_nodes=200)
+        assert snapshot["status"] == "ok"
+        assert snapshot["node_count"] > 0
+        assert snapshot["nodes"]
+        assert "This domain is for use in documentation examples" in snapshot["text"]
+
+        evaluated = await by_name["browser_evaluate"].acall(
+            script="return document.title"
         )
-        by_name = {tool.name: tool for tool in tools}
-        try:
-            await tools.prepare()
-            if cached is None and BROWSER_SNAPSHOT:
-                try:
-                    await tools.sandbox.snapshot(group, initial_checkpoint="ready")
-                except Exception as exc:  # noqa: BLE001 - caching is optional
-                    print(f"browser snapshot not captured: {exc}", file=sys.stderr)
-            result = await by_name["browser_open"].acall(
-                url="https://example.com", format="text"
-            )
-            assert "Example Domain" in str(result)
-
-            shot = await by_name["browser_screenshot"].acall(path="browser-shot.png")
-            assert shot["status"] == "ok"
-            assert (workspace / "browser-shot.png").exists()
-
-            snapshot = await by_name["browser_snapshot"].acall(
-                format="both", max_nodes=200
-            )
-            assert snapshot["status"] == "ok"
-            assert snapshot["node_count"] > 0
-            assert snapshot["nodes"]
-            assert (
-                "This domain is for use in documentation examples" in snapshot["text"]
-            )
-
-            evaluated = await by_name["browser_evaluate"].acall(
-                script="return document.title"
-            )
-            assert evaluated["status"] == "ok"
-            assert evaluated["result"] == "Example Domain"
-        finally:
-            await tools.aclose()
-            if cached is not None:
-                await cached.destroy()
-
-    asyncio.run(scenario())
+        assert evaluated["status"] == "ok"
+        assert evaluated["result"] == "Example Domain"
+    finally:
+        await tools.aclose()
+        if cached is not None:
+            await cached.destroy()
 
 
 @pytest.mark.skipif(
     not DOCKER,
     reason="set DSPY_AGENT_TOOLS_SANDBOX_DOCKER=1 to build a Dockerfile",
 )
-def test_dockerfile_is_built_and_used(tmp_path):
+async def test_dockerfile_is_built_and_used(tmp_path):
     import cloudpickle
 
     cloudpickle.register_pickle_by_value(sys.modules[__name__])
@@ -238,10 +227,7 @@ def test_dockerfile_is_built_and_used(tmp_path):
         ),
     )
 
-    async def scenario() -> None:
-        try:
-            assert await tools[0].acall(path="/built.txt") == "built by docker\n"
-        finally:
-            await tools.aclose()
-
-    asyncio.run(scenario())
+    try:
+        assert await tools[0].acall(path="/built.txt") == "built by docker\n"
+    finally:
+        await tools.aclose()

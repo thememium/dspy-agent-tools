@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, cast, get_args
 
 import dspy
@@ -40,10 +39,10 @@ class TestToolSurface:
 
         assert "skill_list_skills" in by_name(tools)
 
-    def test_tools_run_from_event_loop(self):
+    async def test_tools_run_from_event_loop(self):
         tools = by_name(Skills(SKILLS))
 
-        result = asyncio.run(tools["list_skills"].acall())
+        result = await tools["list_skills"].acall()
 
         assert "demo-skill" in result
 

@@ -288,12 +288,10 @@ def test_agent_call_is_synchronous():
     assert agent(question="?").answer == "Sunny in Paris"
 
 
-def test_agent_acall():
-    lm = KeyedLM(DIRECT_ANSWERS)
-    dspy.configure(lm=lm)
+async def test_agent_acall(direct_answers_lm, launched_runtime):
     module = _react("question -> answer", tools=[])
     agent = Durable(module, name=unique_name("async"))
-    assert asyncio.run(agent.acall(question="?")).answer == "Sunny in Paris"
+    assert (await agent.acall(question="?")).answer == "Sunny in Paris"
 
 
 def test_human_approval_is_persisted_and_resumes():
@@ -904,20 +902,17 @@ def test_schedule_conflict_policies_and_owner():
     first.delete()
 
 
-def test_async_tool_and_step_on_event_loop():
+async def test_async_tool_and_step_on_event_loop():
     async def double_async(value: int) -> int:
         return value * 2
 
     def double_sync(value: int) -> int:
         return value * 2
 
-    async def run() -> tuple[int, int]:
-        return (
-            await Durable.tool(double_async)(2),
-            await Durable.tool(double_sync)(2),  # ty: ignore[invalid-await]
-        )
-
-    assert asyncio.run(run()) == (4, 4)
+    assert (
+        await Durable.tool(double_async)(2),
+        await Durable.tool(double_sync)(2),  # ty: ignore[invalid-await]
+    ) == (4, 4)
 
 
 def test_durable_step_inside_foreign_async_workflow():
@@ -1037,21 +1032,15 @@ def test_async_human_timeout():
         run.result()
 
 
-def test_async_human_prompts_outside_workflow(monkeypatch):
+async def test_async_human_prompts_outside_workflow(monkeypatch):
     monkeypatch.setattr(human_module, "_can_prompt", lambda: True)
 
-    async def approve() -> bool:
-        return await Human.approve("ok?")
-
-    async def ask() -> str:
-        return await Human.ask("color?")
-
     monkeypatch.setattr("builtins.input", lambda _prompt: "y")
-    assert asyncio.run(approve()) is True
+    assert await Human.approve("ok?") is True
     monkeypatch.setattr("builtins.input", lambda _prompt: "n")
-    assert asyncio.run(approve()) is False
+    assert await Human.approve("ok?") is False
     monkeypatch.setattr("builtins.input", lambda _prompt: "blue")
-    assert asyncio.run(ask()) == "blue"
+    assert await Human.ask("color?") == "blue"
 
 
 def test_async_durable_tool_with_approval():
@@ -1071,15 +1060,12 @@ def test_async_durable_tool_with_approval():
     assert run.result() == 2
 
 
-def test_async_pause_and_sleep_guards():
+async def test_async_pause_and_sleep_guards():
     Durable.launch()
 
-    async def guards() -> None:
-        with pytest.raises(DurableError, match="pause_point_async"):
-            Durable.pause_point()
-        await Durable.asleep(0)
-
-    asyncio.run(guards())
+    with pytest.raises(DurableError, match="pause_point_async"):
+        Durable.pause_point()
+    await Durable.asleep(0)
 
     @Durable.workflow(name=unique_name("async-sleep-guard"))
     async def bad_sleep() -> None:
@@ -1100,23 +1086,29 @@ def test_async_pause_and_sleep_guards():
         step_flow.start().result()
 
 
-def test_async_enqueue_for_agents_and_workers():
-    Durable.launch()
-
-    dspy.configure(lm=KeyedLM(DIRECT_ANSWERS))
-    queue = unique_name("async-agent-queue")
-    agent = Durable(
+@pytest.fixture
+def queued_agent(direct_answers_lm, launched_runtime):
+    return Durable(
         dspy.Predict("question -> answer"),
         name=unique_name("async-enqueue"),
-        queue=queue,
+        queue=unique_name("async-agent-queue"),
     )
-    assert asyncio.run(agent.aenqueue(question="?")).result().answer == "Sunny in Paris"
 
+
+@pytest.fixture
+def queued_worker(direct_answers_lm, launched_runtime):
     @Durable.worker(queue=unique_name("async-worker-queue"))
     def work(value: int) -> int:
         return value + 1
 
-    assert asyncio.run(work.aenqueue(value=1)).result() == 2
+    return work
+
+
+async def test_async_enqueue_for_agents_and_workers(queued_agent, queued_worker):
+    assert (
+        await queued_agent.aenqueue(question="?")
+    ).result().answer == "Sunny in Paris"
+    assert (await queued_worker.aenqueue(value=1)).result() == 2
 
 
 def test_durable_step_inside_foreign_workflow():

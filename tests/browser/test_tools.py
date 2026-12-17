@@ -1,6 +1,5 @@
 """Tests for browser tool functions and the Browser bundle."""
 
-import asyncio
 import builtins
 import threading
 from pathlib import Path
@@ -43,13 +42,10 @@ class TestModuleFunctions:
             browser_module.browser_pdf(str(tmp_path / "nope.txt"))["status"] == "error"
         )
 
-    def test_module_functions_run_from_event_loop(self, default_session):
+    async def test_module_functions_run_from_event_loop(self, default_session):
         default_session._get_tab().script_response = snapshot_response([])
 
-        async def call():
-            return await browser_module.browser_snapshot()  # ty: ignore[invalid-await]
-
-        assert asyncio.run(call())["status"] == "ok"
+        assert (await browser_module.browser_snapshot())["status"] == "ok"  # ty: ignore[invalid-await]
 
     def test_module_recording_delegates_to_default_session(
         self, default_session, tmp_path, fake_ffmpeg
@@ -104,7 +100,7 @@ class TestBrowserBundle:
         assert [tool.name for tool in tools] == self.DEFAULT_NAMES
         assert all(isinstance(tool, dspy.Tool) for tool in tools)
 
-    def test_bundle_tools_run_from_event_loop(self, fake_chrome, monkeypatch):
+    async def test_bundle_tools_run_from_event_loop(self, fake_chrome, monkeypatch):
         calls: list[int] = []
 
         def snapshot(self):
@@ -116,12 +112,8 @@ class TestBrowserBundle:
         try:
             tool = {tool.name: tool for tool in tools}["browser_snapshot"]
 
-            async def call() -> int:
-                caller = threading.get_ident()
-                assert await tool.acall() == {"status": "ok"}
-                return caller
-
-            caller = asyncio.run(call())
+            caller = threading.get_ident()
+            assert await tool.acall() == {"status": "ok"}
             assert calls and calls[0] != caller
         finally:
             tools.close()

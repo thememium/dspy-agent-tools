@@ -1,6 +1,5 @@
 """Tests for remote MCP transports."""
 
-import asyncio
 import gc
 import socket
 import subprocess
@@ -84,24 +83,26 @@ def sse_url():
         _stop(proc)
 
 
-def _call_add(tools) -> str:
+async def _call_add(tools) -> str:
     by_name = {tool.name: tool for tool in tools}
-    return asyncio.run(by_name["add"].acall(a=2, b=3))
+    return await by_name["add"].acall(a=2, b=3)
 
 
 class TestStreamableHTTP:
-    def test_lists_and_calls_tools(self, http_url):
-        with MCP(url=http_url) as tools:
+    async def test_lists_and_calls_tools(self, http_url):
+        async with MCP(url=http_url) as tools:
             assert {tool.name for tool in tools} == {"add", "echo"}
-            assert _call_add(tools) == "5"
+            assert await _call_add(tools) == "5"
 
     def test_headers_and_name_prefix(self, http_url):
         with MCP(url=http_url, headers={"X-Test": "1"}, name_prefix="x_") as tools:
             assert {tool.name for tool in tools} == {"x_add", "x_echo"}
 
-    def test_custom_http_client_factory(self, http_url):
-        with MCP(url=http_url, http_client_factory=create_mcp_http_client) as tools:
-            assert _call_add(tools) == "5"
+    async def test_custom_http_client_factory(self, http_url):
+        async with MCP(
+            url=http_url, http_client_factory=create_mcp_http_client
+        ) as tools:
+            assert await _call_add(tools) == "5"
 
     def test_closes_when_tools_are_collected(self, http_url):
         tools = MCP(url=http_url)
@@ -118,24 +119,24 @@ class TestStreamableHTTP:
 
 
 class TestSSE:
-    def test_lists_and_calls_tools(self, sse_url):
-        with MCP(url=sse_url, transport="sse") as tools:
+    async def test_lists_and_calls_tools(self, sse_url):
+        async with MCP(url=sse_url, transport="sse") as tools:
             assert {tool.name for tool in tools} == {"add", "echo"}
-            assert _call_add(tools) == "5"
+            assert await _call_add(tools) == "5"
 
-    def test_custom_http_client_factory(self, sse_url):
-        with MCP(
+    async def test_custom_http_client_factory(self, sse_url):
+        async with MCP(
             url=sse_url, transport="sse", http_client_factory=create_mcp_http_client
         ) as tools:
-            assert _call_add(tools) == "5"
+            assert await _call_add(tools) == "5"
 
 
 class TestCustomTransport:
-    def test_sse_via_transport(self, sse_url):
+    async def test_sse_via_transport(self, sse_url):
         tools = MCP(transport=lambda: sse_client(sse_url))
         try:
             assert {tool.name for tool in tools} == {"add", "echo"}
-            assert _call_add(tools) == "5"
+            assert await _call_add(tools) == "5"
         finally:
             tools.close()
 

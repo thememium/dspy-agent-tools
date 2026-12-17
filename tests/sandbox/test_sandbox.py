@@ -14,30 +14,24 @@ from dspy_agent_tools.sandbox import Mount
 from .helpers import FakeMicrosandbox, FakeSandbox, _dockerfile, add
 
 
-def test_async_context_manager_stops_owned_sandbox(fake_msb, tmp_path):
-    async def scenario() -> None:
-        async with Sandbox([add], image="python:3.13", path=tmp_path) as tools:
-            assert await tools[0].acall(a=2, b=2) == 4
-        handle = fake_msb.created[-1]["handle"]
-        assert handle.destroyed is True
-
-    asyncio.run(scenario())
+async def test_async_context_manager_stops_owned_sandbox(fake_msb, tmp_path):
+    async with Sandbox([add], image="python:3.13", path=tmp_path) as tools:
+        assert await tools[0].acall(a=2, b=2) == 4
+    handle = fake_msb.created[-1]["handle"]
+    assert handle.destroyed is True
 
 
-def test_close_inside_running_loop_schedules_stop(fake_msb, tmp_path):
-    async def scenario() -> None:
-        tools = Sandbox([add], image="python:3.13", path=tmp_path)
-        assert await tools[0].acall(a=1, b=2) == 3
-        handle = fake_msb.created[-1]["handle"]
-        tools.close()
-        assert tools._close_task is not None
-        await tools._close_task
-        assert handle.destroyed is True
-
-    asyncio.run(scenario())
+async def test_close_inside_running_loop_schedules_stop(fake_msb, tmp_path):
+    tools = Sandbox([add], image="python:3.13", path=tmp_path)
+    assert await tools[0].acall(a=1, b=2) == 3
+    handle = fake_msb.created[-1]["handle"]
+    tools.close()
+    assert tools._close_task is not None
+    await tools._close_task
+    assert handle.destroyed is True
 
 
-def test_concurrent_calls_create_one_sandbox(fake_msb, tmp_path, monkeypatch):
+async def test_concurrent_calls_create_one_sandbox(fake_msb, tmp_path, monkeypatch):
     created: list[str] = []
     original_create = FakeMicrosandbox.create.__func__
 
@@ -50,13 +44,10 @@ def test_concurrent_calls_create_one_sandbox(fake_msb, tmp_path, monkeypatch):
     monkeypatch.setattr(FakeMicrosandbox, "create", classmethod(slow_create))
     tools = Sandbox([add], image="python:3.13", path=tmp_path)
 
-    async def scenario():
-        return await asyncio.gather(
-            tools[0].acall(a=1, b=2),
-            tools[0].acall(a=3, b=4),
-        )
-
-    assert asyncio.run(scenario()) == [3, 7]
+    assert await asyncio.gather(
+        tools[0].acall(a=1, b=2),
+        tools[0].acall(a=3, b=4),
+    ) == [3, 7]
     assert len(created) == 1
 
 
@@ -79,7 +70,7 @@ def test_ephemeral_can_be_disabled(fake_msb, tmp_path):
     assert fake_msb.created[-1]["ephemeral"] is False
 
 
-def test_named_non_ephemeral_sandbox_reattaches(fake_msb, tmp_path):
+async def test_named_non_ephemeral_sandbox_reattaches(fake_msb, tmp_path):
     existing = FakeSandbox(tmp_path)
     fake_msb.existing["worker"] = existing
 
@@ -91,12 +82,12 @@ def test_named_non_ephemeral_sandbox_reattaches(fake_msb, tmp_path):
         ephemeral=False,
     )
 
-    assert asyncio.run(tools.ensure_sandbox()) is existing
+    assert await tools.ensure_sandbox() is existing
     assert fake_msb.reattach_calls == ["worker"]
     assert fake_msb.created == []
 
 
-def test_named_non_ephemeral_sandbox_creates_when_absent(fake_msb, tmp_path):
+async def test_named_non_ephemeral_sandbox_creates_when_absent(fake_msb, tmp_path):
     tools = Sandbox(
         [add],
         image="python:3.13",
@@ -105,13 +96,13 @@ def test_named_non_ephemeral_sandbox_creates_when_absent(fake_msb, tmp_path):
         ephemeral=False,
     )
 
-    handle = asyncio.run(tools.ensure_sandbox())
+    handle = await tools.ensure_sandbox()
 
     assert fake_msb.reattach_calls == ["worker"]
     assert fake_msb.created[-1]["handle"] is handle
 
 
-def test_replace_bypasses_reattach(fake_msb, tmp_path):
+async def test_replace_bypasses_reattach(fake_msb, tmp_path):
     existing = FakeSandbox(tmp_path)
     fake_msb.existing["worker"] = existing
 
@@ -124,7 +115,7 @@ def test_replace_bypasses_reattach(fake_msb, tmp_path):
         sandbox_options={"replace": True},
     )
 
-    handle = asyncio.run(tools.ensure_sandbox())
+    handle = await tools.ensure_sandbox()
 
     assert handle is fake_msb.created[-1]["handle"]
     assert handle is not existing
@@ -132,29 +123,29 @@ def test_replace_bypasses_reattach(fake_msb, tmp_path):
     assert fake_msb.created[-1]["replace"] is True
 
 
-def test_ephemeral_sandbox_ignores_existing_name(fake_msb, tmp_path):
+async def test_ephemeral_sandbox_ignores_existing_name(fake_msb, tmp_path):
     existing = FakeSandbox(tmp_path)
     fake_msb.existing["worker"] = existing
 
     tools = Sandbox([add], image="python:3.13", path=tmp_path, name="worker")
 
-    assert asyncio.run(tools.ensure_sandbox()) is not existing
+    assert await tools.ensure_sandbox() is not existing
     assert fake_msb.reattach_calls == []
     assert fake_msb.created[-1]["name"] == "worker"
 
 
-def test_non_ephemeral_close_stops_instead_of_destroying(fake_msb, tmp_path):
+async def test_non_ephemeral_close_stops_instead_of_destroying(fake_msb, tmp_path):
     tools = Sandbox([add], image="python:3.13", path=tmp_path, ephemeral=False)
-    assert tools[0](a=1, b=2) == 3
+    assert await tools[0].acall(a=1, b=2) == 3
     handle = fake_msb.created[-1]["handle"]
 
-    asyncio.run(tools.aclose())
+    await tools.aclose()
 
     assert handle.stopped is True
     assert handle.destroyed is False
 
 
-def test_keep_alive_leaves_the_sandbox_running(fake_msb, tmp_path):
+async def test_keep_alive_leaves_the_sandbox_running(fake_msb, tmp_path):
     tools = Sandbox(
         [add],
         image="python:3.13",
@@ -162,11 +153,11 @@ def test_keep_alive_leaves_the_sandbox_running(fake_msb, tmp_path):
         name="persistent",
         keep_alive=True,
     )
-    assert tools[0](a=1, b=2) == 3
+    assert await tools[0].acall(a=1, b=2) == 3
     handle = fake_msb.created[-1]["handle"]
     created = fake_msb.created[-1]
 
-    asyncio.run(tools.aclose())
+    await tools.aclose()
 
     assert created["ephemeral"] is False
     assert created["detached"] is True
@@ -180,17 +171,17 @@ def test_keep_alive_rejects_explicit_ephemeral(tmp_path):
         Sandbox([add], path=tmp_path, keep_alive=True, ephemeral=True)
 
 
-def test_handle_is_exposed_and_created_lazily(fake_msb, tmp_path):
+async def test_handle_is_exposed_and_created_lazily(fake_msb, tmp_path):
     tools = Sandbox([add], image="python:3.13", path=tmp_path)
     assert tools.sandbox is None
 
-    handle = asyncio.run(tools.ensure_sandbox())
+    handle = await tools.ensure_sandbox()
     assert tools.sandbox is handle
-    assert asyncio.run(tools.ensure_sandbox()) is handle
+    assert await tools.ensure_sandbox() is handle
     assert len(fake_msb.created) == 1
 
 
-def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
+async def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     workspace = tmp_path / "project"
     extra = tmp_path / "cache"
     other = tmp_path / "shared"
@@ -210,7 +201,7 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     assert tools.workspace == "/workspace"
     assert tools.mounts[0] == Mount(str(workspace), "/workspace", False)
     assert tools.mounts[1].guest == "/workspace/cache"
-    assert tools[0](a=1, b=2) == 3
+    assert await tools[0].acall(a=1, b=2) == 3
 
     created = fake_msb.created[-1]
     assert created["name"] == "worker"
@@ -225,16 +216,18 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     assert volumes["/data"].readonly is True
     assert "timeout" not in created
 
-    asyncio.run(tools.aclose())
+    await tools.aclose()
     assert created["handle"].destroyed is True
 
 
-def test_supplied_handle_is_never_stopped(tmp_path):
+async def test_supplied_handle_is_never_stopped(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([add], sandbox=handle, path=tmp_path)
 
-    asyncio.run(tools.aclose())
+    await tools.aclose()
     tools.close()
+    if tools._close_task is not None:
+        await tools._close_task
 
     assert handle.destroyed is False
 
@@ -273,15 +266,12 @@ def test_toolbox_sandbox_keyword(tmp_path):
     assert catalog[0](a=3, b=4) == 7
 
 
-def test_toolbox_search_mode_calls_through_sandbox(tmp_path):
+async def test_toolbox_search_mode_calls_through_sandbox(tmp_path):
     handle = FakeSandbox(tmp_path)
     catalog = Toolbox([add], sandbox=handle, path=tmp_path, mode="search")
     tools = {tool.name: tool for tool in catalog}
 
-    assert (
-        asyncio.run(tools["call_tool"].acall(name="add", arguments={"a": 2, "b": 5}))
-        == 7
-    )
+    assert await tools["call_tool"].acall(name="add", arguments={"a": 2, "b": 5}) == 7
 
 
 def test_toolbox_wraps_a_sandbox_catalog(tmp_path):
@@ -377,7 +367,7 @@ def test_host_tools_skip_the_microvm(fake_msb, tmp_path):
     assert tools.sandbox is None
 
 
-def test_async_host_tool_is_awaited(tmp_path):
+async def test_async_host_tool_is_awaited(tmp_path):
     tools = Sandbox(
         [host_add],
         sandbox=FakeSandbox(tmp_path),
@@ -385,7 +375,7 @@ def test_async_host_tool_is_awaited(tmp_path):
         host_tools=["host_add"],
     )
 
-    assert asyncio.run(tools[0].acall(a=2, b=3)) == 5
+    assert await tools[0].acall(a=2, b=3) == 5
 
 
 def lazy_echo(value: str) -> Any:
@@ -425,12 +415,11 @@ async def test_host_tool_returning_awaitable_is_awaited(tmp_path):
     assert handle.execs == []
 
 
-def test_host_tools_runs_named_tools_on_the_host(tmp_path):
+async def test_host_tools_runs_named_tools_on_the_host(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([add], sandbox=handle, path=tmp_path, host_tools=["add"])
 
-    assert tools[0](a=2, b=3) == 5
-    assert asyncio.run(tools[0].acall(a=2, b=3)) == 5
+    assert await tools[0].acall(a=2, b=3) == 5
     assert tools.host_tools == {"add"}
     assert handle.detached == []
     assert handle.execs == []
@@ -446,7 +435,7 @@ def test_host_tools_rejects_unknown_names(tmp_path):
         )
 
 
-def test_host_tools_are_not_registered_in_the_guest(tmp_path):
+async def test_host_tools_are_not_registered_in_the_guest(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox(
         [add, host_echo],
@@ -460,12 +449,12 @@ def test_host_tools_are_not_registered_in_the_guest(tmp_path):
         ),
     )
 
-    asyncio.run(tools.prepare())
+    await tools.prepare()
 
     assert tools._sent_tools == {"add"}
 
 
-def test_all_host_tools_skip_registration(tmp_path):
+async def test_all_host_tools_skip_registration(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox(
         [add],
@@ -479,6 +468,6 @@ def test_all_host_tools_skip_registration(tmp_path):
         ),
     )
 
-    asyncio.run(tools.prepare())
+    await tools.prepare()
 
     assert tools._sent_tools == set()

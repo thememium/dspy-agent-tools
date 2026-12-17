@@ -71,14 +71,14 @@ class TestLifecycle:
         assert ref() is None
         assert not thread.is_alive()
 
-    def test_tool_keeps_server_alive_without_its_list(self):
+    async def test_tool_keeps_server_alive_without_its_list(self):
         tools = start()
         tool = {t.name: t for t in tools}["add"]
 
         del tools
         gc.collect()
 
-        assert asyncio.run(tool.acall(a=1, b=2)) == "3"
+        assert await tool.acall(a=1, b=2) == "3"
 
     def test_agent_keeps_server_alive_until_collected(self):
         class QA(dspy.Signature):
@@ -97,13 +97,13 @@ class TestLifecycle:
         gc.collect()
         assert ref() is None
 
-    def test_close_is_idempotent_and_invalidates_tools(self, tools):
+    async def test_close_is_idempotent_and_invalidates_tools(self, tools):
         tool = tools[0]
         tools.close()
         tools.close()
 
         with pytest.raises(RuntimeError, match="MCP server is closed"):
-            asyncio.run(tool.acall(a=1, b=1))
+            await tool.acall(a=1, b=1)
 
     def test_context_manager_closes(self):
         with start() as tools:
@@ -120,22 +120,19 @@ class TestLifecycle:
         with pytest.raises(ExceptionGroup):
             MCP(command=sys.executable, args=[str(broken)])
 
-    def test_async_context_manager_closes(self):
+    async def test_async_context_manager_closes(self):
         tools = start()
 
-        async def run():
-            async with tools as entered:
-                assert entered is tools
-            with pytest.raises(RuntimeError, match="MCP server is closed"):
-                await tools[0].acall(a=1, b=1)
+        async with tools as entered:
+            assert entered is tools
+        with pytest.raises(RuntimeError, match="MCP server is closed"):
+            await tools[0].acall(a=1, b=1)
 
-        asyncio.run(run())
-
-    def test_close_all_stops_live_connections(self):
+    async def test_close_all_stops_live_connections(self):
         tools = start()
         _close_all()
         with pytest.raises(RuntimeError, match="MCP server is closed"):
-            asyncio.run(tools[0].acall(a=1, b=1))
+            await tools[0].acall(a=1, b=1)
 
 
 class _FakeFuture:
@@ -229,7 +226,7 @@ class TestInternals:
         streams = SimpleNamespace(read="read", write="write")
         assert _read_write(streams) == ("read", "write")
 
-    def test_proxy_cancellation_cancels_remote_call(self):
+    async def test_proxy_cancellation_cancels_remote_call(self):
         class HangingSession:
             async def call_tool(self, name, arguments=None):
                 await asyncio.Event().wait()
@@ -239,17 +236,14 @@ class TestInternals:
             session = HangingSession()
             loop = None
 
-        async def run():
-            connection = FakeConnection()
-            connection.loop = asyncio.get_running_loop()
-            proxy = _SessionProxy(cast(Any, connection))
-            task = asyncio.create_task(proxy.call_tool("tool", {}))
-            await asyncio.sleep(0)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-
-        asyncio.run(run())
+        connection = FakeConnection()
+        connection.loop = asyncio.get_running_loop()
+        proxy = _SessionProxy(cast(Any, connection))
+        task = asyncio.create_task(proxy.call_tool("tool", {}))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
     def test_close_cancels_after_shutdown_timeout(self):
         future = _FakeFuture([concurrent.futures.TimeoutError(), RuntimeError("late")])
@@ -292,7 +286,7 @@ class TestInternals:
 
 
 class TestServeFailure:
-    def test_adds_http_failure_note_and_fails_ready(self):
+    async def test_adds_http_failure_note_and_fails_ready(self):
         failures = _HTTPFailures()
         failures.status = 401
         failures.url = "http://example/mcp"
@@ -304,7 +298,7 @@ class TestServeFailure:
         state = _ServeState(transport, cast(Any, object), ready, failures)
 
         with pytest.raises(RuntimeError, match="boom") as info:
-            asyncio.run(_serve(state))
+            await _serve(state)
 
         assert any("HTTP 401" in note for note in info.value.__notes__)
         assert isinstance(ready.exception(), RuntimeError)

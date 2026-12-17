@@ -1,6 +1,5 @@
 """Contract tests for dspy_agent_tools.utils.dspy."""
 
-import asyncio
 import sys
 
 import pytest
@@ -42,7 +41,7 @@ def test_sync_tool_class_runs_async_function_through_sync_path():
     assert calls == ["x"]
 
 
-def test_sync_tool_class_acall_awaits_async_function():
+async def test_sync_tool_class_acall_awaits_async_function():
     calls = []
 
     async def record(value):
@@ -51,7 +50,7 @@ def test_sync_tool_class_acall_awaits_async_function():
 
     tool = sync_tool_class()(record, name="record", desc="record a value")
 
-    assert asyncio.run(tool.acall(value="x")) == "recorded"
+    assert await tool.acall(value="x") == "recorded"
     assert calls == ["x"]
 
 
@@ -91,4 +90,18 @@ def test_drop_nulls_preserves_schema_valid_nulls():
         arg_types={},
     )
     assert tool(value=None, other=None) == {"value": None}
-    assert asyncio.run(tool.acall(value=None, other=None)) == {"value": None}
+
+
+async def test_drop_nulls_acall_preserves_schema_valid_nulls():
+    async def record(**kwargs):
+        return kwargs
+
+    tool = sync_tool_class(drop_nulls=True)(
+        record,
+        args={
+            "value": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "other": {"type": "integer"},
+        },
+        arg_types={},
+    )
+    assert await tool.acall(value=None, other=None) == {"value": None}
