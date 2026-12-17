@@ -6,12 +6,15 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncGenerator, Generator, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .context import CONTROL_TOPIC, EVENTS_STREAM, PENDING_EVENT
 from .events import ApprovalRequest, Event, QuestionRequest, event_from_payload
 from .exceptions import DurableExecutionError
 from .runtime import runtime
+
+if TYPE_CHECKING:
+    from dbos import DBOSClient, StepInfo
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +54,7 @@ class Run:
     def __repr__(self) -> str:
         return f"Run(id={self.id!r}, agent={self.agent!r})"
 
-    def _client(self) -> Any:
+    def _client(self) -> DBOSClient:
         return runtime().client()
 
     def status(self) -> str:
@@ -206,7 +209,7 @@ class Run:
         )
         return [Run(row.workflow_id, agent=row.name) for row in rows]
 
-    def steps(self, *, load_output: bool = True) -> list[dict[str, Any]]:
+    def steps(self, *, load_output: bool = True) -> list[StepInfo]:
         """Return the recorded workflow steps.
 
         Each step's ``output`` is its checkpoint. Tool steps contain

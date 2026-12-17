@@ -14,7 +14,14 @@ from __future__ import annotations
 
 import base64
 import pickle  # nosec  # fallback for internal durable values
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from dbos import Serializer
+
+    _SerializerBase = Serializer
+else:
+    _SerializerBase = object
 
 
 def _dumps(value: Any) -> bytes:
@@ -33,7 +40,7 @@ def _loads(data: bytes) -> Any:
     return cloudpickle.loads(data)
 
 
-class CloudpickleSerializer:
+class CloudpickleSerializer(_SerializerBase):
     """``dbos.Serializer`` implementation used by the durable runtime."""
 
     def serialize(self, data: Any) -> str:

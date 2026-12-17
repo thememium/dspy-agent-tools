@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 from .bash import (
     bash_curl,
     bash_exec,
@@ -45,6 +49,7 @@ from .durable import (
     Schedule,
     Worker,
 )
+from .durable._dbos import has_dbos_extra
 from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPTools
 from .patch import Patch
@@ -59,6 +64,9 @@ from .sandbox import (
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
 from .toolbox import Toolbox
+
+if TYPE_CHECKING:
+    from .durable import DurableDSPyModule as DurableDSPyModule
 
 __all__ = [
     "CLI",
@@ -126,3 +134,14 @@ __all__ = [
     "web_search",
     "write_file",
 ]
+
+if has_dbos_extra():
+    __all__.append("DurableDSPyModule")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DurableDSPyModule":
+        from .durable import DurableDSPyModule
+
+        return DurableDSPyModule
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

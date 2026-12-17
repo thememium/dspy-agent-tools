@@ -71,6 +71,208 @@ def test_dbos_loader():
     assert load_dbos().__name__ == "dbos"
 
 
+def test_submodules_fall_back_for_plain_objects():
+    class Bare:
+        pass
+
+    bare = Bare()
+    assert agent_module._submodules(bare) == [bare]
+
+
+def test_durable_object_decorator_requires_dbos_3_8(monkeypatch):
+    class OldDBOS:
+        pass
+
+    class FakeDBOSModule:
+        DBOS = OldDBOS
+
+    monkeypatch.setattr(agent_module, "load_dbos", lambda: FakeDBOSModule)
+    with pytest.raises(ImportError, match="3.8"):
+        Durable.durable_object("OldObject")
+
+
+def _fake_state_module():
+    import dbos as dbos_module
+
+    if not hasattr(dbos_module.DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools.durable.dspy_module import _AsyncSafeState
+
+    return _AsyncSafeState
+
+
+class _FakeDurableState:
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+        self.calls: list[str] = []
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self.calls.append("get")
+        return self.values.get(key, default)
+
+    def set(self, key: str, value: Any, **kwargs: Any) -> None:
+        self.calls.append("set")
+        self.values[key] = value
+
+    def get_many(self, keys: Any) -> dict[str, Any]:
+        self.calls.append("get_many")
+        return {key: self.values[key] for key in keys if key in self.values}
+
+    def set_many(self, values: Any, **kwargs: Any) -> None:
+        self.calls.append("set_many")
+        self.values.update(values)
+
+    def clear(self, key: str) -> None:
+        self.calls.append("clear")
+        self.values.pop(key, None)
+
+    def clear_all(self) -> None:
+        self.calls.append("clear_all")
+        self.values.clear()
+
+    def keys(self) -> list[str]:
+        self.calls.append("keys")
+        return sorted(self.values)
+
+    async def get_async(self, key: str, default: Any = None) -> Any:
+        self.calls.append("get_async")
+        return self.values.get(key, default)
+
+    async def set_async(self, key: str, value: Any, **kwargs: Any) -> None:
+        self.calls.append("set_async")
+        self.values[key] = value
+
+    async def get_many_async(self, keys: Any) -> dict[str, Any]:
+        self.calls.append("get_many_async")
+        return {key: self.values[key] for key in keys if key in self.values}
+
+    async def set_many_async(self, values: Any, **kwargs: Any) -> None:
+        self.calls.append("set_many_async")
+        self.values.update(values)
+
+    async def clear_async(self, key: str) -> None:
+        self.calls.append("clear_async")
+        self.values.pop(key, None)
+
+    async def clear_all_async(self) -> None:
+        self.calls.append("clear_all_async")
+        self.values.clear()
+
+    async def keys_async(self) -> list[str]:
+        self.calls.append("keys_async")
+        return sorted(self.values)
+
+    def extra(self) -> str:
+        return "extra"
+
+
+def test_async_safe_state_sync_paths():
+    AsyncSafeState = _fake_state_module()
+    inner = _FakeDurableState()
+    state = AsyncSafeState(inner)
+    state.set("a", 1)
+    assert state.get("a") == 1
+    state.set_many({"b": 2})
+    assert state.get_many(["a", "b"]) == {"a": 1, "b": 2}
+    assert state.keys() == ["a", "b"]
+    state.clear("a")
+    assert state.keys() == ["b"]
+    state.clear_all()
+    assert state.keys() == []
+    assert state.extra() == "extra"
+    assert inner.calls == [
+        "set",
+        "get",
+        "set_many",
+        "get_many",
+        "keys",
+        "clear",
+        "keys",
+        "clear_all",
+        "keys",
+    ]
+
+
+async def test_async_safe_state_async_paths():
+    AsyncSafeState = _fake_state_module()
+    inner = _FakeDurableState()
+    state = AsyncSafeState(inner)
+    state.set("a", 1)
+    assert state.get("a") == 1
+    state.set_many({"b": 2})
+    assert state.get_many(["a", "b"]) == {"a": 1, "b": 2}
+    assert state.keys() == ["a", "b"]
+    state.clear("a")
+    assert state.keys() == ["b"]
+    state.clear_all()
+    assert state.keys() == []
+    assert inner.calls == [
+        "set_async",
+        "get_async",
+        "set_many_async",
+        "get_many_async",
+        "keys_async",
+        "clear_async",
+        "keys_async",
+        "clear_all_async",
+        "keys_async",
+    ]
+
+
+async def test_async_safe_state_proxy_async_methods():
+    AsyncSafeState = _fake_state_module()
+    inner = _FakeDurableState()
+    state = AsyncSafeState(inner)
+    await state.set_async("a", 1)
+    assert await state.get_async("a") == 1
+    await state.set_many_async({"b": 2})
+    assert await state.get_many_async(["a", "b"]) == {"a": 1, "b": 2}
+    assert await state.keys_async() == ["a", "b"]
+    await state.clear_async("a")
+    assert await state.keys_async() == ["b"]
+    await state.clear_all_async()
+    assert await state.keys_async() == []
+    assert inner.calls == [
+        "set_async",
+        "get_async",
+        "set_many_async",
+        "get_many_async",
+        "keys_async",
+        "clear_async",
+        "keys_async",
+        "clear_all_async",
+        "keys_async",
+    ]
+
+
+def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
+    import dspy_agent_tools.durable._dbos as dbos_module
+
+    monkeypatch.setattr(dbos_module, "find_spec", lambda name: object())
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.8.0")
+    assert dbos_module.has_dbos_extra()
+
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.6.0")
+    assert not dbos_module.has_dbos_extra()
+
+    monkeypatch.setattr(dbos_module, "version", lambda name: "not-a-version")
+    assert not dbos_module.has_dbos_extra()
+
+    def missing(name: str) -> None:
+        return None
+
+    monkeypatch.setattr(dbos_module, "find_spec", missing)
+    assert not dbos_module.has_dbos_extra()
+
+    monkeypatch.setattr(dbos_module, "find_spec", lambda name: object())
+
+    def missing_metadata(name: str) -> str:
+        raise dbos_module.PackageNotFoundError(name)
+
+    monkeypatch.setattr(dbos_module, "version", missing_metadata)
+    assert not dbos_module.has_dbos_extra()
+
+
 class _FakeRun:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
@@ -416,7 +618,7 @@ def test_runtime_adopt_discards_stale_client():
 
     rt = runtime_module._Runtime(
         config=runtime_module.RuntimeConfig(manage_runtime=False),
-        client_instance=FakeClient(),
+        client_instance=cast(Any, FakeClient()),
     )
     rt.ensure_launched()
     assert destroyed == [True]
@@ -437,7 +639,7 @@ def test_runtime_queue_sync_paths():
 
     rt = runtime_module._Runtime(queues={"q": {"concurrency": 1}})
     rt.registered_queues.add("q")
-    rt._register_pending_queues(FakeDBOS)
+    rt._register_pending_queues(cast(Any, FakeDBOS))
     assert calls == []
 
     rt.queues = {}
@@ -765,6 +967,44 @@ def test_workflow_tools_detect_durable_object_methods_and_markers():
     plain_method = counter.plain
     assert Durable.workflow_tool(plain_method) is plain_method
     assert tool_module.is_workflow_tool(plain_method)
+
+
+def test_module_call_target_falls_back_without_methods():
+    class Bare:
+        pass
+
+    assert agent_module._module_call_target(Bare()) is None
+
+    class Callable:
+        def __call__(self) -> int:
+            return 1
+
+    function = Callable()
+
+    class ForwardModule:
+        forward = DurableFunction(function, name=unique_name("callable-forward"))
+
+    assert agent_module._module_call_target(ForwardModule()) is function
+
+    class PropertyForward:
+        forward = property(lambda self: None)
+
+    assert agent_module._module_call_target(PropertyForward()) is None
+
+
+def test_unwrap_workflow_method_handles_malformed_wrappers(monkeypatch):
+    def looped() -> int:
+        return 1
+
+    looped.__wrapped__ = looped  # ty: ignore[unresolved-attribute]
+
+    def nulled() -> int:
+        return 1
+
+    nulled.__wrapped__ = None  # ty: ignore[unresolved-attribute]
+    monkeypatch.setattr(tool_module, "_is_durable_object_workflow", lambda _value: True)
+    assert tool_module.unwrap_workflow_method(SimpleNamespace(func=looped)) is looped
+    assert tool_module.unwrap_workflow_method(SimpleNamespace(func=nulled)) is nulled
 
 
 async def test_call_tool_runs_workflow_tools_in_workflow_body(monkeypatch):

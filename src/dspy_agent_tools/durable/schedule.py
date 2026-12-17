@@ -8,6 +8,8 @@ from .exceptions import DurableError
 from .runtime import runtime
 
 if TYPE_CHECKING:
+    from dbos import ClientScheduleInput, DBOSClient
+
     from .run import Run
 
 ScheduleConflict = Literal["error", "ignore", "if-changed", "replace"]
@@ -56,7 +58,7 @@ def register(
         runtime().register_queue(queue)
     client = runtime().client()
     owner = application_name or runtime().name
-    desired: dict[str, Any] = {
+    desired: ClientScheduleInput = {
         "schedule_name": name,
         "workflow_name": workflow_name,
         "schedule": cron,
@@ -114,7 +116,7 @@ class Schedule:
     def __repr__(self) -> str:
         return f"Schedule(name={self.name!r})"
 
-    def _client(self) -> Any:
+    def _client(self) -> DBOSClient:
         return runtime().client()
 
     def info(self) -> dict[str, Any]:

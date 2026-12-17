@@ -46,10 +46,12 @@ from .tool import (
     mark_workflow_tool,
     summarize,
     tool_name,
+    unwrap_workflow_method,
     wrap_tool,
 )
 
 if TYPE_CHECKING:
+    from dbos import DurableObject, StepOptions, WorkflowSerializationFormat
     from dspy import Module, Tool
 
     from .function import DurableFunction
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
+_DO = TypeVar("_DO", bound="DurableObject")
 
 _AGENTS: dict[str, DurableAgent] = {}
 _AUTO_COUNTS: dict[str, int] = {}
@@ -85,11 +88,50 @@ def _workflow_name(agent_name: str, version: str | None = None) -> str:
     return f"{base}@{version}" if version else base
 
 
+def _submodules(module: Any) -> list[Any]:
+    """Return every DSPy submodule, including the root, for instrumentation."""
+    named = getattr(module, "named_sub_modules", None)
+    if callable(named):
+        return [submodule for _, submodule in named()]
+    return [module]
+
+
+def _module_call_target(module: Any) -> Any | None:
+    """Resolve a callable that bypasses an outer workflow wrapper on forward.
+
+    A ``DurableDSPyModule`` can decorate ``forward``/``aforward`` with a DBOS
+    workflow or a ``Durable.workflow`` wrapper for standalone durable-object
+    use. When wrapped with ``Durable(...)``, call the plain underlying method so
+    the Durable workflow owns the run instead of starting a nested workflow.
+    """
+    method = "forward"
+    class_attr = inspect.getattr_static(type(module), method, None)
+    if class_attr is None:
+        method = "aforward"
+        class_attr = inspect.getattr_static(type(module), method, None)
+    if class_attr is None:
+        return None
+    from .function import DurableFunction
+
+    if isinstance(class_attr, DurableFunction):
+        function = class_attr.function
+        if hasattr(function, "__get__"):
+            return function.__get__(module, type(module))
+        return function
+    bound = getattr(module, method, None)
+    if bound is None:
+        return None
+    plain = unwrap_workflow_method(bound)
+    if plain is not None:
+        return plain
+    return bound if method == "aforward" else None
+
+
 def _step_options(
     name: str,
     retries: int,
     retry_on: Callable[[BaseException], bool] | None = None,
-) -> Any:
+) -> StepOptions:
     from dbos import StepOptions
 
     return StepOptions(
@@ -230,9 +272,10 @@ class DurableAgent:
         assert module is not None
         callbacks = list(self._base_recover_callbacks)
         self._patch_predictors(module)
-        self._patch_tools(module, callbacks)
-        self._patch_rlm_helpers(module)
-        self._collect_recovery(module, callbacks)
+        for submodule in _submodules(module):
+            self._patch_tools(submodule, callbacks)
+            self._patch_rlm_helpers(submodule)
+            self._collect_recovery(submodule, callbacks)
         vars(module)["__durable_recovery_callbacks__"] = callbacks
 
     def _patch_predictors(self, module: Module | None = None) -> None:
@@ -531,6 +574,12 @@ class DurableAgent:
     ) -> Any:
         if not in_workflow_body():
             return function(*args, **kwargs)
+        if _running_loop():
+            from .tool import run_coroutine
+
+            return run_coroutine(
+                self._llm_call_async(function, path, step_name, args, kwargs)
+            )
         check_pause()
         operation_id = next_operation_id()
         input_data = {"args": args, "kwargs": kwargs}
@@ -629,8 +678,14 @@ class DurableAgent:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
+        async def call_function() -> Any:
+            result = function(*args, **kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+            return result
+
         if not in_workflow_body():
-            return await function(*args, **kwargs)
+            return await call_function()
         await check_pause_async()
         operation_id = next_operation_id()
         input_data = {"args": args, "kwargs": kwargs}
@@ -650,10 +705,10 @@ class DurableAgent:
                 capture = capture_lm(dspy.settings.lm)
                 with operation_scope(operation_id):
                     if capture is None:
-                        output = await function(*args, **kwargs)
+                        output = await call_function()
                     else:
                         with dspy.context(lm=capture):
-                            output = await function(*args, **kwargs)
+                            output = await call_function()
                 if isinstance(output, dspy.Prediction):
                     rendered = jsonable(output.toDict())
                     output_type = "prediction"
@@ -760,11 +815,21 @@ class DurableAgent:
     def _call_module(self, module: Module, inputs: dict[str, Any]) -> Any:
         import dspy
 
+        target = _module_call_target(module)
         with dspy.context(allow_tool_async_sync_conversion=True):
             if self._lm is None:
-                return module(**inputs)
-            with dspy.context(lm=self._lm):
-                return module(**inputs)
+                result = target(**inputs) if target is not None else module(**inputs)
+            else:
+                with dspy.context(lm=self._lm):
+                    result = (
+                        target(**inputs) if target is not None else module(**inputs)
+                    )
+            if inspect.isawaitable(result):
+                from .tool import _sync_call_scope, run_coroutine
+
+                with _sync_call_scope():
+                    result = run_coroutine(result)
+        return result
 
     # ------------------------------------------------------------------
     # Public execution surface
@@ -1149,6 +1214,38 @@ class Durable:
         if fn is None:
             return lambda target: wrap_tool(target, **options)
         return wrap_tool(fn, **options)
+
+    @classmethod
+    def durable_object(
+        cls,
+        name: str,
+        *,
+        serialization_type: WorkflowSerializationFormat | None = None,
+        **options: Any,
+    ) -> Callable[[type[_DO]], type[_DO]]:
+        """Register a ``DurableDSPyModule`` subclass as a DBOS durable object.
+
+        This is the ``Durable`` spelling of ``@DBOS.durable_object(name)`` so
+        applications do not need to import DBOS directly. Requires DBOS 3.8+.
+
+        Example:
+            >>> import dspy
+            >>> from dspy_agent_tools import Durable, DurableDSPyModule
+            >>> @Durable.durable_object("QuestionAgent")
+            ... class QuestionAgent(DurableDSPyModule):
+            ...     def __init__(self) -> None:
+            ...         super().__init__()
+            ...         self.program = dspy.Predict("question -> answer")
+            >>> agent = Durable(QuestionAgent.ref("user-42"), name="question-agent")
+        """
+        dbos = load_dbos()
+        decorator = getattr(dbos.DBOS, "durable_object", None)
+        if decorator is None:
+            raise ImportError(
+                "Durable.durable_object requires DBOS 3.8 or newer. "
+                'Install it with `uv add "dspy-agent-tools[dbos]"`.'
+            )
+        return decorator(name, serialization_type=serialization_type, **options)
 
     @classmethod
     def workflow_tool(cls, fn: Any = None) -> Any:

@@ -8,8 +8,9 @@ import dataclasses
 import functools
 import inspect
 import threading
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 
 from .context import (
     check_pause,
@@ -21,6 +22,24 @@ from .context import (
     operation_scope,
 )
 from .events import EventType
+
+_SYNC_CALL: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "durable_sync_call", default=False
+)
+
+
+@contextmanager
+def _sync_call_scope() -> Generator[None]:
+    """Make wrapped tools return values, not coroutines, inside sync code in async bodies."""
+    token = _SYNC_CALL.set(True)
+    try:
+        yield
+    finally:
+        _SYNC_CALL.reset(token)
+
+
+if TYPE_CHECKING:
+    from dbos import StepOptions
 
 
 def tool_name(target: Any) -> str:
@@ -94,7 +113,7 @@ def _step_options(
     name: str,
     retries: int,
     retry_on: Callable[[BaseException], bool] | None = None,
-) -> Any:
+) -> StepOptions:
     from dbos import StepOptions
 
     return StepOptions(
@@ -319,7 +338,7 @@ def _dispatch(
 ) -> Any:
     """Return the result in sync code and an awaitable on a running loop."""
     if _running_loop():
-        return call_tool_async(
+        coro = call_tool_async(
             fn,
             args,
             kwargs,
@@ -327,6 +346,9 @@ def _dispatch(
             retries=retries,
             retry_on=retry_on,
         )
+        if _SYNC_CALL.get():
+            return run_coroutine(coro)
+        return coro
     return call_tool(
         fn,
         args,
@@ -532,6 +554,23 @@ def _is_durable_object_workflow(value: Any) -> bool:
     if not isinstance(owner, DurableObject):
         return False
     return _get_or_create_dbos_registry().workflow_info_map.get(name) is function
+
+
+def unwrap_workflow_method(value: Any) -> Any | None:
+    """Return the plain bound callable behind a durable-object workflow method."""
+    if not _is_durable_object_workflow(value):
+        return None
+    target = getattr(value, "func", value)
+    owner = getattr(target, "__self__", None)
+    function = getattr(target, "__func__", target)
+    while hasattr(function, "__wrapped__"):
+        wrapped = getattr(function, "__wrapped__", None)
+        if wrapped is None or wrapped is function:
+            break
+        function = wrapped
+    if owner is not None and hasattr(function, "__get__"):
+        return function.__get__(owner, type(owner))
+    return function
 
 
 def mark_workflow_tool(value: Any) -> Any:

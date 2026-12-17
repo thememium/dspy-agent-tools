@@ -86,8 +86,11 @@ EXPECTED_EXPORTS = {
 
 def test_public_api_imports():
     """Top-level import pulls in every tool module; exports are usable."""
-    assert set(dspy_agent_tools.__all__) == EXPECTED_EXPORTS
-    for name in EXPECTED_EXPORTS:
+    expected = set(EXPECTED_EXPORTS)
+    if "DurableDSPyModule" in dspy_agent_tools.__all__:
+        expected.add("DurableDSPyModule")
+    assert set(dspy_agent_tools.__all__) == expected
+    for name in expected:
         value = getattr(dspy_agent_tools, name)
         if name in DATA_EXPORTS:
             assert Path(value).is_file(), name

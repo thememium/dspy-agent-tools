@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 from types import ModuleType
 
 _INSTALL_HINT = (
     "Durable execution requires DBOS. Install it with "
     '`uv add "dspy-agent-tools[dbos]"` (or `uv add dbos>=3.6`).'
 )
+
+
+def has_dbos_extra() -> bool:
+    """Return whether DBOS 3.8+ durable objects and DSPy are installed."""
+    if find_spec("dbos") is None or find_spec("dspy") is None:
+        return False
+    try:
+        major, minor = version("dbos").split(".")[:2]
+        return (int(major), int(minor)) >= (3, 8)
+    except (PackageNotFoundError, ValueError):
+        return False
 
 
 def load_dbos() -> ModuleType:

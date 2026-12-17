@@ -15,6 +15,9 @@ import it; the first ``Durable(...)`` (or ``Run.get``) call raises an
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
+from ._dbos import has_dbos_extra
 from .agent import Durable, DurableAgent
 from .events import ApprovalRequest, Event, EventType, QuestionRequest
 from .exceptions import (
@@ -31,6 +34,9 @@ from .run import Run
 from .schedule import Schedule
 from .serializer import CloudpickleSerializer
 from .worker import Worker
+
+if TYPE_CHECKING:
+    from .dspy_module import DurableDSPyModule as DurableDSPyModule
 
 __all__ = [
     "ApprovalRequest",
@@ -52,3 +58,14 @@ __all__ = [
     "Schedule",
     "Worker",
 ]
+
+if has_dbos_extra():
+    __all__.append("DurableDSPyModule")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DurableDSPyModule":
+        from .dspy_module import DurableDSPyModule
+
+        return DurableDSPyModule
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

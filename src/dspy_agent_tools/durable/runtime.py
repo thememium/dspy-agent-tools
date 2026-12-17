@@ -6,16 +6,19 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._dbos import load_dbos
 from .exceptions import DurableError
 from .serializer import CloudpickleSerializer
 
+if TYPE_CHECKING:
+    from dbos import DBOS, DBOSClient, Serializer
+
 DEFAULT_APP_NAME = "dspy-agent-tools"
 
 
-def _live_instance() -> Any | None:
+def _live_instance() -> DBOS | None:
     """Return the process-wide DBOS instance, if one has been constructed.
 
     DBOS is a singleton. Once any code in the process has called
@@ -49,11 +52,11 @@ class _Runtime:
     config: RuntimeConfig = field(default_factory=RuntimeConfig)
     launched: bool = False
     adopted: bool = False
-    client_instance: Any = None
+    client_instance: DBOSClient | None = None
     queues: dict[str, dict[str, Any]] = field(default_factory=dict)
     registered_queues: set[str] = field(default_factory=set)
     lock: threading.RLock = field(default_factory=threading.RLock)
-    serializer: Any = field(default_factory=CloudpickleSerializer)
+    serializer: Serializer = field(default_factory=CloudpickleSerializer)
 
     def configure(
         self,
@@ -206,7 +209,7 @@ class _Runtime:
                 return
             self._launch()
 
-    def _adopt(self, live: Any) -> None:
+    def _adopt(self, live: DBOS) -> None:
         """Use an existing DBOS instance instead of owning one."""
         live_config = getattr(live, "_config", {}) or {}
         live_url = live_config.get("system_database_url")
@@ -234,7 +237,7 @@ class _Runtime:
             load_dbos().DBOS.launch()
         self._register_pending_queues(load_dbos().DBOS)
 
-    def _register_pending_queues(self, dbos: Any) -> None:
+    def _register_pending_queues(self, dbos: type[DBOS]) -> None:
         for queue_name, options in self.queues.items():
             if queue_name in self.registered_queues:
                 continue
@@ -297,7 +300,7 @@ class _Runtime:
                 load_dbos().DBOS.register_queue(name, **options)
                 self.registered_queues.add(name)
 
-    def client(self) -> Any:
+    def client(self) -> DBOSClient:
         """Return a DBOS client for control-plane operations."""
         load_dbos()
         with self.lock:
