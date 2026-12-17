@@ -463,9 +463,11 @@ If `forward` or `aforward` is decorated with `@Durable.workflow()` or
 `@DBOS.workflow()` (the standalone durable-object mode above), wrapping the
 instance with `Durable(...)` still works transparently: Durable unwraps the
 outer workflow and runs the method body inside the Durable workflow, so there
-is still one run with predictor, tool, and state steps in `run.steps()`. For an
-async `aforward`, use async durable-object state and DSPy calls (`await
-self.state.get_async(...)`, `await self.program.acall(...)`, etc.).
+is still one run with predictor, tool, and state steps in `run.steps()`. Inside
+an async `aforward`, both async calls (`await self.state.get_async(...)`,
+`await self.program.acall(...)`) and sync-looking calls (`self.state.get(...)`,
+`self.program(...)`, tools) work; sync state operations are routed through the
+async state API when an event loop is active.
 
 ## Workers, queues, and schedules
 
