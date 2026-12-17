@@ -179,6 +179,9 @@ def call_tool(
     if not in_workflow_body():
         result = fn(*args, **kwargs)
         return run_coroutine(result) if inspect.iscoroutine(result) else result
+    if is_workflow_tool(fn):
+        result = fn(*args, **kwargs)
+        return run_coroutine(result) if inspect.iscoroutine(result) else result
 
     step_name = name or tool_name(fn)
     check_pause()
@@ -244,6 +247,11 @@ async def call_tool_async(
 ) -> Any:
     """Async variant of :func:`call_tool` for event-loop callers."""
     if not in_workflow_body():
+        result = fn(*args, **kwargs)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+    if is_workflow_tool(fn):
         result = fn(*args, **kwargs)
         if inspect.isawaitable(result):
             result = await result
@@ -419,7 +427,7 @@ def wrap_tool(
     """
     if getattr(target, "__human__", None) is not None:
         return target
-    if is_durable_tool(getattr(target, "func", None)):
+    if is_durable_tool(getattr(target, "func", None)) or is_workflow_tool(target):
         return target
     if recover is None:
         recover = getattr(getattr(target, "func", target), "__durable_recover__", None)
@@ -502,22 +510,50 @@ def is_durable_tool(value: Any) -> bool:
     return bool(getattr(value, "__durable_tool__", False))
 
 
+def _workflow_tool_target(value: Any) -> Any:
+    """Return the function object carrying workflow-tool markers."""
+    target = getattr(value, "func", value)
+    return getattr(target, "__func__", target)
+
+
+def _is_durable_object_workflow(value: Any) -> bool:
+    """Return whether *value* is a bound durable-object workflow method."""
+    target = getattr(value, "func", value)
+    owner = getattr(target, "__self__", None)
+    function = getattr(target, "__func__", target)
+    name = getattr(function, "dbos_function_name", None)
+    if owner is None or not isinstance(name, str):
+        return False
+    try:
+        from dbos import DurableObject
+        from dbos._dbos import _get_or_create_dbos_registry
+    except ImportError:  # pragma: no cover - older DBOS has no durable objects
+        return False
+    if not isinstance(owner, DurableObject):
+        return False
+    return _get_or_create_dbos_registry().workflow_info_map.get(name) is function
+
+
 def mark_workflow_tool(value: Any) -> Any:
     """Mark a tool as workflow-level so instrumentation does not wrap it in a step.
 
     Starting a child workflow is only legal in a workflow body; DBOS asserts if
-    ``start_workflow`` runs inside ``run_step``. Worker and orchestration tools
-    therefore carry this marker and are called directly by the agent loop.
+    ``start_workflow`` runs inside ``run_step``. Worker, orchestration, and
+    durable-object workflow tools therefore carry this marker and are called
+    directly by the agent loop.
     """
-    target = getattr(value, "func", value)
-    vars(target)["__durable_workflow_tool__"] = True
+    vars(_workflow_tool_target(value))["__durable_workflow_tool__"] = True
     return value
 
 
 def is_workflow_tool(value: Any) -> bool:
     """Return whether *value* must execute at workflow level, not in a step."""
     target = getattr(value, "func", value)
-    return bool(
+    function = getattr(target, "__func__", target)
+    if bool(
         getattr(value, "__durable_workflow_tool__", False)
         or getattr(target, "__durable_workflow_tool__", False)
-    )
+        or getattr(function, "__durable_workflow_tool__", False)
+    ):
+        return True
+    return _is_durable_object_workflow(value)

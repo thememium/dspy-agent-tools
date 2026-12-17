@@ -43,6 +43,7 @@ from .tool import (
     is_durable_tool,
     is_workflow_tool,
     jsonable,
+    mark_workflow_tool,
     summarize,
     tool_name,
     wrap_tool,
@@ -1011,6 +1012,18 @@ class Durable:
 
         @classmethod
         @overload
+        def workflow_tool(cls, fn: None = None) -> Callable[[_F], _F]: ...
+
+        @classmethod
+        @overload
+        def workflow_tool(cls, fn: _F) -> _F: ...
+
+        @classmethod
+        @overload
+        def workflow_tool(cls, fn: Tool) -> Tool: ...
+
+        @classmethod
+        @overload
         def worker(
             cls, fn: None = None, **options: Any
         ) -> Callable[[_F], DurableFunction]: ...
@@ -1136,6 +1149,28 @@ class Durable:
         if fn is None:
             return lambda target: wrap_tool(target, **options)
         return wrap_tool(fn, **options)
+
+    @classmethod
+    def workflow_tool(cls, fn: Any = None) -> Any:
+        """Mark a tool as workflow-level instead of a checkpointed step.
+
+        Use this for a tool that starts a DBOS workflow, including a durable
+        object method wrapped in another callable. The tool runs in the
+        workflow body, so its child workflow is recorded instead of failing
+        inside ``DBOS.run_step``.
+
+        Durable detects bound durable-object ``@DBOS.workflow`` methods
+        automatically; this decorator is for functions that wrap them.
+
+        Example:
+            >>> from dspy_agent_tools import Durable
+            >>> @Durable.workflow_tool
+            ... def bump() -> int:
+            ...     return counter.bump()
+        """
+        if fn is None:
+            return mark_workflow_tool
+        return mark_workflow_tool(fn)
 
     @classmethod
     def step(cls, fn: Any = None, **options: Any) -> Any:
