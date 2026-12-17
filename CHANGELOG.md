@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.24 (2026-12-17)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.23...v0.1.24)
+
+### 🚀 Enhancements
+
+- **durable**: add dspy module with lazy dbos support and async state (#23) ([17fa7b3](https://github.com/thememium/dspy-agent-tools/commit/17fa7b34e6213042bc1a09d0a80ac7c7dc74edf5))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.23 (2026-12-17)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.22...v0.1.23)
