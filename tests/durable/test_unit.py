@@ -219,6 +219,32 @@ async def test_async_safe_state_async_paths():
     ]
 
 
+async def test_async_safe_state_proxy_async_methods():
+    AsyncSafeState = _fake_state_module()
+    inner = _FakeDurableState()
+    state = AsyncSafeState(inner)
+    await state.set_async("a", 1)
+    assert await state.get_async("a") == 1
+    await state.set_many_async({"b": 2})
+    assert await state.get_many_async(["a", "b"]) == {"a": 1, "b": 2}
+    assert await state.keys_async() == ["a", "b"]
+    await state.clear_async("a")
+    assert await state.keys_async() == ["b"]
+    await state.clear_all_async()
+    assert await state.keys_async() == []
+    assert inner.calls == [
+        "set_async",
+        "get_async",
+        "set_many_async",
+        "get_many_async",
+        "keys_async",
+        "clear_async",
+        "keys_async",
+        "clear_all_async",
+        "keys_async",
+    ]
+
+
 def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     import dspy_agent_tools.durable._dbos as dbos_module
 

@@ -568,6 +568,77 @@ def test_durable_wraps_durable_dspy_module_with_rlm(launched_runtime):
     assert not any(name.endswith(".forward") for name in names)
 
 
+@pytest.fixture
+def rlm_weather_lm():
+    answers = {
+        "1/4": {
+            "reasoning": "call tool",
+            "code": "out = get_weather(city='Paris')",
+        },
+        "2/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(out))"},
+        "3/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(out))"},
+    }
+    lm = KeyedLM(answers)
+    dspy.configure(lm=lm)
+    return lm
+
+
+@pytest.mark.parametrize("style", ["sync", "async"])
+@pytest.mark.skipif(
+    shutil.which("deno") is None,
+    reason="Deno is required to run the real dspy.RLM test",
+)
+async def test_durable_wraps_module_with_async_aforward_rlm_tools(
+    style, rlm_weather_lm, launched_runtime
+):
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    calls: list[str] = []
+
+    def get_weather(city: str) -> str:
+        """Get the weather for a city."""
+        calls.append(city)
+        return "sunny"
+
+    @Durable.durable_object(unique_name("combined-rlm-aforward"))
+    class WeatherAgent(DurableDSPyModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.program = dspy.RLM(
+                "question -> answer", tools=[get_weather], max_iters=4
+            )
+
+        @Durable.workflow(name=unique_name("rlm-aforward"))
+        async def aforward(self, question: str) -> dspy.Prediction:
+            history = self.state.get("history", default=[])
+            if style == "sync":
+                prediction = self.program(question=question)
+            else:
+                prediction = await self.program.acall(question=question)
+            history.append({"question": question, "answer": prediction.answer})
+            self.state.set("history", history)
+            return prediction
+
+    agent_obj = WeatherAgent.ref("session-1")
+    agent = Durable(agent_obj, name=unique_name("combined-rlm-aforward-run"))
+    result = await agent.acall(question="What is the weather in Paris?")
+    assert result.answer == "sunny"
+    assert calls == ["Paris"]
+    assert await agent_obj.state.get_async("history") == [
+        {"question": "What is the weather in Paris?", "answer": "sunny"}
+    ]
+    run = await agent.astart(question="again?")
+    assert (await run.aresult()).answer == "sunny"
+    names = [step["function_name"] for step in run.steps()]
+    assert "get_weather" in names
+    assert any(name.startswith(f"{agent.name}:llm:program") for name in names)
+    assert "DBOS.objectState.get" in names
+    assert "DBOS.objectState.set" in names
+    assert not any(name.endswith(".aforward") for name in names)
+
+
 def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
