@@ -71,6 +71,26 @@ def test_dbos_loader():
     assert load_dbos().__name__ == "dbos"
 
 
+def test_submodules_fall_back_for_plain_objects():
+    class Bare:
+        pass
+
+    bare = Bare()
+    assert agent_module._submodules(bare) == [bare]
+
+
+def test_durable_object_decorator_requires_dbos_3_8(monkeypatch):
+    class OldDBOS:
+        pass
+
+    class FakeDBOSModule:
+        DBOS = OldDBOS
+
+    monkeypatch.setattr(agent_module, "load_dbos", lambda: FakeDBOSModule)
+    with pytest.raises(ImportError, match="3.8"):
+        Durable.durable_object("OldObject")
+
+
 def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     import dspy_agent_tools.durable._dbos as dbos_module
 
