@@ -467,7 +467,8 @@ is still one run with predictor, tool, and state steps in `run.steps()`. Inside
 an async `aforward`, both async calls (`await self.state.get_async(...)`,
 `await self.program.acall(...)`) and sync-looking calls (`self.state.get(...)`,
 `self.program(...)`, tools) work; sync state operations are routed through the
-async state API when an event loop is active.
+async state API when an event loop is active. This includes RLM sandbox host
+tools and predictors in both sync and awaited async calls.
 
 ## Workers, queues, and schedules
 
