@@ -46,6 +46,7 @@ from .tool import (
     mark_workflow_tool,
     summarize,
     tool_name,
+    unwrap_workflow_method,
     wrap_tool,
 )
 
@@ -91,6 +92,37 @@ def _submodules(module: Any) -> list[Any]:
     if callable(named):
         return [submodule for _, submodule in named()]
     return [module]
+
+
+def _module_call_target(module: Any) -> Any | None:
+    """Resolve a callable that bypasses an outer workflow wrapper on forward.
+
+    A ``DurableDSPyModule`` can decorate ``forward``/``aforward`` with a DBOS
+    workflow or a ``Durable.workflow`` wrapper for standalone durable-object
+    use. When wrapped with ``Durable(...)``, call the plain underlying method so
+    the Durable workflow owns the run instead of starting a nested workflow.
+    """
+    method = "forward"
+    class_attr = inspect.getattr_static(type(module), method, None)
+    if class_attr is None:
+        method = "aforward"
+        class_attr = inspect.getattr_static(type(module), method, None)
+    if class_attr is None:
+        return None
+    from .function import DurableFunction
+
+    if isinstance(class_attr, DurableFunction):
+        function = class_attr.function
+        if hasattr(function, "__get__"):
+            return function.__get__(module, type(module))
+        return function
+    bound = getattr(module, method, None)
+    if bound is None:
+        return None
+    plain = unwrap_workflow_method(bound)
+    if plain is not None:
+        return plain
+    return bound if method == "aforward" else None
 
 
 def _step_options(
@@ -769,11 +801,20 @@ class DurableAgent:
     def _call_module(self, module: Module, inputs: dict[str, Any]) -> Any:
         import dspy
 
+        target = _module_call_target(module)
         with dspy.context(allow_tool_async_sync_conversion=True):
             if self._lm is None:
-                return module(**inputs)
-            with dspy.context(lm=self._lm):
-                return module(**inputs)
+                result = target(**inputs) if target is not None else module(**inputs)
+            else:
+                with dspy.context(lm=self._lm):
+                    result = (
+                        target(**inputs) if target is not None else module(**inputs)
+                    )
+        if inspect.isawaitable(result):
+            from .tool import run_coroutine
+
+            return run_coroutine(result)
+        return result
 
     # ------------------------------------------------------------------
     # Public execution surface
