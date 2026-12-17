@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import shutil
 from typing import Any
 
 import dspy
@@ -38,6 +39,40 @@ def _react(signature: str, tools: list[object]) -> Any:
     # DSPy's runtime accepts signature strings; its annotation only advertises
     # Signature classes.
     return dspy.ReAct(signature, tools=tools)  # ty: ignore[invalid-argument-type]
+
+
+def _durable_object_counter() -> Any:
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dbos import DurableObject
+
+    object_name = unique_name("counter")
+
+    @DBOS.durable_object(object_name)
+    class Counter(DurableObject):
+        @DBOS.workflow()
+        def bump(self, by: int = 1) -> int:
+            """Increment the durable counter."""
+            count = self.state.get("count", 0) + by
+            self.state.set("count", count)
+            return count
+
+    return Counter
+
+
+BUMP_ANSWERS = {
+    "[[ ## answer ## ]]": {"reasoning": "done", "answer": "done"},
+    "observation_0": {
+        "next_thought": "done",
+        "next_tool_name": "finish",
+        "next_tool_args": {},
+    },
+    "next_tool_name": {
+        "next_thought": "bump",
+        "next_tool_name": "bump",
+        "next_tool_args": {"by": 2},
+    },
+}
 
 
 REACT_ANSWERS = {
@@ -278,6 +313,79 @@ def test_react_agent_checkpoints_llm_and_tool_calls():
     assert first_llm["llm"]
     # The DBOS viewer renders this envelope as plain data, not a Python pickle.
     json.dumps(first_llm)
+
+
+def test_react_accepts_durable_object_workflow_method_tool():
+    Counter = _durable_object_counter()
+    counter = Counter.ref("react-bound")
+    dspy.configure(lm=KeyedLM(BUMP_ANSWERS))
+    agent = Durable(
+        _react("question -> answer", [counter.bump]),
+        name=unique_name("react-object"),
+    )
+    run = agent.start(question="bump?")
+    assert run.result().answer == "done"
+    assert counter.state.get("count") == 2
+    names = [step["function_name"] for step in run.steps()]
+    workflow_name = counter.bump.__func__.dbos_function_name
+    assert workflow_name in names
+    assert "bump" not in names
+
+
+def test_workflow_tool_decorator_runs_wrapper_at_workflow_level():
+    Counter = _durable_object_counter()
+    counter = Counter.ref("react-wrapped")
+
+    @Durable.workflow_tool
+    def bump() -> int:
+        """Bump the durable counter."""
+        return counter.bump(3)
+
+    answers = {
+        **BUMP_ANSWERS,
+        "next_tool_name": {
+            "next_thought": "bump",
+            "next_tool_name": "bump",
+            "next_tool_args": {},
+        },
+    }
+    dspy.configure(lm=KeyedLM(answers))
+    agent = Durable(
+        _react("question -> answer", [bump]),
+        name=unique_name("react-wrapped-object"),
+    )
+    run = agent.start(question="bump?")
+    assert run.result().answer == "done"
+    assert counter.state.get("count") == 3
+    names = [step["function_name"] for step in run.steps()]
+    assert counter.bump.__func__.dbos_function_name in names
+    assert "bump" not in names
+
+
+@pytest.mark.skipif(
+    shutil.which("deno") is None,
+    reason="Deno is required to run the real dspy.RLM test",
+)
+def test_rlm_accepts_durable_object_workflow_method_tool():
+    Counter = _durable_object_counter()
+    counter = Counter.ref("rlm-bound")
+    answers = {
+        "1/4": {"reasoning": "bump", "code": "result = bump(by=4)"},
+        "2/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(result))"},
+        "3/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(result))"},
+    }
+    dspy.configure(lm=KeyedLM(answers))
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[counter.bump], max_iters=4),
+        name=unique_name("rlm-object"),
+    )
+    run = agent.start(question="?")
+    result = run.result()
+    assert result.answer == "4"
+    assert counter.state.get("count") == 4
+    names = [step["function_name"] for step in run.steps()]
+    assert counter.bump.__func__.dbos_function_name in names
+    assert "bump" not in names
 
 
 def test_agent_call_is_synchronous():

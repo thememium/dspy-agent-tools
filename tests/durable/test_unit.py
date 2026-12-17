@@ -712,6 +712,86 @@ async def test_function_helpers_acall():
     assert await async_fn.acall(value=3) == 6
 
 
+def test_workflow_tools_detect_durable_object_methods_and_markers():
+    import dbos as dbos_module
+
+    if not hasattr(dbos_module.DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dbos import DurableObject
+
+    DBOS = dbos_module.DBOS
+
+    @DBOS.durable_object(unique_name("unit-counter"))
+    class Counter(DurableObject):
+        @DBOS.workflow()
+        def bump(self) -> int:
+            return 1
+
+        @DBOS.step()
+        def double(self, value: int) -> int:
+            return value * 2
+
+        def plain(self) -> int:
+            return 3
+
+    class Plain:
+        @DBOS.workflow()
+        def workflow(self) -> int:
+            return 1
+
+    counter = Counter.ref("c1")
+    method = counter.bump
+    method_tool = dspy.Tool(method)
+    assert tool_module.is_workflow_tool(method)
+    assert tool_module.is_workflow_tool(method_tool)
+    assert not tool_module.is_workflow_tool(counter.double)
+    assert not tool_module.is_workflow_tool(counter.plain)
+    assert not tool_module.is_workflow_tool(Plain().workflow)
+    assert not tool_module.is_workflow_tool(lambda: None)
+    assert tool_module.wrap_tool(method) is method
+    assert tool_module.wrap_tool(method_tool) is method_tool
+
+    @Durable.workflow_tool
+    def wrapped() -> int:
+        return counter.bump()
+
+    @Durable.workflow_tool()
+    def wrapped_parens() -> int:
+        return counter.bump()
+
+    assert tool_module.is_workflow_tool(wrapped)
+    assert tool_module.is_workflow_tool(wrapped_parens)
+
+    plain_method = counter.plain
+    assert Durable.workflow_tool(plain_method) is plain_method
+    assert tool_module.is_workflow_tool(plain_method)
+
+
+async def test_call_tool_runs_workflow_tools_in_workflow_body(monkeypatch):
+    calls: list[int] = []
+
+    @Durable.workflow_tool
+    def sync_tool(value: int) -> int:
+        calls.append(value)
+        return value + 1
+
+    @Durable.workflow_tool
+    async def async_tool(value: int) -> int:
+        calls.append(value)
+        return value + 2
+
+    monkeypatch.setattr(tool_module, "in_workflow_body", lambda: True)
+
+    def no_step(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("workflow tools must not run inside a step")
+
+    monkeypatch.setattr(tool_module, "_run_sync_step", no_step)
+    assert tool_module.call_tool(sync_tool, (1,), {}) == 2
+    assert await tool_module.call_tool_async(sync_tool, (2,), {}) == 3
+    assert await tool_module.call_tool_async(async_tool, (3,), {}) == 5
+    assert calls == [1, 2, 3]
+
+
 def test_tool_helpers(monkeypatch):
     class Anonymous:
         pass
