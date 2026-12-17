@@ -12,9 +12,11 @@ completions embed dynamically generated signatures.
 
 from __future__ import annotations
 
+import asyncio
 import copyreg
 import importlib
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, cast
 
 try:
     import dspy
@@ -26,7 +28,7 @@ except ImportError as exc:  # pragma: no cover - depends on the environment
     ) from exc
 
 try:
-    from dbos import DurableObject
+    from dbos import DurableObject, DurableObjectState, WorkflowSerializationFormat
 except ImportError as exc:  # pragma: no cover - depends on the environment
     raise ImportError(
         "DurableDSPyModule requires DBOS 3.8 or newer. Install it with "
@@ -82,6 +84,111 @@ def _reduce_dspy_signature(
 copyreg.pickle(SignatureMeta, _reduce_dspy_signature)
 
 
+class _AsyncSafeState:
+    """Proxy for durable-object state that also accepts sync calls in asyncio."""
+
+    def __init__(self, state: DurableObjectState) -> None:
+        self._state = state
+
+    @staticmethod
+    def _in_loop() -> bool:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        return True
+
+    def _run(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        from .tool import run_coroutine
+
+        return run_coroutine(getattr(self._state, method)(*args, **kwargs))
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if self._in_loop():
+            return self._run("get_async", key, default)
+        return self._state.get(key, default)
+
+    def set(
+        self,
+        key: str,
+        value: Any,
+        *,
+        serialization_type: WorkflowSerializationFormat = WorkflowSerializationFormat.DEFAULT,
+    ) -> None:
+        if self._in_loop():
+            self._run("set_async", key, value, serialization_type=serialization_type)
+            return
+        self._state.set(key, value, serialization_type=serialization_type)
+
+    def get_many(self, keys: Iterable[str]) -> dict[str, Any]:
+        if self._in_loop():
+            return self._run("get_many_async", keys)
+        return self._state.get_many(keys)
+
+    def set_many(
+        self,
+        values: Mapping[str, Any],
+        *,
+        serialization_type: WorkflowSerializationFormat = WorkflowSerializationFormat.DEFAULT,
+    ) -> None:
+        if self._in_loop():
+            self._run("set_many_async", values, serialization_type=serialization_type)
+            return
+        self._state.set_many(values, serialization_type=serialization_type)
+
+    def clear(self, key: str) -> None:
+        if self._in_loop():
+            self._run("clear_async", key)
+            return
+        self._state.clear(key)
+
+    def clear_all(self) -> None:
+        if self._in_loop():
+            self._run("clear_all_async")
+            return
+        self._state.clear_all()
+
+    def keys(self) -> list[str]:
+        if self._in_loop():
+            return self._run("keys_async")
+        return self._state.keys()
+
+    async def get_async(self, key: str, default: Any = None) -> Any:
+        return await self._state.get_async(key, default)
+
+    async def set_async(
+        self,
+        key: str,
+        value: Any,
+        *,
+        serialization_type: WorkflowSerializationFormat = WorkflowSerializationFormat.DEFAULT,
+    ) -> None:
+        await self._state.set_async(key, value, serialization_type=serialization_type)
+
+    async def get_many_async(self, keys: Iterable[str]) -> dict[str, Any]:
+        return await self._state.get_many_async(keys)
+
+    async def set_many_async(
+        self,
+        values: Mapping[str, Any],
+        *,
+        serialization_type: WorkflowSerializationFormat = WorkflowSerializationFormat.DEFAULT,
+    ) -> None:
+        await self._state.set_many_async(values, serialization_type=serialization_type)
+
+    async def clear_async(self, key: str) -> None:
+        await self._state.clear_async(key)
+
+    async def clear_all_async(self) -> None:
+        await self._state.clear_all_async()
+
+    async def keys_async(self) -> list[str]:
+        return await self._state.keys_async()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._state, name)
+
+
 class DurableDSPyModule(DurableObject, dspy.Module):
     """Base for a class that is both a DBOS durable object and a DSPy module.
 
@@ -99,12 +206,19 @@ class DurableDSPyModule(DurableObject, dspy.Module):
       tools, and durable-object state operations in that same workflow. If
       ``forward`` or ``aforward`` is decorated with ``@Durable.workflow()`` or
       ``@DBOS.workflow()``, the wrapper is unwrapped so it still runs in the
-      same workflow instead of nesting a child workflow.
+      same workflow instead of nesting a child workflow. In async ``aforward``
+      methods, both async state methods and synchronous ``state.get/set``-style
+      calls are supported.
     """
 
     def __init__(self) -> None:
         DurableObject.__init__(self)
         dspy.Module.__init__(self)
+
+    @property
+    def state(self) -> DurableObjectState:
+        """Durable object state with async-loop-safe synchronous methods."""
+        return cast(DurableObjectState, _AsyncSafeState(self._dbos_state))
 
 
 __all__ = ["DurableDSPyModule"]

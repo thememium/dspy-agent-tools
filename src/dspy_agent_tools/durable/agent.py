@@ -51,6 +51,7 @@ from .tool import (
 )
 
 if TYPE_CHECKING:
+    from dbos import DurableObject, StepOptions, WorkflowSerializationFormat
     from dspy import Module, Tool
 
     from .function import DurableFunction
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
+_DO = TypeVar("_DO", bound="DurableObject")
 
 _AGENTS: dict[str, DurableAgent] = {}
 _AUTO_COUNTS: dict[str, int] = {}
@@ -129,7 +131,7 @@ def _step_options(
     name: str,
     retries: int,
     retry_on: Callable[[BaseException], bool] | None = None,
-) -> Any:
+) -> StepOptions:
     from dbos import StepOptions
 
     return StepOptions(
@@ -572,6 +574,12 @@ class DurableAgent:
     ) -> Any:
         if not in_workflow_body():
             return function(*args, **kwargs)
+        if _running_loop():
+            from .tool import run_coroutine
+
+            return run_coroutine(
+                self._llm_call_async(function, path, step_name, args, kwargs)
+            )
         check_pause()
         operation_id = next_operation_id()
         input_data = {"args": args, "kwargs": kwargs}
@@ -670,8 +678,14 @@ class DurableAgent:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
+        async def call_function() -> Any:
+            result = function(*args, **kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+            return result
+
         if not in_workflow_body():
-            return await function(*args, **kwargs)
+            return await call_function()
         await check_pause_async()
         operation_id = next_operation_id()
         input_data = {"args": args, "kwargs": kwargs}
@@ -691,10 +705,10 @@ class DurableAgent:
                 capture = capture_lm(dspy.settings.lm)
                 with operation_scope(operation_id):
                     if capture is None:
-                        output = await function(*args, **kwargs)
+                        output = await call_function()
                     else:
                         with dspy.context(lm=capture):
-                            output = await function(*args, **kwargs)
+                            output = await call_function()
                 if isinstance(output, dspy.Prediction):
                     rendered = jsonable(output.toDict())
                     output_type = "prediction"
@@ -810,10 +824,11 @@ class DurableAgent:
                     result = (
                         target(**inputs) if target is not None else module(**inputs)
                     )
-        if inspect.isawaitable(result):
-            from .tool import run_coroutine
+            if inspect.isawaitable(result):
+                from .tool import _sync_call_scope, run_coroutine
 
-            return run_coroutine(result)
+                with _sync_call_scope():
+                    result = run_coroutine(result)
         return result
 
     # ------------------------------------------------------------------
@@ -1201,7 +1216,13 @@ class Durable:
         return wrap_tool(fn, **options)
 
     @classmethod
-    def durable_object(cls, name: str, **options: Any) -> Any:
+    def durable_object(
+        cls,
+        name: str,
+        *,
+        serialization_type: WorkflowSerializationFormat | None = None,
+        **options: Any,
+    ) -> Callable[[type[_DO]], type[_DO]]:
         """Register a ``DurableDSPyModule`` subclass as a DBOS durable object.
 
         This is the ``Durable`` spelling of ``@DBOS.durable_object(name)`` so
@@ -1224,7 +1245,7 @@ class Durable:
                 "Durable.durable_object requires DBOS 3.8 or newer. "
                 'Install it with `uv add "dspy-agent-tools[dbos]"`.'
             )
-        return decorator(name, **options)
+        return decorator(name, serialization_type=serialization_type, **options)
 
     @classmethod
     def workflow_tool(cls, fn: Any = None) -> Any:
