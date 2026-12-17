@@ -1,6 +1,7 @@
 """Tests for browser tool functions and the Browser bundle."""
 
 import builtins
+import threading
 from pathlib import Path
 from typing import ClassVar
 
@@ -40,6 +41,11 @@ class TestModuleFunctions:
         assert (
             browser_module.browser_pdf(str(tmp_path / "nope.txt"))["status"] == "error"
         )
+
+    async def test_module_functions_run_from_event_loop(self, default_session):
+        default_session._get_tab().script_response = snapshot_response([])
+
+        assert (await browser_module.browser_snapshot())["status"] == "ok"  # ty: ignore[invalid-await]
 
     def test_module_recording_delegates_to_default_session(
         self, default_session, tmp_path, fake_ffmpeg
@@ -93,6 +99,24 @@ class TestBrowserBundle:
         assert isinstance(tools, browser_module.BrowserTools)
         assert [tool.name for tool in tools] == self.DEFAULT_NAMES
         assert all(isinstance(tool, dspy.Tool) for tool in tools)
+
+    async def test_bundle_tools_run_from_event_loop(self, fake_chrome, monkeypatch):
+        calls: list[int] = []
+
+        def snapshot(self):
+            calls.append(threading.get_ident())
+            return {"status": "ok"}
+
+        monkeypatch.setattr(BrowserSession, "snapshot", snapshot)
+        tools = browser_module.Browser()
+        try:
+            tool = {tool.name: tool for tool in tools}["browser_snapshot"]
+
+            caller = threading.get_ident()
+            assert await tool.acall() == {"status": "ok"}
+            assert calls and calls[0] != caller
+        finally:
+            tools.close()
 
     def test_session_options_build_an_isolated_session(self, tmp_path):
         tools = browser_module.Browser(

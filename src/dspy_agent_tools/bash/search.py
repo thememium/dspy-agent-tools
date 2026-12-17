@@ -2,6 +2,7 @@
 
 import time
 
+from ..utils.call import dual
 from ..utils.process import DEFAULT_TIMEOUT, render, resolve_existing
 from .engine import _engine, _fd_kwargs, _rg_kwargs
 
@@ -56,6 +57,7 @@ def _run_search(
     return _search_text(result, no_match)
 
 
+@dual
 def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
     """
     Search file contents with ripgrep-style matching and return the lines.
@@ -98,6 +100,7 @@ def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
     return render(_search_text(result, "No matches."), [], time.monotonic() - started)
 
 
+@dual
 def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
     """
     Run several ripgrep-style searches and return labeled results.
@@ -146,6 +149,7 @@ def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
     return "\n\n".join(sections) + f"\n({elapsed:.1f}s)"
 
 
+@dual
 def bash_find(pattern: str | None = None, path: str = ".", options: str = "") -> str:
     """
     Find file and directory paths by name.
@@ -185,6 +189,7 @@ def bash_find(pattern: str | None = None, path: str = ".", options: str = "") ->
     return render(_search_text(result, no_match=None), [], time.monotonic() - started)
 
 
+@dual
 def bash_find_batch(searches: list[dict[str, str]]) -> str:
     """
     Run several path lookups and return labeled results.
@@ -228,6 +233,7 @@ def bash_find_batch(searches: list[dict[str, str]]) -> str:
     return "\n\n".join(sections) + f"\n({elapsed:.1f}s)"
 
 
+@dual
 def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
     """
     Find file and directory paths matching a glob pattern.
@@ -271,6 +277,7 @@ def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
     return render(_search_text(result, no_match=None), [], time.monotonic() - started)
 
 
+@dual
 def bash_glob_batch(searches: list[dict[str, str]]) -> str:
     """
     Run several glob lookups and return labeled results.

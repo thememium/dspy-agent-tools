@@ -1,6 +1,5 @@
 """Tests for the generic Toolbox discovery facade."""
 
-import asyncio
 import sys
 from typing import Any, cast
 
@@ -39,9 +38,16 @@ class TestSearchMode:
         assert tools["search_tools"](query="add integers").startswith("1. add(a, b)")
         assert "Add two integers." in tools["get_tool_details"](name="add")
         assert tools["call_tool"](name="add", arguments={"a": 2, "b": 3}) == 5
+
+    async def test_searches_and_calls_local_tools_async(self):
+        box = Toolbox([add, dspy.Tool(greet)], mode="search")
+        tools = by_name(box)
+
         assert (
-            asyncio.run(tools["call_tool"].acall(name="greet", arguments={}))
-            == "hello world"
+            await tools["call_tool"].acall(name="add", arguments={"a": 2, "b": 3}) == 5
+        )
+        assert (
+            await tools["call_tool"].acall(name="greet", arguments={}) == "hello world"
         )
 
     def test_empty_query_returns_every_entry(self):
@@ -226,16 +232,14 @@ class TestSources:
 
         assert closer.closed
 
-    def test_async_context_manager_closes_sources(self):
+    async def test_async_context_manager_closes_sources(self):
         closer = _Closer()
         box = Toolbox(MCPTools([dspy.Tool(add)], [closer]), mode="search")
 
-        async def use():
-            async with box as entered:
-                assert entered is box
-                assert entered.entries
+        async with box as entered:
+            assert entered is box
+            assert entered.entries
 
-        asyncio.run(use())
         assert closer.closed
 
     def test_right_addition_keeps_sources_alive(self):

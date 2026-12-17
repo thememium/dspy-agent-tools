@@ -5,6 +5,8 @@ import re
 from hashlib import sha256
 from pathlib import Path
 
+from ..utils.call import dual
+
 # read_file's display prefix: a 1-based line number, right-aligned, then " | ".
 _NUMBER_PREFIX = re.compile(r"^\s*(\d+) \| ")
 
@@ -58,6 +60,7 @@ def _checked(path: str, snapshot: str) -> tuple[Path, str]:
     return edit_path, content
 
 
+@dual
 def read_file(path: str) -> tuple[str, str]:
     """
     Read a file and return:
@@ -78,6 +81,7 @@ def read_file(path: str) -> tuple[str, str]:
     return numbered, snapshot
 
 
+@dual
 def write_file(path: str, content: str, snapshot: str | None = None) -> str:
     """
     Write an entire file.
@@ -111,6 +115,7 @@ def write_file(path: str, content: str, snapshot: str | None = None) -> str:
     return _hash(content)
 
 
+@dual
 def delete_file(path: str, snapshot: str | None = None) -> str:
     """
     Delete a file.

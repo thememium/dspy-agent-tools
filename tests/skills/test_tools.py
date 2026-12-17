@@ -39,6 +39,13 @@ class TestToolSurface:
 
         assert "skill_list_skills" in by_name(tools)
 
+    async def test_tools_run_from_event_loop(self):
+        tools = by_name(Skills(SKILLS))
+
+        result = await tools["list_skills"].acall()
+
+        assert "demo-skill" in result
+
     def test_name_prefix_must_form_identifiers(self):
         with pytest.raises(ValueError, match="valid Python identifiers"):
             Skills(SKILLS, name_prefix="sk-")

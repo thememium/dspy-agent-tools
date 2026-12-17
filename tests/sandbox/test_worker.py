@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import sys
 from pathlib import Path
 
@@ -23,11 +22,11 @@ from .helpers import (
 )
 
 
-def test_async_call_runs_in_sandbox(tmp_path):
+async def test_async_call_runs_in_sandbox(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([greet], sandbox=handle, path=tmp_path)
 
-    assert asyncio.run(tools[0].acall(name="ada")) == "hello ada"
+    assert await tools[0].acall(name="ada") == "hello ada"
 
 
 def test_cleanup_ignores_remove_failures(tmp_path):
@@ -37,7 +36,7 @@ def test_cleanup_ignores_remove_failures(tmp_path):
     assert tools[0](a=1, b=2) == 3
 
 
-def test_empty_catalog_skips_registration(fake_msb, tmp_path):
+async def test_empty_catalog_skips_registration(fake_msb, tmp_path):
     tools = Sandbox(
         [],
         path=tmp_path,
@@ -48,12 +47,17 @@ def test_empty_catalog_skips_registration(fake_msb, tmp_path):
         ),
     )
 
-    async def scenario() -> None:
-        handle = await tools._ensure_handle()
-        await tools._prepare(handle)
-
-    asyncio.run(scenario())
+    handle = await tools._ensure_handle()
+    await tools._prepare(handle)
     assert tools._sent_tools == set()
+
+
+def test_guest_tools_serialize_without_host_package_reference(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    assert tools._originals["add"] is add
+    assert b"dspy_agent_tools" not in cloudpickle.dumps(tools._originals["add"])
 
 
 def test_guest_imports_uploaded_cloudpickle(tmp_path):
@@ -103,19 +107,19 @@ def test_missing_response_times_out(tmp_path):
         tools[0](a=1, b=2)
 
 
-def test_prepare_provisions_without_a_tool_call(tmp_path):
+async def test_prepare_provisions_without_a_tool_call(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([add], sandbox=handle, path=tmp_path)
 
-    asyncio.run(tools.prepare())
-    asyncio.run(tools.prepare())
+    await tools.prepare()
+    await tools.prepare()
 
     assert tools._prepared is True
     assert len(handle.detached) == 1
     assert handle.execs  # Python resolution happened
 
 
-def test_rejected_registration_falls_back(tmp_path):
+async def test_rejected_registration_falls_back(tmp_path):
     handle = FakeSandbox(tmp_path, reject_register=True)
     tools = Sandbox(
         [add],
@@ -128,11 +132,8 @@ def test_rejected_registration_falls_back(tmp_path):
         ),
     )
 
-    async def scenario() -> None:
-        handle = await tools._ensure_handle()
-        await tools._prepare(handle)
-
-    asyncio.run(scenario())
+    handle = await tools._ensure_handle()
+    await tools._prepare(handle)
     assert tools._sent_tools == set()
 
 

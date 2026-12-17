@@ -2,6 +2,7 @@
 
 import re
 
+from ..utils.call import dual
 from ..utils.process import DEFAULT_TIMEOUT, execute, render, resolve_cwd
 
 # Leading "cd <path> &&" on the first line, single plain token only. Anything
@@ -9,6 +10,7 @@ from ..utils.process import DEFAULT_TIMEOUT, execute, render, resolve_cwd
 _CD_PATTERN = re.compile(r"^\s*cd\s+(\S+)\s*&&\s*")
 
 
+@dual
 def bash_exec(
     command: str, cwd: str | None = None, timeout: int = DEFAULT_TIMEOUT
 ) -> str:

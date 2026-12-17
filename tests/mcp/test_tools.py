@@ -46,22 +46,19 @@ class TestFactory:
     def test_tools_are_marked_with_the_mcp_extra(self, tools):
         assert all(_sandbox_extras(tool) == ("mcp",) for tool in tools)
 
-    def test_tools_survive_pickling_into_a_sandbox(self, tools):
+    async def test_tools_survive_pickling_into_a_sandbox(self, tools):
         func = cloudpickle.loads(cloudpickle.dumps(tools[0].func))
 
-        assert asyncio.run(func(a=2, b=3)) == "5"
+        assert await func(a=2, b=3) == "5"
 
 
 class TestToolCalls:
-    def test_calls_server_through_dspy_tool(self, tools):
+    async def test_calls_server_through_dspy_tool(self, tools):
         by_name = {tool.name: tool for tool in tools}
 
-        async def call():
-            added = await by_name["add"].acall(a=2, b=3)
-            echoed = await by_name["echo"].acall(text="hello")
-            return added, echoed
-
-        assert asyncio.run(call()) == ("5", "hello")
+        added = await by_name["add"].acall(a=2, b=3)
+        echoed = await by_name["echo"].acall(text="hello")
+        assert (added, echoed) == ("5", "hello")
 
     def test_sync_call_without_extra_configuration(self, tools):
         by_name = {tool.name: tool for tool in tools}
@@ -97,8 +94,8 @@ class TestComposition:
         assert reversed_combined[0] is shout
         assert [tool.name for tool in reversed_combined[1:]] == ["add", "echo"]
 
-    def test_combines_multiple_servers(self):
-        with start(name_prefix="a_") as first, start(name_prefix="b_") as second:
+    async def test_combines_multiple_servers(self):
+        async with start(name_prefix="a_") as first, start(name_prefix="b_") as second:
             combined = first + second
             assert isinstance(combined, MCPTools)
             assert [tool.name for tool in combined] == [
@@ -108,11 +105,8 @@ class TestComposition:
                 "b_echo",
             ]
 
-            async def call():
-                by_name = {tool.name: tool for tool in combined}
-                return await by_name["b_add"].acall(a=1, b=1)
-
-            assert asyncio.run(call()) == "2"
+            by_name = {tool.name: tool for tool in combined}
+            assert await by_name["b_add"].acall(a=1, b=1) == "2"
 
     def test_react_accepts_mcp_tools(self, tools):
         def shout(text: str) -> str:
@@ -256,7 +250,7 @@ class TestHttpTransport:
             tools_module, "importlib", SimpleNamespace(import_module=fake_import)
         )
 
-    def test_missing_client_raises(self, monkeypatch):
+    async def test_missing_client_raises(self, monkeypatch):
         self._fake_import(monkeypatch, SimpleNamespace())
         transport = _http_transport(
             "http://example/mcp",
@@ -268,14 +262,11 @@ class TestHttpTransport:
             terminate_on_close=True,
         )
 
-        async def run():
+        with pytest.raises(ImportError, match="Streamable HTTP client"):
             async with transport():
                 pass
 
-        with pytest.raises(ImportError, match="Streamable HTTP client"):
-            asyncio.run(run())
-
-    def test_builds_sdk_http_client_and_yields_streams(self, monkeypatch):
+    async def test_builds_sdk_http_client_and_yields_streams(self, monkeypatch):
         self._fake_import(monkeypatch, _fake_streamable_sdk())
         failures = _HTTPFailures()
         transport = _http_transport(
@@ -289,13 +280,10 @@ class TestHttpTransport:
             failures=failures,
         )
 
-        async def run():
-            async with transport() as streams:
-                return streams
+        async with transport() as streams:
+            assert streams == ("read", "write")
 
-        assert asyncio.run(run()) == ("read", "write")
-
-    def test_uses_supplied_httpclient_factory(self, monkeypatch):
+    async def test_uses_supplied_httpclient_factory(self, monkeypatch):
         self._fake_import(monkeypatch, _fake_streamable_sdk())
         transport = _http_transport(
             "http://example/mcp",
@@ -307,13 +295,10 @@ class TestHttpTransport:
             terminate_on_close=True,
         )
 
-        async def run():
-            async with transport() as streams:
-                return streams
+        async with transport() as streams:
+            assert streams == ("read", "write")
 
-        assert asyncio.run(run()) == ("read", "write")
-
-    def test_sse_transport_wraps_client_factory(self, monkeypatch):
+    async def test_sse_transport_wraps_client_factory(self, monkeypatch):
         import mcp.client.sse as sse_module
 
         seen = {}
@@ -339,11 +324,8 @@ class TestHttpTransport:
             httpx_client_factory=factory,
         )
 
-        async def run():
-            async with transport() as streams:
-                return streams
-
-        assert asyncio.run(run()) == ("read", "write")
+        async with transport() as streams:
+            assert streams == ("read", "write")
         assert seen["url"] == "http://example/sse"
         assert callable(seen["httpx_client_factory"])
         assert seen["httpx_client_factory"](url="ignored") is not None

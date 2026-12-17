@@ -10,9 +10,38 @@ from __future__ import annotations
 import uuid
 from collections.abc import Generator
 
+import dspy
 import pytest
 
 from dspy_agent_tools import Durable
+
+from .helpers import KeyedLM
+
+_DIRECT_ANSWERS = {
+    "[[ ## answer ## ]]": {"reasoning": "direct", "answer": "Sunny in Paris"},
+    "next_tool_name": {
+        "next_thought": "done",
+        "next_tool_name": "finish",
+        "next_tool_args": {},
+    },
+}
+
+
+@pytest.fixture
+def direct_answers_lm():
+    lm = KeyedLM(_DIRECT_ANSWERS)
+    dspy.configure(lm=lm)
+    return lm
+
+
+@pytest.fixture
+def no_lm():
+    dspy.configure(lm=None)
+
+
+@pytest.fixture
+def launched_runtime():
+    Durable.launch()
 
 
 @pytest.fixture(scope="session", autouse=True)

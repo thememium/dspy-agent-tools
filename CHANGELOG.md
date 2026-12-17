@@ -61,6 +61,8 @@
 
 ### 🚀 Enhancements
 
+- **tools**: every exported tool and generated tool list runs synchronously or
+  awaited from async code without blocking the event loop.
 - **sandbox**: run MCP and CLI tools inside the guest. An `MCP(...)` tool
 - **sandbox**: add `Build.default()` and the packaged `DEFAULT_DOCKERFILE` so
 - **sandbox**: reuse a named `ephemeral=False` sandbox by starting it again

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import logging
 import pickle
@@ -687,7 +686,6 @@ def test_function_helpers():
 
     async_fn = DurableFunction(double, name=unique_name("async-fn"))
     assert async_fn._execute(value=2) == 4
-    assert asyncio.run(async_fn.acall(value=3)) == 6
 
     def fail() -> None:
         raise ValueError("boom")
@@ -706,6 +704,14 @@ def test_function_helpers():
     assert queued.enqueue(value=4).result() == 4
 
 
+async def test_function_helpers_acall():
+    async def double(value: int) -> int:
+        return value * 2
+
+    async_fn = DurableFunction(double, name=unique_name("async-fn-acall"))
+    assert await async_fn.acall(value=3) == 6
+
+
 def test_tool_helpers(monkeypatch):
     class Anonymous:
         pass
@@ -717,23 +723,6 @@ def test_tool_helpers(monkeypatch):
     assert tool_module.summarize([1, "x"]) == [1, "x"]
     assert tool_module.summarize({"a": 1}) == {"a": 1}
     assert tool_module.summarize(object()).startswith("<object>")
-
-    async def value() -> int:
-        return 1
-
-    async def outer() -> int:
-        return tool_module.run_coroutine(value())
-
-    assert asyncio.run(outer()) == 1
-
-    async def broken() -> int:
-        raise ValueError("boom")
-
-    async def outer_error() -> None:
-        with pytest.raises(ValueError):
-            tool_module.run_coroutine(broken())
-
-    asyncio.run(outer_error())
 
     def add(a: int, b: int) -> int:
         """Add."""
@@ -756,6 +745,19 @@ def test_tool_helpers(monkeypatch):
 
     with pytest.raises(TypeError):
         tool_module.wrap_tool(42)
+
+
+async def test_tool_helpers_run_coroutine_in_event_loop():
+    async def value() -> int:
+        return 1
+
+    assert tool_module.run_coroutine(value()) == 1
+
+    async def broken() -> int:
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError):
+        tool_module.run_coroutine(broken())
 
 
 def test_async_tool_and_failing_tool_in_react():
@@ -844,24 +846,20 @@ def test_human_prompt_helpers(monkeypatch):
         human_module._prompt("Open", {"choices": None})
 
 
-def test_async_matches_falls_back_when_binding_fails():
+async def test_async_matches_falls_back_when_binding_fails():
     async def predicate(*_args: Any, **_kwargs: Any) -> bool:
         return True
 
     def tool(one: int, two: int) -> int:
         return one + two
 
-    assert (
-        asyncio.run(human_module._matches_async(predicate, tool, (1, 2, 3), {})) is True
-    )
+    assert await human_module._matches_async(predicate, tool, (1, 2, 3), {}) is True
 
 
-def test_async_wait_for_human_requires_workflow():
+async def test_async_wait_for_human_requires_workflow():
     with pytest.raises(NotInWorkflow):
-        asyncio.run(
-            human_module._wait_for_human_async(
-                "question", EventType.QUESTION_REQUESTED, "q"
-            )
+        await human_module._wait_for_human_async(
+            "question", EventType.QUESTION_REQUESTED, "q"
         )
 
 
@@ -873,10 +871,19 @@ def test_matches_supports_async_predicate():
         return None
 
     assert human_module._matches(predicate, tool, (), {}) is True
-    assert asyncio.run(human_module._matches_async(predicate, tool, (), {})) is True
 
 
-def test_async_approval_wrapper_outside_workflow(monkeypatch):
+async def test_matches_async_supports_async_predicate():
+    async def predicate(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    def tool() -> None:
+        return None
+
+    assert await human_module._matches_async(predicate, tool, (), {}) is True
+
+
+async def test_async_approval_wrapper_outside_workflow(monkeypatch):
     monkeypatch.setattr(human_module, "_can_prompt", lambda: True)
 
     def deploy() -> str:
@@ -884,13 +891,10 @@ def test_async_approval_wrapper_outside_workflow(monkeypatch):
 
     wrapped = Human(deploy)
 
-    async def call() -> Any:
-        return await wrapped()
-
     monkeypatch.setattr("builtins.input", lambda _prompt: "y")
-    assert asyncio.run(call()) == "deployed"
+    assert await wrapped() == "deployed"
     monkeypatch.setattr("builtins.input", lambda _prompt: "n")
-    assert asyncio.run(call())["status"] == "rejected"
+    assert (await wrapped())["status"] == "rejected"
 
 
 def test_human_tool_and_predicate():
@@ -1013,7 +1017,6 @@ def test_durable_private_helpers_and_schedules(monkeypatch):
     callback = lambda: None
     assert agent_module._callbacks(callback) == [callback]
     assert context.current_facade_agent() is None
-    asyncio.run(context.check_pause_async())
 
     class Client:
         def list_schedules(self, **filters: Any) -> list[dict[str, Any]]:
@@ -1023,10 +1026,14 @@ def test_durable_private_helpers_and_schedules(monkeypatch):
     assert Durable.list_schedules(status="ACTIVE") == [
         {"schedule_name": "nightly", "status": "ACTIVE"}
     ]
-    asyncio.run(Durable.pause_point_async())
 
 
-def test_async_llm_checkpoint_branches(monkeypatch):
+async def test_async_private_helpers():
+    await context.check_pause_async()
+    await Durable.pause_point_async()
+
+
+async def test_async_llm_checkpoint_branches(monkeypatch, no_lm):
     from dbos import DBOS
 
     async def no_pause() -> None:
@@ -1035,7 +1042,6 @@ def test_async_llm_checkpoint_branches(monkeypatch):
     monkeypatch.setattr(agent_module, "check_pause_async", no_pause)
     monkeypatch.setattr(agent_module, "next_operation_id", lambda: "op")
     monkeypatch.setattr(agent_module, "emit", lambda *args, **kwargs: None)
-    dspy.configure(lm=None)
     fake = cast(Any, SimpleNamespace(retries=0, retry_on=None))
 
     async def value() -> str:
@@ -1043,9 +1049,7 @@ def test_async_llm_checkpoint_branches(monkeypatch):
 
     monkeypatch.setattr(agent_module, "in_workflow_body", lambda: False)
     assert (
-        asyncio.run(
-            agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
-        )
+        await agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
         == "value"
     )
 
@@ -1056,9 +1060,7 @@ def test_async_llm_checkpoint_branches(monkeypatch):
 
     monkeypatch.setattr(DBOS, "run_step_async", staticmethod(run_body))
     assert (
-        asyncio.run(
-            agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
-        )
+        await agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
         == "value"
     )
 
@@ -1072,8 +1074,8 @@ def test_async_llm_checkpoint_branches(monkeypatch):
         }
 
     monkeypatch.setattr(DBOS, "run_step_async", staticmethod(prediction))
-    predicted = asyncio.run(
-        agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
+    predicted = await agent_module.DurableAgent._llm_call_async(
+        fake, value, "p", "s", (), {}
     )
     assert predicted.answer == "ok"
 
@@ -1085,8 +1087,8 @@ def test_async_llm_checkpoint_branches(monkeypatch):
         }
 
     monkeypatch.setattr(DBOS, "run_step_async", staticmethod(legacy_envelope))
-    assert asyncio.run(
-        agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
+    assert await agent_module.DurableAgent._llm_call_async(
+        fake, value, "p", "s", (), {}
     ) == {"nested": (1, 2)}
 
     async def legacy(_options: Any, _body: Any) -> str:
@@ -1094,9 +1096,7 @@ def test_async_llm_checkpoint_branches(monkeypatch):
 
     monkeypatch.setattr(DBOS, "run_step_async", staticmethod(legacy))
     assert (
-        asyncio.run(
-            agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
-        )
+        await agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
         == "legacy"
     )
 
@@ -1105,12 +1105,10 @@ def test_async_llm_checkpoint_branches(monkeypatch):
 
     monkeypatch.setattr(DBOS, "run_step_async", staticmethod(failed))
     with pytest.raises(ValueError, match="boom"):
-        asyncio.run(
-            agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
-        )
+        await agent_module.DurableAgent._llm_call_async(fake, value, "p", "s", (), {})
 
 
-def test_async_pause_branches(monkeypatch):
+async def test_async_pause_branches(monkeypatch):
     from dspy_agent_tools.durable import context as context_module
 
     messages = [
@@ -1136,11 +1134,11 @@ def test_async_pause_branches(monkeypatch):
     state = context_module.WorkflowState("agent", "run")
     token = context_module._STATE.set(state)
     try:
-        asyncio.run(context_module.check_pause_async())
+        await context_module.check_pause_async()
         state.paused = True
-        asyncio.run(context_module.check_pause_async())
+        await context_module.check_pause_async()
         state.paused = False
-        asyncio.run(context_module.check_pause_async())
+        await context_module.check_pause_async()
     finally:
         context_module._STATE.reset(token)
     assert EventType.RUN_PAUSED in events
@@ -1358,16 +1356,12 @@ def test_run_fork_and_retry(monkeypatch):
     assert Run("parent").retry().id == "parent"
 
 
-def test_run_async_events():
-    dspy.configure(lm=KeyedLM(DIRECT_ANSWERS))
+async def test_run_async_events(direct_answers_lm, launched_runtime):
     agent = Durable(_module(), name=unique_name("events"))
     run = agent.start(question="?")
     run.result()
 
-    async def consume() -> list[Any]:
-        return [event async for event in run.aevents()]
-
-    assert asyncio.run(consume())
+    assert [event async for event in run.aevents()]
     assert list(run)
 
 
@@ -1466,7 +1460,7 @@ def test_verbose_logging_controls(caplog):
     runtime_module.runtime().set_verbose(False)
 
 
-def test_capturing_lm():
+async def test_capturing_lm():
     from dspy.clients.base_lm import BaseLM
 
     from dspy_agent_tools.durable.lm import CapturingLM, capture_lm
@@ -1486,7 +1480,7 @@ def test_capturing_lm():
     capture = capture_lm(lm)
     assert isinstance(capture, CapturingLM)
     assert capture("prompt") == ["sync"]
-    assert asyncio.run(capture.acall("prompt")) == ["async"]
+    assert await capture.acall("prompt") == ["async"]
     assert capture.responses == [["sync"], ["async"]]
     assert capture.extra == "delegated"
     assert repr(capture) == "CapturingLM(fake)"

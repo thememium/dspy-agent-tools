@@ -1,6 +1,5 @@
 """Tests for retry handling in dspy_agent_tools.mcp."""
 
-import asyncio
 import json
 import time
 from types import SimpleNamespace
@@ -16,10 +15,10 @@ class TestReadOnlyRetry:
             by_name = {tool.name: tool for tool in tools}
             assert json.loads(by_name["flaky_read"](text="hi")) == {"echo": "hi"}
 
-    def test_async_path_replays_too(self):
+    async def test_async_path_replays_too(self):
         with start_retry(retry_timeout=5) as tools:
             by_name = {tool.name: tool for tool in tools}
-            result = asyncio.run(by_name["flaky_read"].acall(text="hi"))
+            result = await by_name["flaky_read"].acall(text="hi")
             assert json.loads(result) == {"echo": "hi"}
 
     def test_structured_mode_replays_mapping_payloads(self):
@@ -57,26 +56,26 @@ class TestHttpFailures:
     def _response(self, status, url="http://example/mcp"):
         return SimpleNamespace(status_code=status, request=SimpleNamespace(url=url))
 
-    def test_describes_auth_failures(self):
+    async def test_describes_auth_failures(self):
         failures = _HTTPFailures()
-        asyncio.run(failures.record(self._response(401)))
+        await failures.record(self._response(401))
         assert failures.describe() == (
             "MCP server answered HTTP 401 from http://example/mcp; pass "
             "headers={'Authorization': 'Bearer <token>'} or an auth= handler to MCP()"
         )
 
-    def test_describes_not_found(self):
+    async def test_describes_not_found(self):
         failures = _HTTPFailures()
-        asyncio.run(failures.record(self._response(404)))
+        await failures.record(self._response(404))
         assert failures.describe() == (
             "MCP server answered HTTP 404 from http://example/mcp; "
             "the MCP endpoint was not found, check the URL"
         )
 
-    def test_describes_other_statuses_without_hint(self):
+    async def test_describes_other_statuses_without_hint(self):
         failures = _HTTPFailures()
         assert failures.describe() is None
-        asyncio.run(failures.record(self._response(200)))
+        await failures.record(self._response(200))
         assert failures.describe() is None
-        asyncio.run(failures.record(self._response(500, url="")))
+        await failures.record(self._response(500, url=""))
         assert failures.describe() == "MCP server answered HTTP 500"

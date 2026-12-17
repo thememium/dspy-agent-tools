@@ -3,10 +3,12 @@
 import difflib
 import textwrap
 
+from ..utils.call import dual
 from ._tree_sitter import get_parser
 from .io import _checked, _hash, _unnumber
 
 
+@dual
 def edit_file(
     path: str,
     snapshot: str,

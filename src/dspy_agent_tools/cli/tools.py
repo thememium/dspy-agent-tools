@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from plumbum import CommandNotFound, local
 
+from ..utils.call import dual
 from ..utils.dspy import load_tool
 from ..utils.process import DEFAULT_TIMEOUT, resolve_cwd
 from .argv import (
@@ -91,6 +92,7 @@ def _build_command_tools(
         seen.add(key)
         signature = _command_signature(command)
 
+        @dual
         def run(**kwargs: Any) -> str:
             return _run_argv(
                 executable,
@@ -133,6 +135,7 @@ def _build_tools(
     """Build the three discovery tools over one executable."""
     Tool = load_tool(_LOAD_TOOL_MESSAGE)
 
+    @dual
     def search_commands(query: str, limit: int = 8) -> str | list[dict[str, Any]]:
         """Search this CLI's command tree by name and description."""
         nodes = discovery.search(query, limit)
@@ -140,6 +143,7 @@ def _build_tools(
             return _search_records(nodes)
         return _search_text(nodes)
 
+    @dual
     def get_command_help(command: str = "") -> str | dict[str, Any]:
         """Return usage, subcommands, flags, and raw help for one command."""
         node = discovery.resolve(str(command or ""))
@@ -147,6 +151,7 @@ def _build_tools(
             return _details_record(node, max_help_chars)
         return _details_text(node, max_help_chars)
 
+    @dual
     def run_command(command: str = "", args: list[str] | None = None) -> str:
         """Run a command path with argv strings; no shell is used."""
         return discovery.run(str(command or ""), _normalize_args(args))

@@ -17,6 +17,13 @@ class TestToolboxIntegration:
             "fake_run_command",
         }
 
+    async def test_discovery_tools_run_from_event_loop(self, tmp_path):
+        tools = by_name(make(tmp_path))
+
+        result = await tools["fake_run_command"].acall(command="status")
+
+        assert result.startswith("status ok")
+
 
 class TestCodeMode:
     def test_search_returns_records(self, tmp_path):

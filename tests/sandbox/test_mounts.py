@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from dspy_agent_tools import Sandbox
@@ -16,7 +14,7 @@ from .helpers import (
 )
 
 
-def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
+async def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     workspace = tmp_path / "project"
     extra = tmp_path / "cache"
     other = tmp_path / "shared"
@@ -36,7 +34,7 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     assert tools.workspace == "/workspace"
     assert tools.mounts[0] == Mount(str(workspace), "/workspace", False)
     assert tools.mounts[1].guest == "/workspace/cache"
-    assert tools[0](a=1, b=2) == 3
+    assert await tools[0].acall(a=1, b=2) == 3
 
     created = fake_msb.created[-1]
     assert created["name"] == "worker"
@@ -51,7 +49,7 @@ def test_image_creation_mounts_workspace_and_extra_folders(fake_msb, tmp_path):
     assert volumes["/data"].readonly is True
     assert "timeout" not in created
 
-    asyncio.run(tools.aclose())
+    await tools.aclose()
     assert created["handle"].destroyed is True
 
 
@@ -162,12 +160,12 @@ def test_path_none_mounts_nothing(fake_msb, tmp_path):
     assert fake_msb.created[-1]["workdir"] == "/"
 
 
-def test_path_none_creates_the_workspace_in_the_guest(tmp_path):
+async def test_path_none_creates_the_workspace_in_the_guest(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([add], sandbox=handle, path=None)
 
-    assert tools[0](a=1, b=2) == 3
-    assert asyncio.run(handle.fs.exists("/workspace"))
+    assert await tools[0].acall(a=1, b=2) == 3
+    assert await handle.fs.exists("/workspace")
 
 
 def test_default_mounts_nothing(fake_msb):
