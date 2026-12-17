@@ -3,6 +3,7 @@
 import re
 import shlex
 
+from ..utils.call import dual
 from ..utils.process import execute, render, resolve_existing
 
 _JUNK_TAGS = ["script", "style", "noscript", "iframe", "svg", "nav", "footer", "header"]
@@ -66,6 +67,7 @@ def _is_junk(element) -> bool:
     return not tokens.isdisjoint(_JUNK_TOKENS)
 
 
+@dual
 def bash_curl(url: str, options: str = "-sSL") -> str:
     """
     Fetch a URL with curl and return the response body.
@@ -92,6 +94,7 @@ def bash_curl(url: str, options: str = "-sSL") -> str:
     return render(output, notices, elapsed)
 
 
+@dual
 def bash_fetch(url: str, options: str = "-sSL") -> str:
     """
     Fetch a web page and return its readable content as markdown.
@@ -175,6 +178,7 @@ def bash_fetch(url: str, options: str = "-sSL") -> str:
         return render(f"[Error] HTML processing failed: {exc}", notices, elapsed)
 
 
+@dual
 def bash_ls(path: str = ".", options: str = "-la") -> str:
     """
     List the entries of a directory with ls.
