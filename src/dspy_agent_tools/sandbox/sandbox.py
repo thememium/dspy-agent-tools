@@ -576,9 +576,11 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     async def _call(self, func: Any, kwargs: dict[str, Any], name: str) -> Any:
         """Run a tool in the guest, or in the host process when it cannot cross."""
         if name in self._host_tools:
-            value = func(**kwargs)
+            if inspect.iscoroutinefunction(func):
+                return await func(**kwargs)
+            value = await asyncio.to_thread(func, **kwargs)
             if inspect.isawaitable(value):
-                value = await value
+                return await value
             return value
         return await self._invoke(func, kwargs, name)
 
