@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Self, cast
 
+from ..utils.call import dual
 from ..utils.dspy import load_tool
 from . import (
     _pydoll,
@@ -20,6 +21,7 @@ from . import session as session_module
 _default_session = session_module.BrowserSession()
 
 
+@dual
 def browser(
     action: config.Action,
     target: config.TextArg | None = None,
@@ -82,6 +84,7 @@ def browser(
     return _default_session.browser(action, target, value, timeout)
 
 
+@dual
 def browser_open(
     url: config.TextArg,
     max_nodes: int | str = config._DEFAULT_SNAPSHOT_NODES,
@@ -98,6 +101,7 @@ def browser_open(
     return _default_session.open(url, max_nodes, format, timeout)
 
 
+@dual
 def browser_snapshot(
     max_nodes: int | str = config._DEFAULT_SNAPSHOT_NODES,
     format: config.SnapshotFormat = config._DEFAULT_SNAPSHOT_FORMAT,
@@ -124,6 +128,7 @@ def browser_snapshot(
     return _default_session.snapshot(max_nodes, format)
 
 
+@dual
 def browser_tabs(
     action: str = "list",
     value: config.TextArg | None = None,
@@ -151,6 +156,7 @@ def browser_tabs(
     return _default_session.tabs(action, value, timeout)
 
 
+@dual
 def browser_cookies(
     action: str = "get",
     value: config.TextArg | None = None,
@@ -175,6 +181,7 @@ def browser_cookies(
     return _default_session.cookies(action, value)
 
 
+@dual
 def browser_network(
     action: str = "requests",
     value: config.TextArg | None = None,
@@ -200,6 +207,7 @@ def browser_network(
     return _default_session.network(action, value, limit)
 
 
+@dual
 def browser_screenshot(
     path: str | None = None,
     full_page: bool = False,
@@ -219,6 +227,7 @@ def browser_screenshot(
     return _default_session.screenshot(path, full_page, quality, as_base64)
 
 
+@dual
 def browser_evaluate(script: config.TextArg, await_promise: bool = True) -> dict:
     """Run JavaScript in the current page and return its value.
 
@@ -232,6 +241,7 @@ def browser_evaluate(script: config.TextArg, await_promise: bool = True) -> dict
     return _default_session.evaluate(script, await_promise)
 
 
+@dual
 def browser_record_start(
     path: str | None = None,
     fps: float = config._DEFAULT_RECORDING_FPS,
@@ -263,6 +273,7 @@ def browser_record_start(
     )
 
 
+@dual
 def browser_record_stop() -> dict:
     """Stop the active recording and encode its frames into the video file.
 
@@ -289,6 +300,7 @@ def _close_payload(session: session_module.BrowserSession) -> dict:
     return payload
 
 
+@dual
 def browser_close() -> dict:
     """Stop this browser session early and release Chrome and its profile.
 
@@ -300,6 +312,7 @@ def browser_close() -> dict:
     return _close_payload(_default_session)
 
 
+@dual
 def browser_wait_response(url: str, timeout: float = 15) -> dict:
     """Wait for a response or failure matching a URL substring or request id.
 
@@ -309,16 +322,19 @@ def browser_wait_response(url: str, timeout: float = 15) -> dict:
     return _default_session.wait_response(url, timeout)
 
 
+@dual
 def browser_pdf(path: str, width: float = 8.5, height: float = 11.0) -> dict:
     """Print the current page to a PDF at path; paper dimensions are inches."""
     return _default_session.pdf(path, width, height)
 
 
+@dual
 def browser_save_tabs(path: str) -> dict:
     """Save open tab URLs and the active tab to a JSON file."""
     return _default_session.save_tabs(path)
 
 
+@dual
 def browser_restore_tabs(path: str) -> dict:
     """Open tabs from a previously saved JSON file alongside existing tabs."""
     return _default_session.restore_tabs(path)
@@ -334,7 +350,7 @@ def _bind(
     recover = getattr(getattr(method, "__self__", None), "recover", None)
     if callable(recover):
         vars(bound)["__durable_recover__"] = recover
-    return bound
+    return dual(bound)
 
 
 def _bind_close(session: session_module.BrowserSession) -> Callable[..., Any]:
@@ -343,7 +359,7 @@ def _bind_close(session: session_module.BrowserSession) -> Callable[..., Any]:
         return _close_payload(session)
 
     vars(bound)["__durable_recover__"] = session.recover
-    return bound
+    return dual(bound)
 
 
 class BrowserTools(list):
@@ -411,6 +427,7 @@ def _build_tools(
                 for parameter in signature.parameters.values()
             ]
 
+            @dual
             @functools.wraps(browser_record_start)
             def record_start(*args: Any, **kwargs: Any) -> dict:
                 if len(args) < 6:
