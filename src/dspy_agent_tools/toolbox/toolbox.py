@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, Self
 
+from ..utils.call import dual
 from ..utils.dspy import load_tool
 from .catalog import CatalogEntry, _tool_entry
 from .facade import _renamed, build_facade
@@ -76,7 +77,7 @@ def _collect_entries(
             add(_tool_entry(node, name_prefix))
             return
         if callable(node) and not isinstance(node, (str, bytes)):
-            add(_tool_entry(Tool(node), name_prefix))
+            add(_tool_entry(Tool(dual(node)), name_prefix))
             return
         if isinstance(node, (str, bytes)):
             raise TypeError(
