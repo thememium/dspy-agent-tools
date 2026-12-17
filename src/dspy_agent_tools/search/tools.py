@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..utils.call import dual
 from .config import (
     NEWS_ENGINES,
     SEARCH_BUDGET_S,
@@ -15,6 +16,7 @@ from .engine import _search
 from .results import _result_payload
 
 
+@dual
 def web_search(
     query: str,
     max_results: int = 5,
@@ -54,6 +56,7 @@ def web_search(
     return _result_payload("text", query, [], status, error)
 
 
+@dual
 def web_news(
     query: str,
     max_results: int = 5,
