@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.1.23 (2026-12-17)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.22...v0.1.23)
+
+### 🚀 Enhancements
+
+- **durable**: add workflow_tool decorator and workflow‑tool support ([7d06e00](https://github.com/thememium/dspy-agent-tools/commit/7d06e0022531b6d4aece9ce1cfdf3755bcaa1e3b))
+- **tools**: add dual decorator to support sync/async tool usage (#22) ([126aa00](https://github.com/thememium/dspy-agent-tools/commit/126aa002ef19fa866f78c27c31b2ad364478b786))
+
+### 📖 Documentation
+
+- add Durable object workflow tools docs ([f7b305a](https://github.com/thememium/dspy-agent-tools/commit/f7b305afd54249af3de52560b7640e71d1334715))
+
+### 🏡 Chore
+
+- **deps**: bump dbos support to 3.6.x–3.8.x ([39f8a81](https://github.com/thememium/dspy-agent-tools/commit/39f8a815b2875f5effeaf473e202f25466acd398))
+
+### ✅ Tests
+
+- **durable**: add tests for durable object workflow tools and integration with RLM/React ([9d68405](https://github.com/thememium/dspy-agent-tools/commit/9d68405e2718f63290b0d1d1311200f61840da59))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.22 (2026-12-15)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.21...v0.1.22)
@@ -62,7 +87,6 @@
 ### 🚀 Enhancements
 
 - **tools**: every exported tool and generated tool list runs synchronously or
-  awaited from async code without blocking the event loop.
 - **sandbox**: run MCP and CLI tools inside the guest. An `MCP(...)` tool
 - **sandbox**: add `Build.default()` and the packaged `DEFAULT_DOCKERFILE` so
 - **sandbox**: reuse a named `ephemeral=False` sandbox by starting it again
@@ -92,7 +116,6 @@
 ### 🐛 Bug Fixes
 
 - **durable**: support bound durable-object workflow methods as ReAct/RLM tools
-  and add `Durable.workflow_tool` for tools that start DBOS workflows.
 - **durable**: run `Worker` handles and orchestration tools at workflow level
 - **durable**: reject `Durable.sleep()` inside a checkpointed step with an
 - **durable**: treat `MAX_RECOVERY_ATTEMPTS_EXCEEDED` as terminal so
