@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import pickle
 import shutil
 from typing import Any
 
@@ -386,6 +387,85 @@ def test_rlm_accepts_durable_object_workflow_method_tool():
     names = [step["function_name"] for step in run.steps()]
     assert counter.bump.__func__.dbos_function_name in names
     assert "bump" not in names
+
+
+def test_durable_dspy_module_public_api_and_signature_pickle():
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dbos import DurableObject
+    from dspy.signatures.signature import make_signature
+
+    import dspy_agent_tools
+    import dspy_agent_tools.durable as durable_package
+    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools.durable import DurableDSPyModule as PackageModule
+
+    assert DurableDSPyModule is PackageModule
+    assert "DurableDSPyModule" in dspy_agent_tools.__all__
+    assert "DurableDSPyModule" in durable_package.__all__
+    assert issubclass(DurableDSPyModule, DurableObject)
+    assert issubclass(DurableDSPyModule, dspy.Module)
+
+    assert pickle.loads(pickle.dumps(dspy.Signature)) is dspy.Signature
+    dynamic = make_signature(
+        {"question": dspy.InputField(), "answer": dspy.OutputField()},
+        "Answer the question.",
+        signature_name="DynamicQuestion",
+    )
+    restored = pickle.loads(pickle.dumps(dynamic))
+    assert restored is not dynamic
+    assert issubclass(restored, dspy.Signature)
+    assert restored.__name__ == "DynamicQuestion"
+    assert restored.instructions == "Answer the question."
+    assert list(restored.model_fields) == ["question", "answer"]
+
+
+def test_optional_exports_raise_attribute_error_for_unknown_names():
+    import dspy_agent_tools
+    import dspy_agent_tools.durable as durable_package
+
+    with pytest.raises(AttributeError, match="not_a_real_export"):
+        _ = dspy_agent_tools.not_a_real_export
+    with pytest.raises(AttributeError, match="not_a_real_export"):
+        _ = durable_package.not_a_real_export
+
+
+def test_durable_dspy_module_runs_workflow_with_durable_state(launched_runtime):
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
+    object_name = unique_name("question-agent")
+
+    @DBOS.durable_object(object_name)
+    class QuestionAgent(DurableDSPyModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.program = dspy.Predict("question -> answer")
+
+        @DBOS.workflow()
+        def forward(self, question: str) -> dspy.Prediction:
+            history = self.state.get("history", default=[])
+            prediction = self.generate_answer(question, history)
+            history.append({"question": question, "answer": prediction.answer})
+            self.state.set("history", history)
+            return prediction
+
+        @DBOS.step()
+        def generate_answer(
+            self, question: str, history: list[dict[str, str]]
+        ) -> dspy.Prediction:
+            return self.program(question=question)
+
+    agent = QuestionAgent.ref("session-1")
+    assert agent(question="one").answer == "42"
+    assert agent(question="two").answer == "42"
+    assert isinstance(agent.program, dspy.Module)
+    assert agent.state.get("history") == [
+        {"question": "one", "answer": "42"},
+        {"question": "two", "answer": "42"},
+    ]
 
 
 def test_agent_call_is_synchronous():

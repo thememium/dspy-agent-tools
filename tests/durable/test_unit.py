@@ -71,6 +71,34 @@ def test_dbos_loader():
     assert load_dbos().__name__ == "dbos"
 
 
+def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
+    import dspy_agent_tools.durable._dbos as dbos_module
+
+    monkeypatch.setattr(dbos_module, "find_spec", lambda name: object())
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.8.0")
+    assert dbos_module.has_dbos_extra()
+
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.6.0")
+    assert not dbos_module.has_dbos_extra()
+
+    monkeypatch.setattr(dbos_module, "version", lambda name: "not-a-version")
+    assert not dbos_module.has_dbos_extra()
+
+    def missing(name: str) -> None:
+        return None
+
+    monkeypatch.setattr(dbos_module, "find_spec", missing)
+    assert not dbos_module.has_dbos_extra()
+
+    monkeypatch.setattr(dbos_module, "find_spec", lambda name: object())
+
+    def missing_metadata(name: str) -> str:
+        raise dbos_module.PackageNotFoundError(name)
+
+    monkeypatch.setattr(dbos_module, "version", missing_metadata)
+    assert not dbos_module.has_dbos_extra()
+
+
 class _FakeRun:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
