@@ -132,10 +132,11 @@ Workflow arguments and results are serialized with cloudpickle, so
 The public surface is typed for type checkers: `Durable(module)` returns
 `DurableAgent`, `Durable(fn)` and `@Durable.workflow` return
 `DurableFunction`, `Durable.tool(fn)`, `Durable.step(fn)`, and
-`@Durable.workflow_tool` preserve the callable's signature, `Human(fn)`
-preserves its name/signature, and `Worker(...)` returns a `WorkerHandle` with
-`start`/`enqueue`/`result`. `DurableDSPyModule` is exported when the `[dbos]`
-extra is installed.
+`@Durable.workflow_tool` preserve the callable's signature, `Durable.durable_object(name)`
+registers a `DurableDSPyModule` subclass without importing DBOS directly,
+`Human(fn)` preserves its name/signature, and `Worker(...)` returns a
+`WorkerHandle` with `start`/`enqueue`/`result`. `DurableDSPyModule` is exported
+when the `[dbos]` extra is installed.
 
 ## Workflows and steps
 
@@ -357,7 +358,8 @@ from dspy_agent_tools import DurableDSPyModule
 
 It combines `dbos.DurableObject` with `dspy.Module`, so one addressable object
 is both a durable entity and a DSPy module. Decorate the subclass with
-`@DBOS.durable_object(name)`, build the DSPy program in `__init__` after
+`@Durable.durable_object(name)` (the `Durable` spelling of
+`@DBOS.durable_object(name)`), build the DSPy program in `__init__` after
 `super().__init__()`, and implement `forward` as a `@DBOS.workflow()` method.
 Put LM/tool work in `@DBOS.step()` methods so each step is checkpointed.
 
@@ -412,12 +414,59 @@ prediction = agent(question="What changed today?")
   `Prediction` values whose completions embed dynamically generated signatures.
   Importable signature classes round-trip by reference; dynamic ones are
   rebuilt from their fields and instructions.
-- This class is separate from `Durable(module)`: `Durable` wraps a module to
-  automatically checkpoint every predictor and tool call as steps in one run.
-  Use `DurableDSPyModule` when you want a long-lived, addressable DSPy entity
-  with its own workflow methods and state.
 - Requires DBOS 3.8+ because durable objects were added there. Calling it
   without the `dbos`/`dspy` extra raises an `ImportError` with the install hint.
+
+### Combining with `Durable`
+
+A `DurableDSPyModule` can also be wrapped with `Durable(...)` so durable-object
+identity and state combine with Durable's automatic predictor and tool
+checkpointing. For one combined workflow, leave `forward` as a plain method (do
+not decorate it with `@DBOS.workflow()`), obtain the object with `.ref(id)`,
+and wrap it:
+
+```python
+import dspy
+from dspy_agent_tools import Durable, DurableDSPyModule, web_search
+
+
+@Durable.durable_object("QuestionAgent")
+class QuestionAgent(DurableDSPyModule):
+    def __init__(self) -> None:
+        super().__init__()
+        self.program = dspy.ReAct("question -> answer", tools=[web_search])
+
+    def forward(self, question: str) -> dspy.Prediction:
+        history = self.state.get("history", default=[])
+        prediction = self.program(question=question)
+        history.append({"question": question, "answer": prediction.answer})
+        self.state.set("history", history)
+        return prediction
+
+
+agent = Durable(QuestionAgent.ref("user-42"), name="question-agent")
+run = agent.start(question="What changed today?")
+```
+
+In this combined mode:
+
+- The Durable workflow is the run workflow. Predictor calls, ReAct/RLM tool
+  calls (including tools nested inside submodules such as `self.program`), and
+  durable-object `self.state` operations are checkpointed as steps in that same
+  workflow.
+- `run.steps()` and `run.events()` include the predictor, tool, and state
+  steps; `Run` control, pause/resume, and human approvals apply to the run
+  normally.
+- Durable instruments submodules recursively, so `ReAct`/`RLM` programs stored
+  as child modules expose their tools to checkpointing. Both ReAct and RLM
+  (including RLM sandbox host tools and predictions) work in combined mode.
+
+If `forward` is decorated with `@DBOS.workflow()` (the standalone durable-object
+mode above), wrapping the instance with `Durable(...)` still works, but the
+object workflow runs as a child workflow of the Durable run: predictor, tool,
+and state steps live in the child workflow rather than the parent. Prefer a
+plain `forward` for a single combined workflow; decorate `forward` when the
+object also needs to be called directly without `Durable`.
 
 ## Workers, queues, and schedules
 
