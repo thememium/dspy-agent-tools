@@ -52,6 +52,14 @@ async def test_empty_catalog_skips_registration(fake_msb, tmp_path):
     assert tools._sent_tools == set()
 
 
+def test_guest_tools_serialize_without_host_package_reference(tmp_path):
+    handle = FakeSandbox(tmp_path)
+    tools = Sandbox([add], sandbox=handle, path=tmp_path)
+
+    assert tools._originals["add"] is add
+    assert b"dspy_agent_tools" not in cloudpickle.dumps(tools._originals["add"])
+
+
 def test_guest_imports_uploaded_cloudpickle(tmp_path):
     handle = FakeSandbox(tmp_path)
     tools = Sandbox([cloudpickle_origin], sandbox=handle, path=tmp_path)
