@@ -534,6 +534,23 @@ def _is_durable_object_workflow(value: Any) -> bool:
     return _get_or_create_dbos_registry().workflow_info_map.get(name) is function
 
 
+def unwrap_workflow_method(value: Any) -> Any | None:
+    """Return the plain bound callable behind a durable-object workflow method."""
+    if not _is_durable_object_workflow(value):
+        return None
+    target = getattr(value, "func", value)
+    owner = getattr(target, "__self__", None)
+    function = getattr(target, "__func__", target)
+    while hasattr(function, "__wrapped__"):
+        wrapped = getattr(function, "__wrapped__", None)
+        if wrapped is None or wrapped is function:
+            break
+        function = wrapped
+    if owner is not None and hasattr(function, "__get__"):
+        return function.__get__(owner, type(owner))
+    return function
+
+
 def mark_workflow_tool(value: Any) -> Any:
     """Mark a tool as workflow-level so instrumentation does not wrap it in a step.
 
