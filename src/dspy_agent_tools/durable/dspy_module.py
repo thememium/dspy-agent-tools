@@ -93,11 +93,13 @@ class DurableDSPyModule(DurableObject, dspy.Module):
     - **Standalone durable object**: decorate ``forward`` with
       ``@DBOS.workflow()`` and call ``Class.ref(object_id)(...)``. Put LM/tool
       work in ``@DBOS.step()`` methods for individual checkpoints.
-    - **Combined with Durable**: leave ``forward`` as a plain method, obtain the
-      instance with ``Class.ref(object_id)``, and wrap it with
-      ``Durable(instance, name=...)``. Durable owns the workflow and
-      automatically checkpoints predictors, tools, and durable-object state
-      operations in that same workflow.
+    - **Combined with Durable**: obtain the instance with
+      ``Class.ref(object_id)`` and wrap it with ``Durable(instance, name=...)``.
+      Durable owns the workflow and automatically checkpoints predictors,
+      tools, and durable-object state operations in that same workflow. If
+      ``forward`` or ``aforward`` is decorated with ``@Durable.workflow()`` or
+      ``@DBOS.workflow()``, the wrapper is unwrapped so it still runs in the
+      same workflow instead of nesting a child workflow.
     """
 
     def __init__(self) -> None:
