@@ -30,6 +30,13 @@ async def _await(value: Any) -> Any:
     return await value
 
 
+def unwrap_dual(func: Any) -> Any:
+    """Return the callable wrapped by :func:`dual`, when applicable."""
+    if getattr(func, "__dspy_agent_tools_dual__", None) is func:
+        return getattr(func, "__wrapped__", func)
+    return func
+
+
 def dual[F: Callable[..., Any]](func: F) -> F:
     """Make a callable usable from sync and async code.
 

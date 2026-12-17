@@ -26,6 +26,7 @@ from uuid import uuid4
 
 from ..toolbox import Toolbox
 from ..toolbox.toolbox import _collect_entries
+from ..utils.call import unwrap_dual
 from ..utils.dspy import _sandbox_extras, load_tool
 from .archives import _exact_pin, _pin_requirement
 from .config import Build, Provisioning, Registry, Secret
@@ -383,8 +384,13 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             raise ValueError(
                 "host_tools= names unknown tools: " + ", ".join(sorted(unknown))
             )
-        self._originals = {entry.name: entry.tool.func for entry in entries}
-        proxied = [_proxied(entry.tool, entry.name, self._call) for entry in entries]
+        self._originals = {
+            entry.name: unwrap_dual(entry.tool.func) for entry in entries
+        }
+        proxied = [
+            _proxied(entry.tool, entry.name, self._call, self._originals[entry.name])
+            for entry in entries
+        ]
         super().__init__(proxied, mode=mode, name_prefix="")
         self._sources.extend(sources)
         self.name_prefix = name_prefix

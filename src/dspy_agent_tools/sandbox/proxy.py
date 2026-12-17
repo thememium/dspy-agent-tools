@@ -10,9 +10,8 @@ if TYPE_CHECKING:
     from dspy import Tool
 
 
-def _proxied(tool: Tool, name: str, invoke: Any) -> Tool:
+def _proxied(tool: Tool, name: str, invoke: Any, original: Any) -> Tool:
     """Rebuild ``tool`` around ``invoke`` while keeping its public schema."""
-    original = tool.func
 
     async def call(**kwargs: Any) -> Any:
         return await invoke(original, kwargs, name)
