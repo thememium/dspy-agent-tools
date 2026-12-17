@@ -649,10 +649,10 @@ async def test_durable_wraps_module_with_dbos_workflow_aforward(
 
         @DBOS.workflow()
         async def aforward(self, question: str) -> dspy.Prediction:
-            history = await self.state.get_async("history", default=[])
-            prediction = await self.program.acall(question=question)
+            history = self.state.get("history", default=[])
+            prediction = self.program(question=question)
             history.append({"question": question, "answer": prediction.answer})
-            await self.state.set_async("history", history)
+            self.state.set("history", history)
             return prediction
 
     agent_obj = QuestionAgent.ref("session-1")
@@ -1209,8 +1209,10 @@ def test_workflow_and_step_decorators():
     run = main.start(value=2)
     assert run.result() == 6
     step = next(s for s in run.steps() if s["function_name"] == "increment")
-    assert step["output"]["input"]["kwargs"] == {"value": 2}
-    assert step["output"]["output"] == 3
+    output = step["output"]
+    assert output is not None
+    assert output["input"]["kwargs"] == {"value": 2}
+    assert output["output"] == 3
 
     with pytest.raises(DurableError, match="already exists"):
         Durable.workflow(lambda: None, name=main.name)

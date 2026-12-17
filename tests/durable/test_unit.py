@@ -91,6 +91,134 @@ def test_durable_object_decorator_requires_dbos_3_8(monkeypatch):
         Durable.durable_object("OldObject")
 
 
+def _fake_state_module():
+    import dbos as dbos_module
+
+    if not hasattr(dbos_module.DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools.durable.dspy_module import _AsyncSafeState
+
+    return _AsyncSafeState
+
+
+class _FakeDurableState:
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+        self.calls: list[str] = []
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self.calls.append("get")
+        return self.values.get(key, default)
+
+    def set(self, key: str, value: Any, **kwargs: Any) -> None:
+        self.calls.append("set")
+        self.values[key] = value
+
+    def get_many(self, keys: Any) -> dict[str, Any]:
+        self.calls.append("get_many")
+        return {key: self.values[key] for key in keys if key in self.values}
+
+    def set_many(self, values: Any, **kwargs: Any) -> None:
+        self.calls.append("set_many")
+        self.values.update(values)
+
+    def clear(self, key: str) -> None:
+        self.calls.append("clear")
+        self.values.pop(key, None)
+
+    def clear_all(self) -> None:
+        self.calls.append("clear_all")
+        self.values.clear()
+
+    def keys(self) -> list[str]:
+        self.calls.append("keys")
+        return sorted(self.values)
+
+    async def get_async(self, key: str, default: Any = None) -> Any:
+        self.calls.append("get_async")
+        return self.values.get(key, default)
+
+    async def set_async(self, key: str, value: Any, **kwargs: Any) -> None:
+        self.calls.append("set_async")
+        self.values[key] = value
+
+    async def get_many_async(self, keys: Any) -> dict[str, Any]:
+        self.calls.append("get_many_async")
+        return {key: self.values[key] for key in keys if key in self.values}
+
+    async def set_many_async(self, values: Any, **kwargs: Any) -> None:
+        self.calls.append("set_many_async")
+        self.values.update(values)
+
+    async def clear_async(self, key: str) -> None:
+        self.calls.append("clear_async")
+        self.values.pop(key, None)
+
+    async def clear_all_async(self) -> None:
+        self.calls.append("clear_all_async")
+        self.values.clear()
+
+    async def keys_async(self) -> list[str]:
+        self.calls.append("keys_async")
+        return sorted(self.values)
+
+    def extra(self) -> str:
+        return "extra"
+
+
+def test_async_safe_state_sync_paths():
+    AsyncSafeState = _fake_state_module()
+    inner = _FakeDurableState()
+    state = AsyncSafeState(inner)
+    state.set("a", 1)
+    assert state.get("a") == 1
+    state.set_many({"b": 2})
+    assert state.get_many(["a", "b"]) == {"a": 1, "b": 2}
+    assert state.keys() == ["a", "b"]
+    state.clear("a")
+    assert state.keys() == ["b"]
+    state.clear_all()
+    assert state.keys() == []
+    assert state.extra() == "extra"
+    assert inner.calls == [
+        "set",
+        "get",
+        "set_many",
+        "get_many",
+        "keys",
+        "clear",
+        "keys",
+        "clear_all",
+        "keys",
+    ]
+
+
+async def test_async_safe_state_async_paths():
+    AsyncSafeState = _fake_state_module()
+    inner = _FakeDurableState()
+    state = AsyncSafeState(inner)
+    state.set("a", 1)
+    assert state.get("a") == 1
+    state.set_many({"b": 2})
+    assert state.get_many(["a", "b"]) == {"a": 1, "b": 2}
+    assert state.keys() == ["a", "b"]
+    state.clear("a")
+    assert state.keys() == ["b"]
+    state.clear_all()
+    assert state.keys() == []
+    assert inner.calls == [
+        "set_async",
+        "get_async",
+        "set_many_async",
+        "get_many_async",
+        "keys_async",
+        "clear_async",
+        "keys_async",
+        "clear_all_async",
+        "keys_async",
+    ]
+
+
 def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     import dspy_agent_tools.durable._dbos as dbos_module
 
@@ -464,7 +592,7 @@ def test_runtime_adopt_discards_stale_client():
 
     rt = runtime_module._Runtime(
         config=runtime_module.RuntimeConfig(manage_runtime=False),
-        client_instance=FakeClient(),
+        client_instance=cast(Any, FakeClient()),
     )
     rt.ensure_launched()
     assert destroyed == [True]
@@ -485,7 +613,7 @@ def test_runtime_queue_sync_paths():
 
     rt = runtime_module._Runtime(queues={"q": {"concurrency": 1}})
     rt.registered_queues.add("q")
-    rt._register_pending_queues(FakeDBOS)
+    rt._register_pending_queues(cast(Any, FakeDBOS))
     assert calls == []
 
     rt.queues = {}
