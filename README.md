@@ -141,6 +141,35 @@ Ready to build an agent? [Usage](#usage) shows complete `dspy.ReAct` and
 
 ## Usage
 
+### Sync and async calls
+
+Every tool works from synchronous and asynchronous code. A normal call returns
+the value; the same call from a running event loop returns an awaitable that
+runs blocking work in a worker thread, so awaited tools do not stall the loop.
+Both `agent(...)` and `await agent.acall(...)` work with the same tool list:
+
+```python
+import dspy
+from dspy_agent_tools import bash_exec, bash_fetch, web_search
+
+output = bash_exec("git status --short")
+
+agent = dspy.ReAct(
+    "question -> answer",
+    tools=[web_search, bash_fetch, bash_exec],
+)
+result = agent(question="What changed in DSPy 3.1?")
+
+
+async def ask():
+    output = await bash_exec("git status --short")
+    return await agent.acall(question="What changed in DSPy 3.1?")
+```
+
+This applies to the plain tool functions and to tools from `Browser()`,
+`CLI()`, `Skills()`, and `Toolbox(...)`. MCP, sandbox, and durable tools
+already bridge async and sync internally.
+
 ### With dspy.ReAct
 
 `dspy.ReAct` runs an agentic reasoning loop over your tools. Pick the tools
