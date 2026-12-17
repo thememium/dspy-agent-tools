@@ -568,6 +568,142 @@ def test_durable_wraps_durable_dspy_module_with_rlm(launched_runtime):
     assert not any(name.endswith(".forward") for name in names)
 
 
+def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
+
+    @Durable.durable_object(unique_name("dbos-wf-forward"))
+    class QuestionAgent(DurableDSPyModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.program = dspy.Predict("question -> answer")
+
+        @DBOS.workflow()
+        def forward(self, question: str) -> dspy.Prediction:
+            history = self.state.get("history", default=[])
+            prediction = self.program(question=question)
+            history.append({"question": question, "answer": prediction.answer})
+            self.state.set("history", history)
+            return prediction
+
+    agent_obj = QuestionAgent.ref("session-1")
+    agent = Durable(agent_obj, name=unique_name("dbos-wf-forward-run"))
+    run = agent.start(question="hi")
+    assert run.result().answer == "42"
+    assert agent_obj.state.get("history") == [{"question": "hi", "answer": "42"}]
+    names = [step["function_name"] for step in run.steps()]
+    assert any(name.startswith(f"{agent.name}:llm:program") for name in names)
+    assert "DBOS.objectState.get" in names
+    assert "DBOS.objectState.set" in names
+    assert not any(name.endswith(".forward") for name in names)
+
+
+def test_durable_wraps_module_with_durable_workflow_forward(launched_runtime):
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
+
+    @Durable.durable_object(unique_name("durable-wf-forward"))
+    class QuestionAgent(DurableDSPyModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.program = dspy.Predict("question -> answer")
+
+        @Durable.workflow()
+        def forward(self, question: str) -> dspy.Prediction:
+            history = self.state.get("history", default=[])
+            prediction = self.program(question=question)
+            history.append({"question": question, "answer": prediction.answer})
+            self.state.set("history", history)
+            return prediction
+
+    agent_obj = QuestionAgent.ref("session-1")
+    agent = Durable(agent_obj, name=unique_name("durable-wf-forward-run"))
+    run = agent.start(question="hi")
+    assert run.result().answer == "42"
+    assert agent_obj.state.get("history") == [{"question": "hi", "answer": "42"}]
+    names = [step["function_name"] for step in run.steps()]
+    assert any(name.startswith(f"{agent.name}:llm:program") for name in names)
+    assert "DBOS.objectState.get" in names
+    assert "DBOS.objectState.set" in names
+    assert not any(name.endswith(".forward") for name in names)
+
+
+async def test_durable_wraps_module_with_dbos_workflow_aforward(
+    direct_answers_lm, launched_runtime
+):
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    @Durable.durable_object(unique_name("dbos-wf-aforward"))
+    class QuestionAgent(DurableDSPyModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.program = dspy.Predict("question -> answer")
+
+        @DBOS.workflow()
+        async def aforward(self, question: str) -> dspy.Prediction:
+            history = await self.state.get_async("history", default=[])
+            prediction = await self.program.acall(question=question)
+            history.append({"question": question, "answer": prediction.answer})
+            await self.state.set_async("history", history)
+            return prediction
+
+    agent_obj = QuestionAgent.ref("session-1")
+    agent = Durable(agent_obj, name=unique_name("dbos-wf-aforward-run"))
+    result = await agent.acall(question="hi")
+    assert result.answer == "Sunny in Paris"
+    assert await agent_obj.state.get_async("history") == [
+        {"question": "hi", "answer": "Sunny in Paris"}
+    ]
+    run = await agent.astart(question="again")
+    assert (await run.aresult()).answer == "Sunny in Paris"
+    names = [step["function_name"] for step in run.steps()]
+    assert any(name.startswith(f"{agent.name}:llm:program") for name in names)
+    assert not any(name.endswith(".aforward") for name in names)
+
+
+async def test_durable_wraps_module_with_durable_workflow_aforward(
+    direct_answers_lm, launched_runtime
+):
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    @Durable.durable_object(unique_name("durable-wf-aforward"))
+    class QuestionAgent(DurableDSPyModule):
+        def __init__(self) -> None:
+            super().__init__()
+            self.program = dspy.Predict("question -> answer")
+
+        @Durable.workflow()
+        async def aforward(self, question: str) -> dspy.Prediction:
+            history = await self.state.get_async("history", default=[])
+            prediction = await self.program.acall(question=question)
+            history.append({"question": question, "answer": prediction.answer})
+            await self.state.set_async("history", history)
+            return prediction
+
+    agent_obj = QuestionAgent.ref("session-1")
+    agent = Durable(agent_obj, name=unique_name("durable-wf-aforward-run"))
+    result = await agent.acall(question="hi")
+    assert result.answer == "Sunny in Paris"
+    assert await agent_obj.state.get_async("history") == [
+        {"question": "hi", "answer": "Sunny in Paris"}
+    ]
+    run = await agent.astart(question="again")
+    assert (await run.aresult()).answer == "Sunny in Paris"
+    names = [step["function_name"] for step in run.steps()]
+    assert any(name.startswith(f"{agent.name}:llm:program") for name in names)
+    assert not any(name.endswith(".aforward") for name in names)
+
+
 def test_agent_call_is_synchronous():
     lm = KeyedLM(DIRECT_ANSWERS)
     dspy.configure(lm=lm)
