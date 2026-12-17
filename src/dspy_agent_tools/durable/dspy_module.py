@@ -85,10 +85,19 @@ copyreg.pickle(SignatureMeta, _reduce_dspy_signature)
 class DurableDSPyModule(DurableObject, dspy.Module):
     """Base for a class that is both a DBOS durable object and a DSPy module.
 
-    Decorate the concrete subclass with ``@DBOS.durable_object(name)`` and build
-    the program in its ``__init__`` after calling ``super().__init__()``.
-    Override ``forward`` and decorate it with ``@DBOS.workflow()``; calls through
-    ``module(...)`` then enter the durable workflow. Steps isolate LM/tool calls.
+    Decorate the concrete subclass with ``@Durable.durable_object(name)`` and
+    build the program in its ``__init__`` after calling ``super().__init__()``.
+
+    Two usage modes are supported:
+
+    - **Standalone durable object**: decorate ``forward`` with
+      ``@DBOS.workflow()`` and call ``Class.ref(object_id)(...)``. Put LM/tool
+      work in ``@DBOS.step()`` methods for individual checkpoints.
+    - **Combined with Durable**: leave ``forward`` as a plain method, obtain the
+      instance with ``Class.ref(object_id)``, and wrap it with
+      ``Durable(instance, name=...)``. Durable owns the workflow and
+      automatically checkpoints predictors, tools, and durable-object state
+      operations in that same workflow.
     """
 
     def __init__(self) -> None:

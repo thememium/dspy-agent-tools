@@ -85,6 +85,14 @@ def _workflow_name(agent_name: str, version: str | None = None) -> str:
     return f"{base}@{version}" if version else base
 
 
+def _submodules(module: Any) -> list[Any]:
+    """Return every DSPy submodule, including the root, for instrumentation."""
+    named = getattr(module, "named_sub_modules", None)
+    if callable(named):
+        return [submodule for _, submodule in named()]
+    return [module]
+
+
 def _step_options(
     name: str,
     retries: int,
@@ -230,9 +238,10 @@ class DurableAgent:
         assert module is not None
         callbacks = list(self._base_recover_callbacks)
         self._patch_predictors(module)
-        self._patch_tools(module, callbacks)
-        self._patch_rlm_helpers(module)
-        self._collect_recovery(module, callbacks)
+        for submodule in _submodules(module):
+            self._patch_tools(submodule, callbacks)
+            self._patch_rlm_helpers(submodule)
+            self._collect_recovery(submodule, callbacks)
         vars(module)["__durable_recovery_callbacks__"] = callbacks
 
     def _patch_predictors(self, module: Module | None = None) -> None:
@@ -1149,6 +1158,32 @@ class Durable:
         if fn is None:
             return lambda target: wrap_tool(target, **options)
         return wrap_tool(fn, **options)
+
+    @classmethod
+    def durable_object(cls, name: str, **options: Any) -> Any:
+        """Register a ``DurableDSPyModule`` subclass as a DBOS durable object.
+
+        This is the ``Durable`` spelling of ``@DBOS.durable_object(name)`` so
+        applications do not need to import DBOS directly. Requires DBOS 3.8+.
+
+        Example:
+            >>> import dspy
+            >>> from dspy_agent_tools import Durable, DurableDSPyModule
+            >>> @Durable.durable_object("QuestionAgent")
+            ... class QuestionAgent(DurableDSPyModule):
+            ...     def __init__(self) -> None:
+            ...         super().__init__()
+            ...         self.program = dspy.Predict("question -> answer")
+            >>> agent = Durable(QuestionAgent.ref("user-42"), name="question-agent")
+        """
+        dbos = load_dbos()
+        decorator = getattr(dbos.DBOS, "durable_object", None)
+        if decorator is None:
+            raise ImportError(
+                "Durable.durable_object requires DBOS 3.8 or newer. "
+                'Install it with `uv add "dspy-agent-tools[dbos]"`.'
+            )
+        return decorator(name, **options)
 
     @classmethod
     def workflow_tool(cls, fn: Any = None) -> Any:
