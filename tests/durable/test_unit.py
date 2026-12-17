@@ -815,6 +815,44 @@ def test_workflow_tools_detect_durable_object_methods_and_markers():
     assert tool_module.is_workflow_tool(plain_method)
 
 
+def test_module_call_target_falls_back_without_methods():
+    class Bare:
+        pass
+
+    assert agent_module._module_call_target(Bare()) is None
+
+    class Callable:
+        def __call__(self) -> int:
+            return 1
+
+    function = Callable()
+
+    class ForwardModule:
+        forward = DurableFunction(function, name=unique_name("callable-forward"))
+
+    assert agent_module._module_call_target(ForwardModule()) is function
+
+    class PropertyForward:
+        forward = property(lambda self: None)
+
+    assert agent_module._module_call_target(PropertyForward()) is None
+
+
+def test_unwrap_workflow_method_handles_malformed_wrappers(monkeypatch):
+    def looped() -> int:
+        return 1
+
+    looped.__wrapped__ = looped  # ty: ignore[unresolved-attribute]
+
+    def nulled() -> int:
+        return 1
+
+    nulled.__wrapped__ = None  # ty: ignore[unresolved-attribute]
+    monkeypatch.setattr(tool_module, "_is_durable_object_workflow", lambda _value: True)
+    assert tool_module.unwrap_workflow_method(SimpleNamespace(func=looped)) is looped
+    assert tool_module.unwrap_workflow_method(SimpleNamespace(func=nulled)) is nulled
+
+
 async def test_call_tool_runs_workflow_tools_in_workflow_body(monkeypatch):
     calls: list[int] = []
 
