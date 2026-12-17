@@ -390,9 +390,7 @@ class QuestionAgent(DurableDSPyModule):
         return prediction
 
     @DBOS.step()
-    def generate_answer(
-        self, question: str, history: dspy.History
-    ) -> dspy.Prediction:
+    def generate_answer(self, question: str, history: dspy.History) -> dspy.Prediction:
         return self.program(question=question, chat_history=history)
 
 
@@ -461,12 +459,13 @@ In this combined mode:
   as child modules expose their tools to checkpointing. Both ReAct and RLM
   (including RLM sandbox host tools and predictions) work in combined mode.
 
-If `forward` is decorated with `@DBOS.workflow()` (the standalone durable-object
-mode above), wrapping the instance with `Durable(...)` still works, but the
-object workflow runs as a child workflow of the Durable run: predictor, tool,
-and state steps live in the child workflow rather than the parent. Prefer a
-plain `forward` for a single combined workflow; decorate `forward` when the
-object also needs to be called directly without `Durable`.
+If `forward` or `aforward` is decorated with `@Durable.workflow()` or
+`@DBOS.workflow()` (the standalone durable-object mode above), wrapping the
+instance with `Durable(...)` still works transparently: Durable unwraps the
+outer workflow and runs the method body inside the Durable workflow, so there
+is still one run with predictor, tool, and state steps in `run.steps()`. For an
+async `aforward`, use async durable-object state and DSPy calls (`await
+self.state.get_async(...)`, `await self.program.acall(...)`, etc.).
 
 ## Workers, queues, and schedules
 
