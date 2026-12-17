@@ -261,6 +261,50 @@ shell = Durable.tool(
 Python calls: inside a workflow they persist; outside one they prompt the
 terminal when it is interactive, and raise `HumanInputRequired` otherwise.
 
+## Durable object workflow tools
+
+DBOS durable objects (DBOS 3.8+) store long-lived state and expose workflow
+methods. A bound `@DBOS.workflow` method can be passed directly to ReAct or
+RLM as a tool. Durable detects it and runs it at workflow level, so the call is
+recorded as a child workflow with its own durable state steps instead of
+failing inside the tool step:
+
+```python
+from dbos import DBOS, DurableObject
+
+
+@DBOS.durable_object("Counter")
+class Counter(DurableObject):
+    @DBOS.workflow()
+    def bump(self, by: int = 1) -> int:
+        count = self.state.get("count", 0) + by
+        self.state.set("count", count)
+        return count
+
+
+counter = Counter.ref("main")
+agent = Durable(
+    dspy.ReAct("question -> answer", tools=[counter.bump]),
+    name="counter-agent",
+)
+```
+
+Reading or writing durable object state from an ordinary tool runs as part of
+that tool's step, not as separate checkpoints. Calling a durable object
+workflow method directly inside an ordinary tool is not legal in DBOS because
+tools execute inside steps. If a tool function wraps such a call, mark it with
+`@Durable.workflow_tool` so it runs in the workflow body:
+
+```python
+@Durable.workflow_tool
+def bump() -> int:
+    return counter.bump()
+```
+
+Workflow tools are not wrapped in `DBOS.run_step`; the child workflow is the
+durable unit. Use `Durable.tool` for ordinary functions that need their own
+checkpointed step.
+
 ## Workers, queues, and schedules
 
 ```python

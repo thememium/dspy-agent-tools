@@ -91,6 +91,8 @@
 
 ### 🐛 Bug Fixes
 
+- **durable**: support bound durable-object workflow methods as ReAct/RLM tools
+  and add `Durable.workflow_tool` for tools that start DBOS workflows.
 - **durable**: run `Worker` handles and orchestration tools at workflow level
 - **durable**: reject `Durable.sleep()` inside a checkpointed step with an
 - **durable**: treat `MAX_RECOVERY_ATTEMPTS_EXCEEDED` as terminal so
