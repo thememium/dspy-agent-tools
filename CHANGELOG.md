@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.25 (2026-12-18)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.24...v0.1.25)
+
+### 🚀 Enhancements
+
+- **mcp**: add OAuth 2.1 authentication support (#24) ([96094e3](https://github.com/thememium/dspy-agent-tools/commit/96094e37878a7ab2e19596c486f2abc8a9228b8a))
+
+### 📖 Documentation
+
+- **readme**: add MCPOAuth options table and clarify login flow details ([3c7319a](https://github.com/thememium/dspy-agent-tools/commit/3c7319ab9b529bc552d861cfb7f3e85fc21194da))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.24 (2026-12-17)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.23...v0.1.24)
