@@ -331,6 +331,39 @@ class TestHttpTransport:
         assert seen["httpx_client_factory"](url="ignored") is not None
         assert built == [True]
 
+    async def test_sse_transport_closes_oauth_handler(self, monkeypatch):
+        import mcp.client.sse as sse_module
+
+        closed = []
+        seen = {}
+
+        async def closer() -> None:
+            closed.append(True)
+
+        async def provider(self, server_url: str):
+            return "handler", closer
+
+        @asynccontextmanager
+        async def sse_client(**kwargs):
+            seen.update(kwargs)
+            yield ("read", "write")
+
+        monkeypatch.setattr(tools_module.MCPOAuth, "_provider", provider)
+        monkeypatch.setattr(sse_module, "sse_client", sse_client)
+        transport = _sse_transport(
+            "http://example/sse",
+            headers=None,
+            timeout=5.0,
+            sse_read_timeout=2.0,
+            auth=tools_module.MCPOAuth(open_browser=False),
+            httpx_client_factory=None,
+        )
+
+        async with transport() as streams:
+            assert streams == ("read", "write")
+        assert seen["auth"] == "handler"
+        assert closed == [True]
+
 
 class _FakeHttpClient:
     def __init__(self):

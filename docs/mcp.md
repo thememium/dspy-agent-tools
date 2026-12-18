@@ -46,6 +46,20 @@ tools = MCP(
 )
 ```
 
+A remote server that requires OAuth:
+
+```python
+tools = MCP(
+    url="https://eapi.sweet.security/mcp",
+    auth="oauth",
+    startup_timeout=300,
+)
+```
+
+`auth="oauth"` is shorthand for `auth=MCPOAuth()`; see
+[`MCPOAuth`](#mcpoauth) to control the app name shown on the authorization
+page, token storage, scopes, redirect address, and browser behavior.
+
 A custom async transport:
 
 ```python
@@ -112,7 +126,7 @@ Validation is strict:
 | `headers` | `None` | Extra HTTP headers, such as an `Authorization` bearer token. |
 | `timeout` | `30` HTTP / `5` SSE | HTTP timeout in seconds. |
 | `sse_read_timeout` | `300` | How long to wait on the server stream. |
-| `auth` | `None` | An `httpx`/`httpx2` auth handler, such as an MCP OAuth client provider. |
+| `auth` | `None` | `"oauth"` for the built-in browser OAuth flow, a `MCPOAuth(...)` configuration, or an `httpx`/`httpx2` auth handler. |
 | `http_client_factory` | `None` | Zero-argument callable returning an async HTTP client. |
 | `terminate_on_close` | `True` | Ask the server to terminate the HTTP session on close (Streamable HTTP only). |
 
@@ -124,6 +138,69 @@ other options.
 
 For legacy SSE, `headers`, `timeout`, `sse_read_timeout`, and `auth` are only
 forwarded when the installed MCP SDK's `sse_client` accepts them.
+
+## OAuth
+
+`auth="oauth"` enables an interactive OAuth 2.1 flow for remote servers that
+challenge with `401` and `WWW-Authenticate: Bearer resource_metadata=...`:
+
+1. The MCP SDK discovers the protected-resource and authorization-server
+   metadata, registers a client dynamically, and builds a PKCE authorization
+   URL.
+2. The library opens the URL in the default browser (and prints it to stderr)
+   and listens on `http://127.0.0.1:<port>/callback` for the redirect.
+3. The SDK exchanges the authorization code for tokens, refreshes them when
+   they expire, and the library persists the client registration and tokens.
+
+The token file is written with mode `0600` under
+`$XDG_CONFIG_HOME/dspy-agent-tools/oauth/` (default
+`~/.config/dspy-agent-tools/oauth/`), one file per server URL. Later runs reuse
+the stored token without opening a browser. The stored redirect port is reused
+when available, so refreshing or re-authorizing keeps the registered client
+valid; if the port is busy or the redirect path changed, a fresh registration
+is created.
+
+### `MCPOAuth`
+
+`MCPOAuth` is exported from `dspy_agent_tools` and configures the interactive
+OAuth flow. `auth="oauth"` is equivalent to `auth=MCPOAuth()`.
+
+```python
+from dspy_agent_tools import MCP, MCPOAuth
+
+tools = MCP(
+    url="https://eapi.sweet.security/mcp",
+    auth=MCPOAuth(
+        token_path="~/.config/sweet/oauth.json",
+        client_name="my-agent",  # shown on the authorization page
+        scope="openid profile email",
+        open_browser=False,  # only print the URL, for headless hosts
+        redirect_port=8765,
+    ),
+    startup_timeout=300,
+)
+```
+
+| `MCPOAuth` option | Default | Effect |
+| --- | --- | --- |
+| `token_path` | per-server file in the config dir | JSON file for tokens and client registration. |
+| `storage` | file storage | Custom async token storage (`get_tokens`, `set_tokens`, `get_client_info`, `set_client_info`). Cannot be combined with `token_path`. |
+| `client_name` | `"dspy-agent-tools"` | Display name shown on the authorization page. Changing it re-registers the client on the next authorization. |
+| `scope` | server-advertised scopes | Space-separated scopes to request. |
+| `open_browser` | `True` | Open the authorization URL with `webbrowser`; `False` only prints it. |
+| `redirect_host` | `"127.0.0.1"` | Loopback host for the callback listener. |
+| `redirect_port` | `0` | Fixed callback port; `0` picks a free port (or reuses the stored one). |
+| `redirect_path` | `"/callback"` | Callback URI path; must start with `/`. |
+| `client_metadata_url` | `None` | URL-based client ID (CIMD) used when the server supports it instead of dynamic registration. |
+
+Interactive login happens while `MCP()` is starting, so `startup_timeout`
+(default 60 s) must cover the time a person needs to finish the browser flow;
+raise it (for example to `300`) for the first connection.
+
+`auth` also still accepts any `httpx`/`httpx2` auth handler, such as an
+`OAuthClientProvider` configured elsewhere. OAuth cannot be combined with
+`http_client_factory` for HTTP/SSE transports because the factory replaces the
+HTTP client that carries the auth handler.
 
 ## Tools and result modes
 

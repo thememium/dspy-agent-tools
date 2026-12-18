@@ -40,6 +40,7 @@ Requires the optional ``mcp`` extra (MCP SDK 2.x)::
     uv add "dspy-agent-tools[mcp]"
 """
 
+from .oauth import MCPOAuth
 from .tools import MCP, MCPTools
 
-__all__ = ["MCP", "MCPTools"]
+__all__ = ["MCP", "MCPOAuth", "MCPTools"]

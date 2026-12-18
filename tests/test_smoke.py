@@ -36,6 +36,7 @@ EXPECTED_EXPORTS = {
     "CloudpickleSerializer",
     "Option",
     "MCP",
+    "MCPOAuth",
     "MCPTools",
     "Skill",
     "SkillTools",
