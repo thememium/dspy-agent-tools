@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal, Self, cast
@@ -26,6 +26,7 @@ from .connection import (
     _load,
     _SessionProxy,
 )
+from .oauth import MCPOAuth
 from .retry import _HTTPFailures, _retrying, _watch_http_failures
 
 DEFAULT_TOOL_RETRY_TIMEOUT = 30.0  # seconds
@@ -197,6 +198,15 @@ def _build_tools(
     return MCPTools(tools, [connection], entries)
 
 
+async def _resolve_auth(
+    auth: Any, server_url: str
+) -> tuple[Any, Callable[[], Awaitable[None]] | None]:
+    """Return the httpx2 auth handler for ``auth`` and its async closer."""
+    if isinstance(auth, MCPOAuth):
+        return await auth._provider(server_url)
+    return auth, None
+
+
 def _http_transport(
     url: str,
     *,
@@ -221,26 +231,31 @@ def _http_transport(
                 "client; dspy-agent-tools requires mcp>=2"
             )
 
-        if http_client_factory is not None:
-            client = http_client_factory()
-        else:
-            import httpx2
+        handler, close_auth = await _resolve_auth(auth, url)
+        try:
+            if http_client_factory is not None:
+                client = http_client_factory()
+            else:
+                import httpx2
 
-            client = factory(
-                headers=headers,
-                timeout=httpx2.Timeout(timeout, read=sse_read_timeout),
-                auth=auth,
-            )
-        if failures is not None:
-            _watch_http_failures(client, failures)
+                client = factory(
+                    headers=headers,
+                    timeout=httpx2.Timeout(timeout, read=sse_read_timeout),
+                    auth=handler,
+                )
+            if failures is not None:
+                _watch_http_failures(client, failures)
 
-        async with (
-            client,
-            streamable(
-                url, http_client=client, terminate_on_close=terminate_on_close
-            ) as streams,
-        ):
-            yield streams
+            async with (
+                client,
+                streamable(
+                    url, http_client=client, terminate_on_close=terminate_on_close
+                ) as streams,
+            ):
+                yield streams
+        finally:
+            if close_auth is not None:
+                await close_auth()
 
     return transport
 
@@ -260,19 +275,26 @@ def _sse_transport(
     async def transport():
         from mcp.client.sse import sse_client
 
-        options = _accepted_kwargs(
-            sse_client,
-            url=url,
-            headers=headers,
-            timeout=timeout,
-            sse_read_timeout=sse_read_timeout,
-            auth=auth,
-        )
-        if httpx_client_factory is not None:
-            options["httpx_client_factory"] = _zero_arg_factory(httpx_client_factory)
+        handler, close_auth = await _resolve_auth(auth, url)
+        try:
+            options = _accepted_kwargs(
+                sse_client,
+                url=url,
+                headers=headers,
+                timeout=timeout,
+                sse_read_timeout=sse_read_timeout,
+                auth=handler,
+            )
+            if httpx_client_factory is not None:
+                options["httpx_client_factory"] = _zero_arg_factory(
+                    httpx_client_factory
+                )
 
-        async with sse_client(**options) as streams:
-            yield streams
+            async with sse_client(**options) as streams:
+                yield streams
+        finally:
+            if close_auth is not None:
+                await close_auth()
 
     return transport
 
@@ -366,8 +388,11 @@ def MCP(
         timeout: HTTP timeout in seconds; defaults to 30 for Streamable HTTP
             and 5 for legacy SSE.
         sse_read_timeout: How long to wait for the server stream, in seconds.
-        auth: Optional ``httpx``/``httpx2`` auth handler (for example an MCP
-            OAuth client provider).
+        auth: ``"oauth"`` for the built-in interactive OAuth 2.1 flow (browser
+            login with loopback redirect and persisted tokens), an
+            :class:`MCPOAuth` configuration, or an optional ``httpx``/
+            ``httpx2`` auth handler (for example an MCP OAuth client provider).
+            Cannot be combined with ``http_client_factory`` when using OAuth.
         http_client_factory: Optional zero-argument callable returning an async
             HTTP client. It is created and closed on the connection's event
             loop, so it is safe for clients with loop affinity. For Streamable
@@ -403,6 +428,11 @@ def MCP(
         ...     args=["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
         ... )
         >>> hosted = MCP(url="https://example.com/mcp")
+        >>> oauth = MCP(
+        ...     url="https://eapi.sweet.security/mcp",
+        ...     auth="oauth",
+        ...     startup_timeout=300,
+        ... )
         >>> legacy = MCP(url="https://example.com/sse", transport="sse")
         >>> agent = dspy.ReAct(
         ...     "question -> answer",
@@ -410,6 +440,13 @@ def MCP(
         ... )
         >>> result = agent(question="List the files in /tmp")
     """
+    if isinstance(auth, str):
+        if auth != "oauth":
+            raise ValueError(
+                f"Unknown auth {auth!r}: pass 'oauth', MCPOAuth(...), or an "
+                "httpx auth handler"
+            )
+        auth = MCPOAuth()
     factory: Callable[[], Any]
     failures = _HTTPFailures()
     if callable(transport):
@@ -419,6 +456,15 @@ def MCP(
         label = getattr(transport, "__name__", "custom transport")
     else:
         kind = _transport_kind(transport, command=command, url=url)
+        if (
+            isinstance(auth, MCPOAuth)
+            and http_client_factory is not None
+            and kind in ("http", "sse")
+        ):
+            raise ValueError(
+                "auth='oauth' cannot be combined with http_client_factory=...: "
+                "the factory replaces the HTTP client that carries the auth handler"
+            )
         if kind == "stdio":
             factory = _stdio_transport(cast(str, command), args=args, env=env, cwd=cwd)
             label = cast(str, command)
