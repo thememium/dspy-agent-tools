@@ -336,11 +336,25 @@ hosted = MCP(
 )
 ```
 
+For servers that use OAuth, `auth="oauth"` runs the browser login and caches
+the token. Pass `MCPOAuth` to customize the app name shown on the consent page,
+token storage, scopes, or redirect address:
+
+```python
+from dspy_agent_tools import MCP, MCPOAuth
+
+hosted = MCP(
+    url="https://eapi.sweet.security/mcp",
+    auth=MCPOAuth(client_name="my-agent"),
+    startup_timeout=300,
+)
+```
+
 `MCPTools` is a `list` subclass, so it composes with other tools; it is also a
 context manager with `.close()`. `agent(...)` works synchronously and
 `await agent.acall(...)` runs fully asynchronously. See
-[docs/mcp.md](docs/mcp.md) for transport selection, result modes, startup
-retries, HTTP options, and lifecycle.
+[docs/mcp.md](docs/mcp.md) for transport selection, OAuth, result modes,
+startup retries, HTTP options, and lifecycle.
 
 ### With any CLI
 
