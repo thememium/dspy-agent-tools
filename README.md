@@ -350,6 +350,23 @@ hosted = MCP(
 )
 ```
 
+`MCPOAuth` options:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `token_path` | per-server file under `$XDG_CONFIG_HOME/dspy-agent-tools/oauth/` | JSON file for tokens and client registration. |
+| `storage` | file storage | Custom async token storage (`get_tokens`, `set_tokens`, `get_client_info`, `set_client_info`). Cannot be combined with `token_path`. |
+| `client_name` | `"dspy-agent-tools"` | Display name shown on the authorization page. Changing it re-registers the client on the next authorization. |
+| `scope` | server-advertised scopes | Space-separated scopes to request. |
+| `open_browser` | `True` | Open the authorization URL with `webbrowser`; `False` only prints it. |
+| `redirect_host` | `"127.0.0.1"` | Loopback host for the callback listener. |
+| `redirect_port` | `0` | Fixed callback port; `0` picks a free port (or reuses the stored one). |
+| `redirect_path` | `"/callback"` | Callback URI path; must start with `/`. |
+| `client_metadata_url` | `None` | URL-based client ID (CIMD) used when the server supports it instead of dynamic registration. |
+
+Interactive login happens during `MCP()` startup, so raise `startup_timeout`
+(default 60 s) if the browser flow needs longer.
+
 `MCPTools` is a `list` subclass, so it composes with other tools; it is also a
 context manager with `.close()`. `agent(...)` works synchronously and
 `await agent.acall(...)` runs fully asynchronously. See
@@ -737,10 +754,12 @@ raw help is authoritative. See [docs/cli.md](docs/cli.md).
 | --- | --- |
 | **`MCP`** | Connect to an MCP server and return its tools. `command=` runs a local stdio server; `url=` connects over Streamable HTTP; `transport="sse"` selects legacy HTTP+SSE; `transport=<factory>` takes a custom async transport. |
 | **`MCPTools`** | `list` subclass of `dspy.Tool` objects backed by one live session; supports `+`, unpacking, `with`, `async with`, and `.close()`. |
+| **`MCPOAuth`** | OAuth 2.1 configuration for remote servers (`auth="oauth"` is shorthand). Options: `client_name` (name shown on the authorization page), `token_path`, `storage`, `scope`, `open_browser`, `redirect_host`, `redirect_port`, `redirect_path`, and `client_metadata_url`. Tokens are persisted under `$XDG_CONFIG_HOME/dspy-agent-tools/oauth/`. |
 
 `name_prefix`, `result_mode`, `startup_timeout`, and `retry_timeout` tune the
-conversion. The server stops when the tools or list are no longer referenced.
-See [docs/mcp.md](docs/mcp.md).
+conversion. Remote transports accept `headers`, `auth`, `timeout`,
+`sse_read_timeout`, and `http_client_factory`. The server stops when the tools
+or list are no longer referenced. See [docs/mcp.md](docs/mcp.md).
 
 ### Skills (`dspy_agent_tools.skills`)
 
