@@ -430,6 +430,70 @@ def test_optional_exports_raise_attribute_error_for_unknown_names():
         _ = durable_package.not_a_real_export
 
 
+def test_durable_dspy_module_ref_forwards_constructor_args():
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    @Durable.durable_object(unique_name("ref-args"))
+    class Configured(DurableDSPyModule):
+        def __init__(self, label: str, count: int = 0) -> None:
+            super().__init__()
+            self.label = label
+            self.count = count
+
+    first = Configured.ref("one", "first", count=1)
+    assert (first.label, first.count) == ("first", 1)
+    second = Configured.ref("two", label="second")
+    assert (second.label, second.count) == ("second", 0)
+
+    # DBOS rebuilds objects with ref(object_id) and no constructor arguments.
+    rebuilt = Configured.ref("one")
+    assert (rebuilt.label, rebuilt.count) == ("first", 1)
+    assert Configured.ref("two").label == "second"
+
+    with pytest.raises(TypeError, match="label"):
+        Configured.ref("missing")
+
+
+def test_durable_dspy_module_ref_handles_nested_and_inherited_inits():
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dspy_agent_tools import DurableDSPyModule
+
+    @Durable.durable_object(unique_name("ref-argless-super"))
+    class Base(DurableDSPyModule):
+        def __init__(self, base_label: str = "base") -> None:
+            super().__init__()
+            self.base_label = base_label
+
+    @Durable.durable_object(unique_name("ref-argless-child"))
+    class ArglessChild(Base):
+        def __init__(self, own_label: str) -> None:
+            self.own_label = own_label
+            super().__init__()
+
+    @Durable.durable_object(unique_name("ref-positional-super"))
+    class ArgChild(Base):
+        def __init__(self, own_label: str) -> None:
+            self.own_label = own_label
+            super().__init__("from-child")
+
+    @Durable.durable_object(unique_name("ref-inherited-wrapper"))
+    class InheritedChild(Base):
+        pass
+
+    argless = ArglessChild.ref("argless", own_label="child")
+    assert (argless.own_label, argless.base_label) == ("child", "base")
+
+    argful = ArgChild.ref("argful", own_label="child")
+    assert (argful.own_label, argful.base_label) == ("child", "from-child")
+
+    inherited = InheritedChild.ref("inherited", base_label="from-ref")
+    assert inherited.base_label == "from-ref"
+    assert InheritedChild.ref("inherited").base_label == "from-ref"
+
+
 def test_durable_dspy_module_runs_workflow_with_durable_state(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
