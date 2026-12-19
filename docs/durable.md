@@ -415,6 +415,26 @@ prediction = agent(question="What changed today?")
 - Requires DBOS 3.8+ because durable objects were added there. Calling it
   without the `dbos`/`dspy` extra raises an `ImportError` with the install hint.
 
+Constructor arguments can be passed through `ref`:
+
+```python
+@DBOS.durable_object("QuestionAgent")
+class QuestionAgent(DurableDSPyModule):
+    def __init__(self, model: str) -> None:
+        super().__init__()
+        self.model = model
+
+
+agent = QuestionAgent.ref("user-42", model="openrouter/openai/gpt-oss-20b")
+```
+
+DBOS itself reconstructs objects with `ref(object_id)` and no constructor
+arguments. `DurableDSPyModule` caches arguments supplied to `ref` per class and
+object ID and replays them when DBOS rebuilds that object in the same process.
+The cache is process-local: if a new process may recover or dequeue the object,
+supply the same arguments again during startup before DBOS launches, or make
+constructor parameters optional from process-wide configuration.
+
 ### Combining with `Durable`
 
 A `DurableDSPyModule` can also be wrapped with `Durable(...)` so durable-object

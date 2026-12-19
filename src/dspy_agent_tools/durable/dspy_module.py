@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import copyreg
+import functools
 import importlib
-from collections.abc import Iterable, Mapping
-from typing import Any, cast
+from collections.abc import Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Never, ParamSpec, TypeVar, cast
 
 try:
     import dspy
@@ -34,6 +35,20 @@ except ImportError as exc:  # pragma: no cover - depends on the environment
         "DurableDSPyModule requires DBOS 3.8 or newer. Install it with "
         '`uv add "dspy-agent-tools[dbos]"`.'
     ) from exc
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T", bound="DurableDSPyModule")
+
+if TYPE_CHECKING:
+    from dspy.primitives.module import ProgramMeta
+
+    class _DurableModuleMeta(ProgramMeta):
+        # ProgramMeta.__call__(*args, **kwargs) hides subclass __init__
+        # signatures from constructors and from ref()'s ParamSpec inference.
+        __call__: Never  # type: ignore[override]
+
+else:
+    _DurableModuleMeta = type(dspy.Module)
 
 
 def _resolve_importable_signature(
@@ -189,7 +204,7 @@ class _AsyncSafeState:
         return getattr(self._state, name)
 
 
-class DurableDSPyModule(DurableObject, dspy.Module):
+class DurableDSPyModule(DurableObject, dspy.Module, metaclass=_DurableModuleMeta):
     """Base for a class that is both a DBOS durable object and a DSPy module.
 
     Decorate the concrete subclass with ``@Durable.durable_object(name)`` and
@@ -209,11 +224,78 @@ class DurableDSPyModule(DurableObject, dspy.Module):
       same workflow instead of nesting a child workflow. In async ``aforward``
       methods, both async state methods and synchronous ``state.get/set``-style
       calls are supported.
+
+    Constructor arguments can be passed through ``Class.ref(object_id, *args,
+    **kwargs)``. They are cached per class and object ID and replayed when DBOS
+    rebuilds the object in the same process. A new process must supply the
+    same arguments again before DBOS rebuilds the object.
     """
+
+    _ref_init_args: ClassVar[
+        dict[tuple[type[Any], str], tuple[tuple[Any, ...], dict[str, Any]]]
+    ] = {}
+
+    if TYPE_CHECKING:
+        # DurableObject.__new__(*args, **kwargs) makes every subclass callable
+        # with arbitrary arguments, which hides the subclass __init__ signature
+        # from constructor checking and from ref()'s ParamSpec inference.
+        __new__: Any
 
     def __init__(self) -> None:
         DurableObject.__init__(self)
         dspy.Module.__init__(self)
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        original_init = cls.__init__
+        if original_init is DurableDSPyModule.__init__ or getattr(
+            original_init, "__durable_ref_wrapped__", False
+        ):
+            return
+
+        @functools.wraps(original_init)
+        def __init__(self: Any, *args: Any, **init_kwargs: Any) -> None:
+            if args or init_kwargs:
+                original_init(self, *args, **init_kwargs)
+                return
+            if vars(self).get("_durable_ref_initializing", False):
+                original_init(self)
+                return
+            saved = type(self)._ref_init_args.get((type(self), self._dbos_object_id))
+            if saved is None:
+                original_init(self)
+                return
+            vars(self)["_durable_ref_initializing"] = True
+            try:
+                original_init(self, *saved[0], **saved[1])
+            finally:
+                vars(self).pop("_durable_ref_initializing", None)
+
+        vars(__init__)["__durable_ref_wrapped__"] = True
+        cls.__init__ = __init__
+
+    @classmethod  # pyright: ignore[reportArgumentType]
+    def ref(
+        cls: Callable[_P, _T],
+        object_id: str,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> _T:
+        """Return the object with ``object_id``, forwarding constructor arguments.
+
+        DBOS reconstructs durable objects with ``ref(object_id)`` and no
+        constructor arguments. Arguments passed here are cached per class and
+        object ID so that reconstruction during recovery or queue execution in
+        the same process reuses them. A new process must supply the same
+        arguments again before DBOS rebuilds the object.
+
+        Static type checkers treat the remaining arguments exactly like the
+        subclass ``__init__`` parameters.
+        """
+        owner = cast("type[DurableDSPyModule]", cls)
+        if args or kwargs:
+            owner._ref_init_args[(owner, object_id)] = (args, kwargs)
+        return cast(_T, super(DurableDSPyModule, owner).ref(object_id))
 
     @property
     def state(self) -> DurableObjectState:
