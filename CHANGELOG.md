@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.26 (2026-12-19)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.25...v0.1.26)
+
+### 🚀 Enhancements
+
+- **durable**: add constructor arg forwarding via ref (#25) ([f47b646](https://github.com/thememium/dspy-agent-tools/commit/f47b646d4aa967704623cd76437b831ac340b738))
+
+### 💅 Refactors
+
+- **mcp/oauth.py**: use typed constant for public client auth ([fe56c63](https://github.com/thememium/dspy-agent-tools/commit/fe56c630e1d2944e2bde7a1e20ea69a85b89c618))
+- **mcp/oauth.py**: add nosec comment to token_endpoint_auth_method ([f36bb16](https://github.com/thememium/dspy-agent-tools/commit/f36bb16f857a9ab0f35db2f0b759bf284ba8596c))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.25 (2026-12-18)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.24...v0.1.25)
