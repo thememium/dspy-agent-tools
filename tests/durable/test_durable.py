@@ -448,12 +448,12 @@ def test_durable_dspy_module_ref_forwards_constructor_args():
     assert (second.label, second.count) == ("second", 0)
 
     # DBOS rebuilds objects with ref(object_id) and no constructor arguments.
-    rebuilt = Configured.ref("one")
+    rebuilt = Configured.ref("one")  # ty: ignore[missing-argument]
     assert (rebuilt.label, rebuilt.count) == ("first", 1)
-    assert Configured.ref("two").label == "second"
+    assert Configured.ref("two").label == "second"  # ty: ignore[missing-argument]
 
     with pytest.raises(TypeError, match="label"):
-        Configured.ref("missing")
+        Configured.ref("missing")  # ty: ignore[missing-argument]
 
 
 def test_durable_dspy_module_ref_handles_nested_and_inherited_inits():
