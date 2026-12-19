@@ -442,7 +442,7 @@ class MCPOAuth:
             metadata = OAuthClientMetadata(
                 client_name=self._client_name,
                 redirect_uris=[callback.redirect_uri],
-                token_endpoint_auth_method="none",
+                token_endpoint_auth_method="none",  # nosec B106  # public client auth method, not a password
                 grant_types=["authorization_code", "refresh_token"],
                 scope=self._scope,
             )
