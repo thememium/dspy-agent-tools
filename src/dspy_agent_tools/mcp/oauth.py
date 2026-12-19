@@ -26,7 +26,7 @@ import threading
 import webbrowser
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 if TYPE_CHECKING:
@@ -36,6 +36,11 @@ if TYPE_CHECKING:
 DEFAULT_CLIENT_NAME = "dspy-agent-tools"
 DEFAULT_REDIRECT_HOST = "127.0.0.1"
 DEFAULT_REDIRECT_PATH = "/callback"
+
+# RFC 7591 section 2 auth method for a public client (no client secret).  The
+# SDK leaves this None and strips it from registration, which would fall back to
+# the RFC default ``client_secret_basic``, so a public client must send it.
+_PUBLIC_CLIENT_AUTH_METHOD: Literal["none"] = "none"
 
 
 def _default_token_path(server_url: str) -> Path:
@@ -442,7 +447,7 @@ class MCPOAuth:
             metadata = OAuthClientMetadata(
                 client_name=self._client_name,
                 redirect_uris=[callback.redirect_uri],
-                token_endpoint_auth_method="none",  # nosec B106  # public client auth method, not a password
+                token_endpoint_auth_method=_PUBLIC_CLIENT_AUTH_METHOD,
                 grant_types=["authorization_code", "refresh_token"],
                 scope=self._scope,
             )
