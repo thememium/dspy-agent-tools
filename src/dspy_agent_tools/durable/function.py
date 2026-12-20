@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -20,7 +20,7 @@ from .context import (
 from .events import EventType
 from .exceptions import AgentExecutionError, DurableError
 from .runtime import runtime
-from .schedule import Schedule, ScheduleConflict, register
+from .schedule import Schedule, ScheduleConflict, merge_context, pick_option, register
 from .tool import jsonable, tool_name
 
 if TYPE_CHECKING:
@@ -111,8 +111,8 @@ class DurableFunction:
             return self._execute(**inputs)
 
         @DBOS.workflow(name=scheduled_name)
-        def scheduled(_scheduled_at: datetime, context: dict[str, Any]) -> Any:
-            return self._execute(**(context or {}))
+        def scheduled(scheduled_at: datetime, context: Any) -> Any:
+            return self._execute_scheduled(scheduled_at, context)
 
         self._run_workflow_name = base
         self._scheduled_workflow_name = scheduled_name
@@ -120,15 +120,37 @@ class DurableFunction:
         self._scheduled_workflow = scheduled
 
     def _execute(self, **inputs: Any) -> Any:
+        return self._run(inputs, lambda: self._call(inputs))
+
+    def _execute_scheduled(self, scheduled_at: datetime, context: Any) -> Any:
+        if isinstance(context, Mapping):
+            inputs = dict(context)
+            try:
+                params = inspect.signature(self.function).parameters
+            except (TypeError, ValueError):  # pragma: no cover - builtins/C funcs
+                params = {}
+            if "scheduled_time" in params and "scheduled_time" not in inputs:
+                inputs["scheduled_time"] = scheduled_at
+            if "scheduled_at" in params and "scheduled_at" not in inputs:
+                inputs["scheduled_at"] = scheduled_at
+            if "context" in params and "context" not in inputs:
+                inputs["context"] = context
+            return self._execute(**inputs)
+        return self._run(
+            {"scheduled_time": scheduled_at, "context": context},
+            lambda: self._call_scheduled(scheduled_at, context),
+        )
+
+    def _run(self, event_inputs: Mapping[str, Any], call: Callable[[], Any]) -> Any:
         if not in_workflow_body():
-            return self._call(inputs)
+            return call()
         with workflow_state(self.name, self.tenant):
             check_pause()
-            input_data = jsonable(inputs)
+            input_data = jsonable(event_inputs)
             emit(EventType.RUN_STARTED, agent=self.name, input=input_data)
             set_workflow_event("function.input", input_data)
             try:
-                result = self._call(inputs)
+                result = call()
             except Exception as exc:
                 if type(exc).__name__ == "DBOSWorkflowCancelledError":
                     raise  # pragma: no cover - DBOS cancellation
@@ -155,6 +177,14 @@ class DurableFunction:
 
     def _call(self, inputs: dict[str, Any]) -> Any:
         result = self.function(**inputs)
+        if inspect.iscoroutine(result):
+            from .tool import run_coroutine
+
+            return run_coroutine(result)
+        return result
+
+    def _call_scheduled(self, scheduled_at: datetime, context: Any) -> Any:
+        result = self.function(scheduled_at, context)
         if inspect.iscoroutine(result):
             from .tool import run_coroutine
 
@@ -284,11 +314,18 @@ class DurableFunction:
     def schedule(
         self,
         *,
-        cron: str,
-        inputs: dict[str, Any] | None = None,
+        cron: str | None = None,
+        schedule: str | None = None,
+        inputs: Mapping[str, Any] | None = None,
+        context: Any = None,
         name: str | None = None,
+        schedule_name: str | None = None,
         timezone: str | None = None,
+        cron_timezone: str | None = None,
         queue: str | None = None,
+        queue_name: str | None = None,
+        queue_partition_key: str | None = None,
+        shard_key: str | None = None,
         automatic_backfill: bool = False,
         on_conflict: ScheduleConflict = "if-changed",
         application_name: str | None = None,
@@ -298,20 +335,41 @@ class DurableFunction:
 
         Safe to call on every startup: identical registrations are kept,
         changed ones replace the existing row, and an explicit
-        ``on_conflict="error"`` restores the strict behavior.
+        ``on_conflict="error"`` restores the strict behavior. DBOS option
+        aliases (``schedule=``, ``schedule_name=``, ``context=``,
+        ``cron_timezone=``, ``queue_name=``) are accepted. A non-mapping
+        ``context`` schedules the function in DBOS's two-argument form
+        ``fn(scheduled_time, context)``.
         """
-        schedule_name = name or f"{self.name}:schedule"
-        context = {**(inputs or {}), **schedule_inputs}
+        cron_expr = pick_option("cron", cron, "schedule", schedule, required=True)
+        resolved_name = pick_option(
+            "name",
+            name,
+            "schedule_name",
+            schedule_name,
+            default=f"{self.name}:schedule",
+        )
+        resolved_timezone = pick_option(
+            "timezone", timezone, "cron_timezone", cron_timezone
+        )
+        resolved_queue = pick_option(
+            "queue", queue, "queue_name", queue_name, default=self.queue
+        )
+        merged_context = merge_context(
+            context, inputs, schedule_inputs, allow_scalar=True
+        )
         return register(
-            name=schedule_name,
-            workflow_name=self._scheduled_workflow_name,
-            cron=cron,
-            context=context,
-            timezone=timezone,
-            queue=queue or self.queue,
+            name=resolved_name,
+            workflow_fn=self._scheduled_workflow,
+            cron=cron_expr,
+            context=merged_context,
+            timezone=resolved_timezone,
+            queue=resolved_queue,
             automatic_backfill=automatic_backfill,
             on_conflict=on_conflict,
             application_name=application_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
         )
 
     def __repr__(self) -> str:

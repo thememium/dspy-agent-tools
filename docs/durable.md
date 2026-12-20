@@ -1,4 +1,4 @@
-# Durable execution
+# Durable execution (DBOS 3.6–3.8)
 
 `Durable` turns an existing DSPy agent into a DBOS workflow. Predictor calls
 and tool calls become checkpointed steps; a crashed process resumes from the
@@ -21,6 +21,8 @@ Durable.configure(
     name="my-agents",
     database_url=os.environ["DATABASE_URL"],
 )
+
+Durable.dbos_version()  # e.g. "3.8.0"; None when DBOS is not installed
 ```
 
 Logging is quiet by default: DBOS INFO output and DSPy's direct-`forward`
@@ -509,6 +511,13 @@ researcher.schedule(
     cron="0 8 * * *",
     inputs={"question": "What is new in AI research?"},
     name="daily-ai-research",
+    # schedule="0 8 * * *",  # DBOS-style aliases are accepted too
+    # schedule_name="daily-ai-research",
+    # context={"question": "What is new in AI research?"},
+    # cron_timezone="America/New_York",
+    # queue_name="research",
+    # queue_partition_key="customer-42",  # requires a queue
+    # shard_key="tenant-a",
     # on_conflict="if-changed",  # error | ignore | if-changed | replace
     # automatic_backfill=True,
     # application_name="researcher-worker",  # owner; defaults to this app
@@ -518,11 +527,85 @@ researcher.schedule(
 Schedules are safe to declare on every startup. `on_conflict="if-changed"`
 (the default) leaves an identical registration untouched, including its
 `PAUSED` status and last-fired time, and updates the definition when the cron
-expression, context, timezone, queue, or backfill setting changes.
-`on_conflict="error"` restores strict duplicate errors, `"ignore"` leaves an
-existing row alone, and `"replace"` always updates the definition. A schedule
-name is unique across applications sharing a system database; a conflicting
-owner raises instead of silently taking the name over.
+expression, context, timezone, queue, backfill setting, shard, or partition key
+changes. `on_conflict="error"` restores strict duplicate errors, `"ignore"`
+leaves an existing row alone, and `"replace"` always updates the definition. A
+schedule name is unique across applications sharing a system database; a
+conflicting owner raises instead of silently taking the name over.
+
+The DBOS schedule APIs pass through directly:
+
+```python
+from dspy_agent_tools import Durable
+
+# Atomic create/replace using DBOS-style entries, including Durable targets.
+Durable.apply_schedules(
+    [
+        {
+            "schedule_name": "daily-ai-research",
+            "workflow_fn": researcher,
+            "schedule": "0 8 * * *",
+            "context": {"question": "What is new in AI research?"},
+        }
+    ]
+)
+
+# Strict create: fails if the schedule already exists.
+Durable.create_schedule(
+    schedule_name="nightly-cleanup",
+    workflow_fn=cleanup_worker,
+    schedule="0 0 2 * * *",
+    context={"dry_run": False},
+)
+
+schedule = Durable.get_schedule("daily-ai-research")
+schedule.info()  # DBOS schedule row
+schedule.pause()  # also Durable.pause_schedule(name)
+schedule.resume()  # also Durable.resume_schedule(name)
+run = schedule.trigger()  # also Durable.trigger_schedule(name)
+runs = schedule.backfill(start, end)  # also Durable.backfill_schedule(name, start, end)
+schedule.delete()  # also Durable.delete_schedule(name)
+runs = schedule.runs()  # runs tagged with this schedule_name
+runs = Durable.list_runs(schedule_name="daily-ai-research")
+```
+
+`Durable.apply_schedules` delegates to `DBOS.apply_schedules`, so validation of
+cron expressions, timezones, queues, and registered workflows is DBOS's. It
+accepts Durable agents/functions, plain or class `@DBOS.workflow` functions, and
+bound durable-object methods:
+
+```python
+from dbos import DBOS, DurableObject
+from dspy_agent_tools import Durable
+
+
+@Durable.durable_object("Agent")
+class Agent(DurableObject):
+    @DBOS.workflow()
+    def on_tick(self, scheduled_at, context): ...
+
+
+agent = Agent.ref("user-42")
+Durable.create_schedule(
+    schedule_name="agent-user-42-tick",
+    workflow_fn=agent.on_tick,
+    schedule="*/5 * * * *",
+    context={"channel": "email"},
+    queue_name="agent_mailbox",
+    queue_partition_key=agent.object_id,
+)
+```
+
+A scheduled `@Durable.workflow` function receives a mapping as keyword inputs by
+default; a non-mapping `context=` uses DBOS's two-argument
+`fn(scheduled_time, context)` form. If the function declares `scheduled_time`,
+`scheduled_at`, or `context` parameters and the mapping does not already supply
+them, Durable injects them for the scheduled invocation.
+
+To manage schedules from another application, `Durable.client()` returns the
+underlying `DBOSClient` configured with the Durable system database and
+application name; its schedule methods take workflow names as strings, exactly
+as in DBOS.
 
 Plain functions become queued workers:
 
@@ -556,6 +639,65 @@ Durable.operation_id()  # stable idempotency key in a step
 Queues and schedules are declared before the first run in a server.
 `Durable.launch()` and `Durable.shutdown()` make the lifecycle explicit;
 standalone scripts launch automatically on first use.
+
+## DBOS API pass-through
+
+Everything on the public `DBOS` class and the public `dbos` module is also
+available on `Durable`. Methods that Durable does not wrap explicitly are
+forwarded to `DBOS` with the Durable runtime launched first, so application
+code never needs to mix `Durable` and `DBOS` imports. The forwarded APIs carry
+the same static types as DBOS, so `ty` understands their arguments and return
+types; `Durable.start_workflow` and `Durable.enqueue_workflow` also accept
+Durable agents/functions and bind positional arguments for them.
+
+```python
+from dspy_agent_tools import Durable
+
+Durable.list_workflows(status="SUCCESS", limit=20)
+Durable.get_workflow_status(run.id)
+Durable.cancel_workflows([run.id])
+Durable.delete_workflows([old.id])
+Durable.resume_workflow(run.id)
+Durable.fork_workflow(run.id, start_step=2)
+Durable.list_queues()
+Durable.retrieve_queue("indexing")
+Durable.register_queue("indexing", worker_concurrency=4)
+Durable.delete_queue("indexing")
+Durable.list_workflow_steps(run.id)
+Durable.get_all_events(run.id)
+Durable.set_latest_application_version("v2")
+```
+
+Every item in the DBOS contexts reference is forwarded with matching types:
+`start_workflow`, `wait_first`, `send`/`send_bulk`, `recv`, events
+(`set_event`/`get_event`/`get_all_events`), `sleep`, `asyncio_wait`,
+`run_step`/`reserve_step`, `get_result`, `get_workflow_status`,
+`retrieve_workflow`, streams (`write_stream`/`close_stream`/`read_stream`/
+`read_stream_offset`), `store_external_object`/`load_external_object`,
+`patch`/`deprecate_patch`, and their `_async` forms. The context variables
+`logger`, `workflow_id`, `shard_key`, `step_id`, `step_status`, `span`,
+`executor_id`, `application_version`, `authenticated_user`,
+`authenticated_roles`, and `assumed_role` are exposed as well. Context
+managers and types come straight from `dbos`: `SetWorkflowID`, `SetShardKey`,
+`SetWorkflowTimeout`, `SetWorkflowAttributes`, `PropagateOtelContext`,
+`DBOSContextEnsure`, `DBOSContextSetAuth`, `SetEnqueueOptions`, `Debouncer`,
+`ExternalObjectRef`, `ExternalStore`, `SendMessage`, `StepReservation`,
+`StepStatus`, `WorkflowStatus`, and `WorkflowSerializationFormat`.
+`Durable.Debouncer.create(...)` and `create_async(...)` accept Durable
+workflows and preserve debounce argument binding. Scheduling has
+explicit async wrappers that also accept Durable targets:
+`create_schedule_async`, `apply_schedules_async`, `pause_schedule_async`,
+`resume_schedule_async`, `delete_schedule_async`, `get_schedule_async`, and
+`list_schedules_async`. `await Durable.sleep_async(...)` mirrors
+`Durable.asleep(...)`.
+
+Lifecycle methods map onto Durable's runtime:
+
+- `Durable.destroy(...)` tears down DBOS and resets Durable's runtime state.
+- `Durable.reset_system_database(...)` and `Durable.migrate(...)` pass
+  directly to DBOS.
+- `Durable.client()` returns the underlying `DBOSClient` for its other
+  control-plane methods.
 
 ## Sharing a DBOS runtime
 

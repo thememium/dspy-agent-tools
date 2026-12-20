@@ -7,6 +7,7 @@ import inspect
 import json
 import pickle
 import shutil
+from datetime import UTC, datetime
 from typing import Any
 
 import dspy
@@ -33,6 +34,12 @@ from dspy_agent_tools.durable.exceptions import (
 )
 
 from .conftest import unique_name
+
+
+def _dbos_api(name: str) -> Any:
+    return getattr(Durable, name)
+
+
 from .helpers import KeyedLM, wait_for_pending
 
 
@@ -1451,16 +1458,516 @@ def test_schedule_conflict_policies_and_owner():
             on_conflict="bogus",  # ty: ignore[invalid-argument-type]
         )
 
+    owned_name = f"{name}-owned"
     owned = tick.schedule(
         cron="0 0 0 1 1 *",
-        name=f"{name}-owned",
+        name=owned_name,
         application_name="other-app",
     )
+    same = tick.schedule(
+        cron="0 0 0 1 1 *",
+        name=owned_name,
+        application_name="other-app",
+    )
+    assert same.name == owned_name
+    ignored_owner = tick.schedule(
+        cron="0 0 0 9 1 *",
+        name=owned_name,
+        application_name="other-app",
+        on_conflict="ignore",
+    )
+    assert ignored_owner.name == owned_name
+    with pytest.raises(DurableError, match="already exists"):
+        tick.schedule(
+            cron="0 0 0 1 1 *",
+            name=owned_name,
+            application_name="other-app",
+            on_conflict="error",
+        )
     with pytest.raises(DurableError, match="belongs to application"):
-        tick.schedule(cron="0 0 0 1 1 *", name=f"{name}-owned")
+        tick.schedule(
+            cron="0 0 0 1 1 *",
+            name=owned_name,
+            application_name="third-app",
+        )
+    with pytest.raises(DurableError, match="belongs to application"):
+        tick.schedule(cron="0 0 0 1 1 *", name=owned_name)
+    with pytest.raises(DurableError):
+        tick.schedule(cron="not a cron", name=unique_name("bad-cron"))
+    with pytest.raises(DurableError):
+        Durable.apply_schedules(
+            [
+                {
+                    "schedule_name": unique_name("bad-cron-apply"),
+                    "workflow_fn": tick,
+                    "schedule": "not a cron",
+                }
+            ]
+        )
 
     owned.delete()
     first.delete()
+
+
+def test_apply_schedules_and_schedule_runs():
+    @Durable.worker(name=unique_name("apply-a"))
+    def first(value: int = 1) -> int:
+        """First."""
+        return value
+
+    @Durable.worker(name=unique_name("apply-b"))
+    def second(value: int = 2) -> int:
+        """Second."""
+        return value
+
+    first_name = unique_name("apply-schedule-a")
+    second_name = unique_name("apply-schedule-b")
+    schedules = Durable.apply_schedules(
+        [
+            {
+                "schedule_name": first_name,
+                "workflow_fn": first,
+                "schedule": "0 0 0 1 1 *",
+                "context": {"value": 7},
+            },
+            {
+                "schedule_name": second_name,
+                "workflow_fn": second,
+                "schedule": "0 0 0 1 1 *",
+                "context": {"value": 8},
+            },
+        ]
+    )
+    assert [schedule.name for schedule in schedules] == [first_name, second_name]
+    run = Durable.trigger_schedule(first_name)
+    assert run.result() == 7
+    assert any(item.id == run.id for item in schedules[0].runs())
+    assert any(
+        item.id == run.id for item in Durable.list_runs(schedule_name=first_name)
+    )
+    assert Durable.client().get_schedule(first_name) is not None
+
+    Durable.apply_schedules(
+        [
+            {
+                "name": first_name,
+                "workflow_fn": first,
+                "cron": "0 0 0 2 1 *",
+                "inputs": {"value": 9},
+            }
+        ]
+    )
+    assert Durable.get_schedule(first_name).info()["schedule"] == "0 0 0 2 1 *"
+    Durable.pause_schedule(first_name)
+    assert Durable.get_schedule(first_name).info()["status"] == "PAUSED"
+    Durable.resume_schedule(first_name)
+    assert Durable.get_schedule(first_name).info()["status"] == "ACTIVE"
+
+    client_name = unique_name("client-schedule")
+    Durable.apply_schedules(
+        [
+            {
+                "schedule_name": client_name,
+                "workflow_name": first._scheduled_workflow_name,
+                "schedule": "0 0 0 1 1 *",
+                "context": {"value": 3},
+            }
+        ]
+    )
+    assert Durable.get_schedule(client_name).trigger().result() == 3
+    Durable.delete_schedule(client_name)
+
+    Durable.delete_schedule(first_name)
+    Durable.delete_schedule(second_name)
+
+
+def test_create_schedule_dbos_workflow_and_function_styles():
+    workflow_name = unique_name("dbos-periodic")
+    seen: list[tuple[datetime, Any]] = []
+
+    @DBOS.workflow(name=workflow_name)
+    def periodic(scheduled_time: datetime, context: Any) -> Any:
+        seen.append((scheduled_time, context))
+        return context
+
+    schedule_name = unique_name("dbos-schedule")
+    schedule = Durable.create_schedule(
+        schedule_name=schedule_name,
+        workflow_fn=periodic,
+        schedule="0 0 0 1 1 *",
+        context={"message": "hello"},
+        cron_timezone="America/New_York",
+    )
+    info = schedule.info()
+    assert info["cron_timezone"] == "America/New_York"
+    assert schedule.trigger().result() == {"message": "hello"}
+    assert seen and isinstance(seen[0][0], datetime)
+    with pytest.raises(DurableError, match="already exists"):
+        Durable.create_schedule(
+            schedule_name=schedule_name,
+            workflow_fn=periodic,
+            schedule="0 0 0 1 1 *",
+        )
+    schedule.delete()
+
+    auto_name = unique_name("auto-backfill-schedule")
+    auto_schedule = Durable.create_schedule(
+        schedule_name=auto_name,
+        workflow_fn=periodic,
+        schedule="0 0 0 1 1 *",
+        automatic_backfill=True,
+    )
+    assert auto_schedule.info()["automatic_backfill"] is True
+    auto_schedule.delete()
+
+    @Durable.workflow(name=unique_name("two-arg-scheduled"))
+    def two_arg(scheduled_time: datetime, context: Any) -> Any:
+        return {"scheduled_time": scheduled_time, "context": context}
+
+    fn_schedule = two_arg.schedule(
+        schedule="0 0 0 1 1 *",
+        schedule_name=unique_name("two-arg-schedule"),
+        context="plain context",
+    )
+    result = fn_schedule.trigger().result()
+    assert result["context"] == "plain context"
+    assert isinstance(result["scheduled_time"], datetime)
+    fn_schedule.delete()
+
+    @Durable.workflow(name=unique_name("async-scheduled"))
+    async def async_two_arg(scheduled_time: datetime, context: Any) -> Any:
+        return context
+
+    async_schedule = async_two_arg.schedule(
+        cron="0 0 0 1 1 *",
+        name=unique_name("async-schedule"),
+        context="async context",
+    )
+    assert async_schedule.trigger().result() == "async context"
+    async_schedule.delete()
+
+    @Durable.workflow(name=unique_name("injected-scheduled"))
+    def injected(
+        context: Any = None,
+        scheduled_at: Any = None,
+        scheduled_time: Any = None,
+    ) -> Any:
+        return {
+            "context": context,
+            "scheduled_at": scheduled_at,
+            "scheduled_time": scheduled_time,
+        }
+
+    injected_schedule = injected.schedule(
+        cron="0 0 0 1 1 *",
+        name=unique_name("injected-schedule"),
+    )
+    injected_result = injected_schedule.trigger().result()
+    assert injected_result["context"] == {}
+    assert isinstance(injected_result["scheduled_at"], datetime)
+    assert isinstance(injected_result["scheduled_time"], datetime)
+    injected_schedule.delete()
+
+
+def test_durable_object_method_scheduling_and_queue_partition():
+    if not hasattr(DBOS, "durable_object"):
+        pytest.skip("DBOS durable objects require DBOS 3.8+")
+    from dbos import DurableObject
+
+    object_name = unique_name("scheduled-object")
+    object_id = unique_name("object-id")
+
+    @Durable.durable_object(object_name)
+    class Ticker(DurableObject):
+        @DBOS.workflow()
+        def tick(self, scheduled_time: datetime, context: Any) -> Any:
+            count = self.state.get("count", 0) + 1
+            self.state.set("count", count)
+            return {"count": count, "context": context, "at": scheduled_time}
+
+    ticker = Ticker.ref(object_id)
+    queue = unique_name("ticker-mailbox")
+    Durable.queue(queue, partition_concurrency=1)
+    schedule_name = unique_name("ticker-schedule")
+    schedules = Durable.apply_schedules(
+        [
+            {
+                "schedule_name": schedule_name,
+                "workflow_fn": ticker.tick,
+                "schedule": "0 0 0 1 1 *",
+                "context": "tick-context",
+                "queue_name": queue,
+                "queue_partition_key": object_id,
+            }
+        ]
+    )
+    info = schedules[0].info()
+    assert info["object_name"] == object_name
+    assert info["object_id"] == object_id
+    assert info["queue_name"] == queue
+    assert info["queue_partition_key"] == object_id
+    result = schedules[0].trigger().result()
+    assert result["context"] == "tick-context"
+    assert isinstance(result["at"], datetime)
+    assert ticker.state.get("count") == 1
+    runs = Durable.list_runs(
+        schedule_name=schedule_name, object_name=object_name, object_id=object_id
+    )
+    assert any(item.id for item in runs)
+    Durable.backfill_schedule(
+        schedule_name,
+        datetime(2000, 1, 1, tzinfo=UTC),
+        datetime(2000, 1, 1, 0, 0, 1, tzinfo=UTC),
+    )
+    direct_name = unique_name("ticker-direct-schedule")
+    direct = Durable.schedule(
+        ticker.tick,
+        name=direct_name,
+        cron="0 0 0 1 1 *",
+        inputs={"direct": True},
+    )
+    assert direct.trigger().result()["context"] == {"direct": True}
+    direct.delete()
+    schedules[0].delete()
+
+
+def test_schedule_aliases_and_validation():
+    @Durable.worker(name=unique_name("alias-worker"))
+    def tick(value: int = 1) -> int:
+        """Tick."""
+        return value
+
+    name = unique_name("alias-schedule")
+    schedule = tick.schedule(
+        schedule="0 0 0 1 1 *",
+        schedule_name=name,
+        context={"value": 11},
+        cron_timezone="UTC",
+        queue_name=unique_name("alias-queue"),
+    )
+    assert schedule.info()["cron_timezone"] == "UTC"
+    assert Durable.get_schedule(name).trigger().result() == 11
+    plain = Durable.workflow(name=unique_name("no-queue-worker"), queue=None)(
+        lambda value=1: value
+    )
+    with pytest.raises(DurableError, match="queue_partition_key"):
+        plain.schedule(
+            cron="0 0 0 1 1 *",
+            name=unique_name("bad-partition"),
+            queue_partition_key="partition",
+        )
+    with pytest.raises(DurableError, match="must be a mapping when inputs"):
+        plain.schedule(
+            cron="0 0 0 1 1 *",
+            name=unique_name("scalar-and-inputs"),
+            context="scalar",
+            inputs={"value": 1},
+        )
+    assert Durable.apply_schedules([]) == []
+    with pytest.raises(DurableError, match="not both"):
+        tick.schedule(
+            cron="0 0 0 1 1 *",
+            schedule="0 0 0 2 1 *",
+            name=unique_name("conflicting-cron"),
+        )
+    with pytest.raises(DurableError, match="unknown schedule option"):
+        Durable.apply_schedules(
+            [
+                {
+                    "schedule_name": unique_name("bad-option"),
+                    "workflow_fn": tick,
+                    "schedule": "0 0 0 1 1 *",
+                    "bogus": True,
+                }
+            ]
+        )
+    with pytest.raises(DurableError, match="missing workflow_fn"):
+        Durable.apply_schedules(
+            [
+                {
+                    "schedule_name": unique_name("missing-target"),
+                    "schedule": "0 0 0 1 1 *",
+                }
+            ]
+        )
+    with pytest.raises(DurableError, match="not both"):
+        Durable.apply_schedules(
+            [
+                {
+                    "schedule_name": unique_name("two-targets"),
+                    "workflow_fn": tick,
+                    "workflow_name": "other",
+                    "schedule": "0 0 0 1 1 *",
+                }
+            ]
+        )
+    with pytest.raises(DurableError, match="mapping"):
+        Durable.apply_schedules(
+            [
+                {
+                    "schedule_name": unique_name("bad-context"),
+                    "workflow_fn": Durable(
+                        dspy.Predict("question -> answer"),
+                        name=unique_name("ctx-agent"),
+                    ),
+                    "schedule": "0 0 0 1 1 *",
+                    "context": "not-a-mapping",
+                }
+            ]
+        )
+    Durable.delete_schedule(name)
+
+
+def test_dbos_api_passthrough():
+    assert "list_workflows" in dir(Durable)
+    assert callable(_dbos_api("list_queues"))
+    with pytest.raises(AttributeError):
+        _dbos_api("not_a_dbos_api")
+
+    @Durable.workflow(name=unique_name("passthrough-wf"))
+    def work(value: int = 1) -> dict[str, Any]:
+        return {
+            "value": value,
+            "workflow_id": _dbos_api("workflow_id"),
+            "step_id": _dbos_api("step_id"),
+            "application_version": _dbos_api("application_version"),
+        }
+
+    run = work.start(value=5)
+    result = run.result()
+    assert result["value"] == 5
+    assert result["workflow_id"] == run.id
+    assert "application_version" in result
+
+    status = _dbos_api("get_workflow_status")(run.id)
+    assert status is not None and status.status == "SUCCESS"
+    handle = _dbos_api("retrieve_workflow")(run.id)
+    assert handle.get_result() == result
+    workflows = _dbos_api("list_workflows")(
+        workflow_ids=[run.id], load_input=False, load_output=False
+    )
+    assert [row.workflow_id for row in workflows] == [run.id]
+    steps = _dbos_api("list_workflow_steps")(run.id)
+    assert isinstance(steps, list)
+
+    @Durable.workflow(name=unique_name("passthrough-events"))
+    def emit_events() -> str:
+        Durable.set_event("answer", 42)
+        Durable.write_stream("notes", "hello")
+        return _dbos_api("workflow_id")
+
+    event_run = emit_events.start()
+    event_id = event_run.result()
+    events = _dbos_api("get_all_events")(event_id)
+    assert events["answer"] == 42
+
+    queue_name = unique_name("passthrough-queue")
+    queue = _dbos_api("register_queue")(queue_name, partition_concurrency=1)
+    assert getattr(queue, "name", None) == queue_name
+    queues = _dbos_api("list_queues")()
+    assert any(getattr(item, "name", None) == queue_name for item in queues)
+    retrieved = _dbos_api("retrieve_queue")(queue_name)
+    assert getattr(retrieved, "name", None) == queue_name
+    _dbos_api("delete_queue")(queue_name)
+    assert not any(
+        getattr(item, "name", None) == queue_name for item in _dbos_api("list_queues")()
+    )
+
+    @Durable.workflow(name=unique_name("passthrough-slow"))
+    def slow() -> int:
+        Durable.sleep(5)
+        return 1
+
+    slow_run = slow.start()
+    _dbos_api("cancel_workflows")([slow_run.id])
+    _dbos_api("delete_workflows")([slow_run.id])
+    assert _dbos_api("get_workflow_status")(slow_run.id) is None
+
+
+def test_async_dbos_passthrough_and_schedules():
+    @Durable.workflow(name=unique_name("async-passthrough-worker"))
+    def task(value: int = 1) -> int:
+        return value
+
+    async def check() -> None:
+        await Durable.sleep_async(0)
+        runs = await _dbos_api("list_workflows_async")(
+            load_input=False, load_output=False, limit=1
+        )
+        assert isinstance(runs, list)
+
+        name = unique_name("async-passthrough-schedule")
+        queue_name = unique_name("async-create-queue")
+        schedule = await Durable.create_schedule_async(
+            schedule_name=name,
+            workflow_fn=task,
+            schedule="0 0 0 1 1 *",
+            context={"value": 12},
+            queue_name=queue_name,
+        )
+        assert schedule.name == name
+        with pytest.raises(DurableError, match="already exists"):
+            await Durable.create_schedule_async(
+                schedule_name=name,
+                workflow_fn=task,
+                schedule="0 0 0 1 1 *",
+            )
+        schedules = await Durable.list_schedules_async(status="ACTIVE")
+        assert any(row["schedule_name"] == name for row in schedules)
+        updated = await Durable.create_schedule_async(
+            schedule_name=name,
+            workflow_fn=task,
+            schedule="0 0 0 3 1 *",
+            context={"value": 12},
+            on_conflict="replace",
+        )
+        assert updated.name == name
+        client_name = unique_name("async-client-schedule")
+        applied = await Durable.apply_schedules_async(
+            [
+                {
+                    "schedule_name": client_name,
+                    "workflow_name": task._scheduled_workflow_name,
+                    "schedule": "0 0 0 1 1 *",
+                    "context": {"value": 1},
+                }
+            ]
+        )
+        assert [item.name for item in applied] == [client_name]
+        assert await Durable.apply_schedules_async([]) == []
+        await Durable.delete_schedule_async(client_name)
+        await Durable.pause_schedule_async(name)
+        assert (await Durable.get_schedule_async(name)).info()["status"] == "PAUSED"
+        await Durable.resume_schedule_async(name)
+        apply_queue = unique_name("async-apply-queue")
+        await Durable.apply_schedules_async(
+            [
+                {
+                    "schedule_name": name,
+                    "workflow_fn": task,
+                    "schedule": "0 0 0 2 1 *",
+                    "context": {"value": 13},
+                    "queue_name": apply_queue,
+                }
+            ]
+        )
+        with pytest.raises(DurableError):
+            await Durable.apply_schedules_async(
+                [
+                    {
+                        "schedule_name": unique_name("bad-async-cron"),
+                        "workflow_fn": task,
+                        "schedule": "not a cron",
+                    }
+                ]
+            )
+        info = (await Durable.get_schedule_async(name)).info()
+        assert info["schedule"] == "0 0 0 2 1 *"
+        await Durable.delete_schedule_async(name)
+        await _dbos_api("delete_queue_async")(queue_name)
+        await _dbos_api("delete_queue_async")(apply_queue)
+
+    asyncio.run(check())
 
 
 async def test_async_tool_and_step_on_event_loop():

@@ -7,11 +7,21 @@ import functools
 import importlib
 import inspect
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from contextlib import ExitStack
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Literal,
+    NoReturn,
+    ParamSpec,
+    TypeVar,
+    overload,
+)
 
+from ._dbos import dbos_version as installed_dbos_version
 from ._dbos import load_dbos
 from .context import (
     check_pause,
@@ -35,7 +45,17 @@ from .exceptions import (
     NotInWorkflow,
 )
 from .runtime import runtime
-from .schedule import Schedule, ScheduleConflict, register
+from .schedule import (
+    Schedule,
+    ScheduleConflict,
+    apply_entries,
+    apply_entries_async,
+    merge_context,
+    pick_option,
+    register,
+    register_entry,
+    register_entry_async,
+)
 from .tool import (
     _running_loop,
     call_tool,
@@ -51,7 +71,19 @@ from .tool import (
 )
 
 if TYPE_CHECKING:
-    from dbos import DurableObject, StepOptions, WorkflowSerializationFormat
+    import dbos as _dbos_module
+    from dbos import (
+        DBOSClient,
+        Debouncer,
+        DurableObject,
+        EnqueueOptions,
+        Queue,
+        StepOptions,
+        WorkflowHandle,
+        WorkflowHandleAsync,
+        WorkflowSerializationFormat,
+    )
+    from dbos._context import StepStatus as _StepStatus
     from dspy import Module, Tool
 
     from .function import DurableFunction
@@ -60,6 +92,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 _DO = TypeVar("_DO", bound="DurableObject")
 
 _AGENTS: dict[str, DurableAgent] = {}
@@ -259,13 +293,37 @@ class DurableAgent:
             return self._execute(**inputs)
 
         @DBOS.workflow(name=scheduled_name)
-        def scheduled(_scheduled_at: datetime, context: dict[str, Any]) -> Any:
-            return self._execute(**(context or {}))
+        def scheduled(scheduled_at: datetime, context: Any) -> Any:
+            return self._execute(**(self._scheduled_inputs(scheduled_at, context)))
 
         self._run_workflow_name = run_name
         self._scheduled_workflow_name = scheduled_name
         self._run_workflow = run
         self._scheduled_workflow = scheduled
+
+    def _scheduled_inputs(self, scheduled_at: datetime, context: Any) -> dict[str, Any]:
+        if context is None:
+            context = {}
+        if not isinstance(context, Mapping):
+            raise DurableError(
+                "a scheduled Durable agent context must be a mapping of inputs"
+            )
+        inputs = dict(context)
+        target = _module_call_target(self.module)
+        if target is None:
+            target = inspect.getattr_static(type(self.module), "forward", None)
+        if target is not None:
+            try:
+                params = inspect.signature(target).parameters
+            except (TypeError, ValueError):
+                params = {}
+            if "scheduled_time" in params and "scheduled_time" not in inputs:
+                inputs["scheduled_time"] = scheduled_at
+            if "scheduled_at" in params and "scheduled_at" not in inputs:
+                inputs["scheduled_at"] = scheduled_at
+            if "context" in params and "context" not in inputs:
+                inputs["context"] = context
+        return inputs
 
     def _instrument(self, module: Module | None = None) -> None:
         module = module or self.module
@@ -961,11 +1019,18 @@ class DurableAgent:
     def schedule(
         self,
         *,
-        cron: str,
-        inputs: dict[str, Any] | None = None,
+        cron: str | None = None,
+        schedule: str | None = None,
+        inputs: Mapping[str, Any] | None = None,
+        context: Mapping[str, Any] | None = None,
         name: str | None = None,
+        schedule_name: str | None = None,
         timezone: str | None = None,
+        cron_timezone: str | None = None,
         queue: str | None = None,
+        queue_name: str | None = None,
+        queue_partition_key: str | None = None,
+        shard_key: str | None = None,
         automatic_backfill: bool = False,
         on_conflict: ScheduleConflict = "if-changed",
         application_name: str | None = None,
@@ -975,27 +1040,287 @@ class DurableAgent:
 
         Safe to call on every startup: identical registrations are kept,
         changed ones replace the existing row, and an explicit
-        ``on_conflict="error"`` restores the strict behavior.
+        ``on_conflict="error"`` restores the strict behavior. DBOS option
+        aliases (``schedule=``, ``schedule_name=``, ``context=``,
+        ``cron_timezone=``, ``queue_name=``) are accepted.
         """
-        schedule_name = name or f"{self.name}:schedule"
-        context = {**(inputs or {}), **schedule_inputs}
+        cron_expr = pick_option("cron", cron, "schedule", schedule, required=True)
+        resolved_name = pick_option(
+            "name",
+            name,
+            "schedule_name",
+            schedule_name,
+            default=f"{self.name}:schedule",
+        )
+        resolved_timezone = pick_option(
+            "timezone", timezone, "cron_timezone", cron_timezone
+        )
+        resolved_queue = pick_option(
+            "queue", queue, "queue_name", queue_name, default=self.queue
+        )
+        merged_context = merge_context(
+            context, inputs, schedule_inputs, allow_scalar=False
+        )
         return register(
-            name=schedule_name,
-            workflow_name=self._scheduled_workflow_name,
-            cron=cron,
-            context=context,
-            timezone=timezone,
-            queue=queue or self.queue,
+            name=resolved_name,
+            workflow_fn=self._scheduled_workflow,
+            cron=cron_expr,
+            context=merged_context,
+            timezone=resolved_timezone,
+            queue=resolved_queue,
             automatic_backfill=automatic_backfill,
             on_conflict=on_conflict,
             application_name=application_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
         )
 
     def __repr__(self) -> str:
         return f"DurableAgent(name={self.name!r}, module={type(self.module).__name__})"
 
 
-class Durable:
+def _durable_workflow_target(func: Any) -> Any:
+    if getattr(func, "__durable_worker__", False):
+        func = getattr(func, "target", func)
+    run_workflow = getattr(func, "_run_workflow", None)
+    return run_workflow if run_workflow is not None else func
+
+
+async def _ensure_launched_async() -> None:
+    import asyncio
+
+    await asyncio.to_thread(runtime().ensure_launched)
+
+
+def _durable_target_by_workflow_name(name: str) -> Any | None:
+    from .function import _FUNCTIONS
+
+    for target in _FUNCTIONS.values():
+        if target._run_workflow_name == name:
+            return target
+    for target in _AGENTS.values():
+        if target._run_workflow_name == name:
+            return target
+    return None
+
+
+def _durable_workflow_inputs(
+    func: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> dict[str, Any]:
+    if not args:
+        return dict(kwargs)
+    try:
+        signature = inspect.signature(func)
+    except (TypeError, ValueError) as exc:
+        raise TypeError("Durable workflows accept keyword arguments only") from exc
+    bound = signature.bind(*args, **kwargs)
+    inputs: dict[str, Any] = {}
+    for name, parameter in signature.parameters.items():
+        if name not in bound.arguments:
+            continue
+        value = bound.arguments[name]
+        if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
+            raise TypeError(
+                "Durable workflows do not support variadic positional arguments"
+            )
+        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+            inputs.update(value)
+        else:
+            inputs[name] = value
+    return inputs
+
+
+class _DurableDebouncer(Generic[_P, _R]):  # noqa: UP046
+    """Durable spelling of ``dbos.Debouncer`` bound to a workflow."""
+
+    def __init__(
+        self,
+        inner: Debouncer[_P, _R],
+        workflow: Callable[_P, _R] | None = None,
+    ) -> None:
+        self._inner = inner
+        self._workflow = workflow
+
+    @staticmethod
+    def create(
+        workflow: Callable[_P, _R],
+        *,
+        debounce_timeout_sec: float | None = None,
+        queue: Queue | str | None = None,
+        application_name: str | None = None,
+    ) -> _DurableDebouncer[_P, _R]:
+        from dbos import Debouncer as DBOSDebouncer
+
+        target = _durable_workflow_target(workflow)
+        inner = DBOSDebouncer.create(
+            target,
+            debounce_timeout_sec=debounce_timeout_sec,
+            queue=queue,
+            application_name=application_name,
+        )
+        return _DurableDebouncer(inner, workflow if target is not workflow else None)
+
+    @staticmethod
+    def create_async(
+        workflow: Callable[_P, Any],
+        *,
+        debounce_timeout_sec: float | None = None,
+        queue: Queue | str | None = None,
+        application_name: str | None = None,
+    ) -> _DurableDebouncer[_P, Any]:
+        from dbos import Debouncer as DBOSDebouncer
+
+        target = _durable_workflow_target(workflow)
+        inner = DBOSDebouncer.create_async(
+            target,
+            debounce_timeout_sec=debounce_timeout_sec,
+            queue=queue,
+            application_name=application_name,
+        )
+        return _DurableDebouncer(inner, workflow if target is not workflow else None)
+
+    def debounce(
+        self,
+        debounce_key: str,
+        debounce_period_sec: float,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> WorkflowHandle[_R]:
+        runtime().ensure_launched()
+        if self._workflow is not None:
+            inputs = _durable_workflow_inputs(self._workflow, args, kwargs)
+            return self._inner.debounce(debounce_key, debounce_period_sec, **inputs)
+        return self._inner.debounce(debounce_key, debounce_period_sec, *args, **kwargs)
+
+    async def debounce_async(
+        self,
+        debounce_key: str,
+        debounce_period_sec: float,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> WorkflowHandleAsync[_R]:
+        import asyncio
+
+        await _ensure_launched_async()
+        if self._workflow is not None:
+            inputs = _durable_workflow_inputs(self._workflow, args, kwargs)
+            handle = await asyncio.to_thread(
+                self._inner.debounce,
+                debounce_key,
+                debounce_period_sec,
+                **inputs,
+            )
+            from dbos._dbos import WorkflowHandleAsyncPolling, _get_dbos_instance
+
+            return WorkflowHandleAsyncPolling(
+                handle.get_workflow_id(),
+                _get_dbos_instance(),
+                getattr(handle, "shard_key", None),
+            )
+        return await self._inner.debounce_async(
+            debounce_key, debounce_period_sec, *args, **kwargs
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+_PASSTHROUGH_NO_ENSURE_LAUNCH = frozenset(
+    {
+        "alert_handler",
+        "dbos_class",
+        "default_required_roles",
+        "deprecate_patch",
+        "deprecate_patch_async",
+        "kafka_consumer",
+        "migrate",
+        "patch",
+        "patch_async",
+        "required_roles",
+        "reset_system_database",
+    }
+)
+_PASSTHROUGH_CACHE: dict[str, Any] = {}
+
+
+_EXTRA_DBOS_EXPORTS = frozenset({"StepStatus"})
+
+
+def _dbos_passthrough_attribute(name: str) -> Any:
+    dbos_module = load_dbos()
+    dbos_cls = dbos_module.DBOS
+    try:
+        raw = inspect.getattr_static(dbos_cls, name)
+    except AttributeError as exc:
+        if name == "StepStatus":
+            from dbos._context import StepStatus
+
+            return StepStatus
+        if name in dir(dbos_module):
+            return getattr(dbos_module, name)
+        raise AttributeError(
+            f"type object 'Durable' has no attribute {name!r}"
+        ) from exc
+    is_method = isinstance(raw, (classmethod, staticmethod)) or callable(raw)
+    if not is_method:
+        return getattr(dbos_cls, name)
+    if name in _PASSTHROUGH_NO_ENSURE_LAUNCH and name != "alert_handler":
+        return getattr(dbos_cls, name)
+    cached = _PASSTHROUGH_CACHE.get(name)
+    if cached is not None:
+        return cached
+
+    def passthrough(*args: Any, **kwargs: Any) -> Any:
+        if name == "alert_handler":
+            runtime().ensure_instance()
+        else:
+            runtime().ensure_launched()
+        return getattr(dbos_cls, name)(*args, **kwargs)
+
+    target = getattr(dbos_cls, name)
+    passthrough.__name__ = name
+    passthrough.__qualname__ = f"Durable.{name}"
+    passthrough.__doc__ = getattr(target, "__doc__", None)
+    try:
+        signature_holder: Any = passthrough
+        signature_holder.__signature__ = inspect.signature(target)
+    except (TypeError, ValueError):
+        pass
+    _PASSTHROUGH_CACHE[name] = passthrough
+    return passthrough
+
+
+class _DurableMeta(type):
+    """Forward any other public DBOS class API through ``Durable``."""
+
+    def __getattr__(cls, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        try:
+            dbos_module = load_dbos()
+        except ImportError as exc:
+            raise AttributeError(name) from exc
+        if (
+            name not in _EXTRA_DBOS_EXPORTS
+            and name not in dir(dbos_module.DBOS)
+            and name not in dir(dbos_module)
+        ):
+            raise AttributeError(f"type object 'Durable' has no attribute {name!r}")
+        return _dbos_passthrough_attribute(name)
+
+    def __dir__(cls) -> list[str]:
+        names = set(super().__dir__())
+        try:
+            module = load_dbos()
+            names.update(name for name in dir(module.DBOS) if not name.startswith("_"))
+            names.update(name for name in dir(module) if not name.startswith("_"))
+            names.update(_EXTRA_DBOS_EXPORTS)
+        except ImportError:
+            pass
+        return sorted(names)
+
+
+class Durable(metaclass=_DurableMeta):
     """Make an existing DSPy agent, function, or tool durable.
 
     ``Durable(agent)`` detects a ``dspy.Module`` and returns
@@ -1191,6 +1516,11 @@ class Durable:
         )
 
     @classmethod
+    def dbos_version(cls) -> str | None:
+        """Return the installed DBOS distribution version, or ``None``."""
+        return installed_dbos_version()
+
+    @classmethod
     def launch(cls) -> None:
         """Launch DBOS explicitly instead of on first execution."""
         runtime().launch()
@@ -1199,6 +1529,19 @@ class Durable:
     def shutdown(cls, *, timeout: float = 10.0) -> None:
         """Stop DBOS and release background threads."""
         runtime().shutdown(timeout=timeout)
+
+    @classmethod
+    def destroy(
+        cls,
+        *,
+        destroy_registry: bool = False,
+        workflow_completion_timeout_sec: int = 0,
+    ) -> None:
+        """Pass through to ``DBOS.destroy`` and reset Durable runtime state."""
+        runtime().destroy(
+            destroy_registry=destroy_registry,
+            workflow_completion_timeout_sec=workflow_completion_timeout_sec,
+        )
 
     @classmethod
     def tool(cls, fn: Any = None, **options: Any) -> Any:
@@ -1331,11 +1674,137 @@ class Durable:
         return [wrap_tool(tool, **options) for tool in tools]
 
     @classmethod
-    def schedule(
-        cls, target: DurableAgent | DurableFunction, **options: Any
+    def schedule(cls, target: Any, **options: Any) -> Schedule:
+        """Create a schedule from a durable agent, worker, DBOS workflow, or
+        durable-object method."""
+        if getattr(target, "__durable_worker__", False) or (
+            hasattr(target, "schedule")
+            and getattr(target, "_scheduled_workflow_name", None) is not None
+        ):
+            return target.schedule(**options)
+        return register_entry({"workflow_fn": target, **options})
+
+    @classmethod
+    def _schedule_entry(
+        cls,
+        *,
+        schedule_name: str | None,
+        workflow_fn: Any,
+        schedule: str | None,
+        context: Any,
+        automatic_backfill: bool,
+        cron_timezone: str | None,
+        queue_name: str | None,
+        shard_key: str | None,
+        queue_partition_key: str | None,
+        application_name: str | None,
+        options: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        entry: dict[str, Any] = {}
+        explicit = {
+            "schedule_name": schedule_name,
+            "workflow_fn": workflow_fn,
+            "schedule": schedule,
+            "context": context,
+            "cron_timezone": cron_timezone,
+            "queue_name": queue_name,
+            "shard_key": shard_key,
+            "queue_partition_key": queue_partition_key,
+            "application_name": application_name,
+        }
+        for key, value in explicit.items():
+            if value is not None:
+                entry[key] = value
+        if automatic_backfill:
+            entry["automatic_backfill"] = True
+        entry.update(options)
+        return entry
+
+    @classmethod
+    def create_schedule(
+        cls,
+        *,
+        schedule_name: str | None = None,
+        workflow_fn: Any = None,
+        schedule: str | None = None,
+        context: Any = None,
+        automatic_backfill: bool = False,
+        cron_timezone: str | None = None,
+        queue_name: str | None = None,
+        shard_key: str | None = None,
+        queue_partition_key: str | None = None,
+        application_name: str | None = None,
+        on_conflict: ScheduleConflict = "error",
+        **options: Any,
     ) -> Schedule:
-        """Create a schedule from any durable agent or worker."""
-        return target.schedule(**options)
+        """Create one schedule, failing by default when it already exists.
+
+        Mirrors ``DBOS.create_schedule`` and also accepts Durable target
+        objects, Durable option aliases, and durable-object methods.
+        """
+        entry = cls._schedule_entry(
+            schedule_name=schedule_name,
+            workflow_fn=workflow_fn,
+            schedule=schedule,
+            context=context,
+            automatic_backfill=automatic_backfill,
+            cron_timezone=cron_timezone,
+            queue_name=queue_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
+            application_name=application_name,
+            options=options,
+        )
+        return register_entry(entry, on_conflict=on_conflict)
+
+    @classmethod
+    async def create_schedule_async(
+        cls,
+        *,
+        schedule_name: str | None = None,
+        workflow_fn: Any = None,
+        schedule: str | None = None,
+        context: Any = None,
+        automatic_backfill: bool = False,
+        cron_timezone: str | None = None,
+        queue_name: str | None = None,
+        shard_key: str | None = None,
+        queue_partition_key: str | None = None,
+        application_name: str | None = None,
+        on_conflict: ScheduleConflict = "error",
+        **options: Any,
+    ) -> Schedule:
+        """Async variant of :meth:`create_schedule`."""
+        entry = cls._schedule_entry(
+            schedule_name=schedule_name,
+            workflow_fn=workflow_fn,
+            schedule=schedule,
+            context=context,
+            automatic_backfill=automatic_backfill,
+            cron_timezone=cron_timezone,
+            queue_name=queue_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
+            application_name=application_name,
+            options=options,
+        )
+        return await register_entry_async(entry, on_conflict=on_conflict)
+
+    @classmethod
+    def apply_schedules(cls, schedules: Any) -> list[Schedule]:
+        """Atomically create or replace a batch of schedules through DBOS.
+
+        Accepts DBOS-style mappings (``schedule_name``, ``workflow_fn``,
+        ``schedule``, ``context``, ...) keyed by Durable targets, registered
+        DBOS workflows, or durable-object methods. Existing schedules are
+        replaced while preserving their status and last-fired time.
+        """
+        return apply_entries(schedules)
+
+    @classmethod
+    async def apply_schedules_async(cls, schedules: Any) -> list[Schedule]:
+        """Async variant of :meth:`apply_schedules`."""
+        return await apply_entries_async(schedules)
 
     @classmethod
     def pause_point(cls) -> None:
@@ -1353,21 +1822,21 @@ class Durable:
         await check_pause_async()
 
     @classmethod
-    def sleep(cls, seconds: float) -> None:
+    def sleep(cls, seconds: float, *, suspend: bool = False) -> None:
         """Sleep durably at workflow level; plain sleep elsewhere.
 
         DBOS only records a durable sleep in a workflow body. Sleeping inside a
         checkpointed step is rejected because it would create a nested
         operation and break replay boundaries. On an event loop use
-        ``await Durable.asleep(seconds)`` instead.
+        ``await Durable.asleep(seconds, suspend=...)`` instead.
         """
         if in_workflow_body():
             if _running_loop():
                 raise DurableError(
                     "Durable.sleep() cannot run on an event loop; use "
-                    "`await Durable.asleep(seconds)`."
+                    "`await Durable.asleep(seconds, suspend=...)`."
                 )
-            load_dbos().DBOS.sleep(seconds)
+            load_dbos().DBOS.sleep(seconds, suspend=suspend)
             return
         if in_workflow():
             raise DurableError(
@@ -1379,10 +1848,10 @@ class Durable:
         time.sleep(seconds)
 
     @classmethod
-    async def asleep(cls, seconds: float) -> None:
+    async def asleep(cls, seconds: float, *, suspend: bool = False) -> None:
         """Async variant of :meth:`sleep`."""
         if in_workflow_body():
-            await load_dbos().DBOS.sleep_async(seconds)
+            await load_dbos().DBOS.sleep_async(seconds, suspend=suspend)
             return
         if in_workflow():
             raise DurableError(
@@ -1392,6 +1861,135 @@ class Durable:
         import asyncio
 
         await asyncio.sleep(seconds)
+
+    @classmethod
+    async def sleep_async(cls, seconds: float, *, suspend: bool = False) -> None:
+        """DBOS-compatible alias for :meth:`asleep`."""
+        await cls.asleep(seconds, suspend=suspend)
+
+    @classmethod
+    def start_workflow(
+        cls,
+        func: Callable[..., _R],
+        *args: Any,
+        **kwargs: Any,
+    ) -> WorkflowHandle[_R]:
+        """Pass through to ``DBOS.start_workflow``; accepts Durable targets."""
+        runtime().ensure_launched()
+        target = _durable_workflow_target(func)
+        if target is not func:
+            inputs = _durable_workflow_inputs(func, args, kwargs)
+            return load_dbos().DBOS.start_workflow(target, **inputs)
+        return load_dbos().DBOS.start_workflow(func, *args, **kwargs)
+
+    @classmethod
+    async def start_workflow_async(
+        cls,
+        func: Callable[..., Coroutine[Any, Any, _R]] | Callable[..., _R],
+        *args: Any,
+        **kwargs: Any,
+    ) -> WorkflowHandleAsync[_R]:
+        """Pass through to ``DBOS.start_workflow_async``; accepts Durable targets."""
+        import asyncio
+
+        await _ensure_launched_async()
+        target = _durable_workflow_target(func)
+        if target is not func:
+            inputs = _durable_workflow_inputs(func, args, kwargs)
+            handle = await asyncio.to_thread(
+                load_dbos().DBOS.start_workflow, target, **inputs
+            )
+            from dbos._dbos import WorkflowHandleAsyncPolling, _get_dbos_instance
+
+            return WorkflowHandleAsyncPolling(
+                handle.get_workflow_id(),
+                _get_dbos_instance(),
+                getattr(handle, "shard_key", None),
+            )
+        return await load_dbos().DBOS.start_workflow_async(func, *args, **kwargs)
+
+    @classmethod
+    def enqueue_workflow(
+        cls,
+        queue_name: str,
+        func: Callable[..., _R],
+        *args: Any,
+        **kwargs: Any,
+    ) -> WorkflowHandle[_R]:
+        """Pass through to ``DBOS.enqueue_workflow``; accepts Durable targets."""
+        runtime().ensure_launched()
+        target = _durable_workflow_target(func)
+        if target is not func:
+            inputs = _durable_workflow_inputs(func, args, kwargs)
+            return load_dbos().DBOS.enqueue_workflow(queue_name, target, **inputs)
+        return load_dbos().DBOS.enqueue_workflow(queue_name, func, *args, **kwargs)
+
+    @classmethod
+    async def enqueue_workflow_async(
+        cls,
+        queue_name: str,
+        func: Callable[..., Coroutine[Any, Any, _R]] | Callable[..., _R],
+        *args: Any,
+        **kwargs: Any,
+    ) -> WorkflowHandleAsync[_R]:
+        """Pass through to ``DBOS.enqueue_workflow_async``; accepts Durable targets."""
+        import asyncio
+
+        await _ensure_launched_async()
+        target = _durable_workflow_target(func)
+        if target is not func:
+            inputs = _durable_workflow_inputs(func, args, kwargs)
+            handle = await asyncio.to_thread(
+                load_dbos().DBOS.enqueue_workflow, queue_name, target, **inputs
+            )
+            from dbos._dbos import WorkflowHandleAsyncPolling, _get_dbos_instance
+
+            return WorkflowHandleAsyncPolling(
+                handle.get_workflow_id(),
+                _get_dbos_instance(),
+                getattr(handle, "shard_key", None),
+            )
+        return await load_dbos().DBOS.enqueue_workflow_async(
+            queue_name, func, *args, **kwargs
+        )
+
+    @classmethod
+    def enqueue_workflow_with_options(
+        cls,
+        options: EnqueueOptions,
+        *args: Any,
+        **kwargs: Any,
+    ) -> WorkflowHandle[Any]:
+        """Pass through to ``DBOS.enqueue_workflow_with_options``."""
+        runtime().ensure_launched()
+        workflow_name = options.get("workflow_name")
+        if args and isinstance(workflow_name, str):
+            target = _durable_target_by_workflow_name(workflow_name)
+            if target is not None:
+                kwargs = _durable_workflow_inputs(target, args, kwargs)
+                args = ()
+        return load_dbos().DBOS.enqueue_workflow_with_options(options, *args, **kwargs)
+
+    @classmethod
+    async def enqueue_workflow_with_options_async(
+        cls,
+        options: EnqueueOptions,
+        *args: Any,
+        **kwargs: Any,
+    ) -> WorkflowHandleAsync[Any]:
+        """Pass through to ``DBOS.enqueue_workflow_with_options_async``."""
+        await _ensure_launched_async()
+        workflow_name = options.get("workflow_name")
+        if args and isinstance(workflow_name, str):
+            target = _durable_target_by_workflow_name(workflow_name)
+            if target is not None:
+                kwargs = _durable_workflow_inputs(target, args, kwargs)
+                args = ()
+        return await load_dbos().DBOS.enqueue_workflow_with_options_async(
+            options, *args, **kwargs
+        )
+
+    Debouncer = _DurableDebouncer
 
     @classmethod
     def queue(
@@ -1425,6 +2023,64 @@ class Durable:
         return [dict(row) for row in runtime().client().list_schedules(**filters)]
 
     @classmethod
+    def pause_schedule(cls, name: str) -> Schedule:
+        """Pause a schedule so it stops firing."""
+        return Schedule.get(name).pause()
+
+    @classmethod
+    def resume_schedule(cls, name: str) -> Schedule:
+        """Resume a paused schedule."""
+        return Schedule.get(name).resume()
+
+    @classmethod
+    def delete_schedule(cls, name: str) -> None:
+        """Delete a schedule."""
+        Schedule.get(name).delete()
+
+    @classmethod
+    def trigger_schedule(cls, name: str) -> Run:
+        """Immediately run a schedule once."""
+        return Schedule.get(name).trigger()
+
+    @classmethod
+    def backfill_schedule(cls, name: str, start: Any, end: Any) -> list[Run]:
+        """Queue missed executions of a schedule in ``[start, end)``."""
+        return Schedule.get(name).backfill(start, end)
+
+    @classmethod
+    async def get_schedule_async(cls, name: str) -> Schedule:
+        """Async variant of :meth:`get_schedule`."""
+        return Schedule.get(name)
+
+    @classmethod
+    async def list_schedules_async(cls, **filters: Any) -> list[dict[str, Any]]:
+        """Async variant of :meth:`list_schedules`."""
+        rows = await runtime().client().list_schedules_async(**filters)
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def pause_schedule_async(cls, name: str) -> Schedule:
+        """Async variant of :meth:`pause_schedule`."""
+        await runtime().client().pause_schedule_async(name)
+        return Schedule.get(name)
+
+    @classmethod
+    async def resume_schedule_async(cls, name: str) -> Schedule:
+        """Async variant of :meth:`resume_schedule`."""
+        await runtime().client().resume_schedule_async(name)
+        return Schedule.get(name)
+
+    @classmethod
+    async def delete_schedule_async(cls, name: str) -> None:
+        """Async variant of :meth:`delete_schedule`."""
+        await runtime().client().delete_schedule_async(name)
+
+    @classmethod
+    def client(cls) -> DBOSClient:
+        """Return a DBOS control-plane client for another application."""
+        return runtime().client()
+
+    @classmethod
     def operation_id(cls) -> str:
         """Return the replay-stable ID of the current durable operation."""
         operation_id = current_operation_id()
@@ -1438,3 +2094,172 @@ class Durable:
         from .worker import worker_tools
 
         return worker_tools(allowed, **options)
+
+    if TYPE_CHECKING:  # pragma: no cover - static DBOS pass-through signatures
+        Debouncer = _dbos_module.Debouncer
+        StepStatus = _StepStatus
+        alert_handler = _dbos_module.DBOS.alert_handler
+        application_version = _dbos_module.DBOS.application_version
+        assumed_role = _dbos_module.DBOS.assumed_role
+        asyncio_wait = _dbos_module.DBOS.asyncio_wait
+        authenticated_roles = _dbos_module.DBOS.authenticated_roles
+        authenticated_user = _dbos_module.DBOS.authenticated_user
+        cancel_workflow = _dbos_module.DBOS.cancel_workflow
+        cancel_workflow_async = _dbos_module.DBOS.cancel_workflow_async
+        cancel_workflows = _dbos_module.DBOS.cancel_workflows
+        cancel_workflows_async = _dbos_module.DBOS.cancel_workflows_async
+        close_stream = _dbos_module.DBOS.close_stream
+        close_stream_async = _dbos_module.DBOS.close_stream_async
+        dbos_class = _dbos_module.DBOS.dbos_class
+        default_required_roles = _dbos_module.DBOS.default_required_roles
+        delete_queue = _dbos_module.DBOS.delete_queue
+        delete_queue_async = _dbos_module.DBOS.delete_queue_async
+        delete_workflow = _dbos_module.DBOS.delete_workflow
+        delete_workflow_async = _dbos_module.DBOS.delete_workflow_async
+        delete_workflows = _dbos_module.DBOS.delete_workflows
+        delete_workflows_async = _dbos_module.DBOS.delete_workflows_async
+        deprecate_patch = _dbos_module.DBOS.deprecate_patch
+        deprecate_patch_async = _dbos_module.DBOS.deprecate_patch_async
+        executor_id = _dbos_module.DBOS.executor_id
+        fork_workflow = _dbos_module.DBOS.fork_workflow
+        fork_workflow_async = _dbos_module.DBOS.fork_workflow_async
+        get_all_events = _dbos_module.DBOS.get_all_events
+        get_all_events_async = _dbos_module.DBOS.get_all_events_async
+        get_event = _dbos_module.DBOS.get_event
+        get_event_async = _dbos_module.DBOS.get_event_async
+        get_latest_application_version = (
+            _dbos_module.DBOS.get_latest_application_version
+        )
+        get_latest_application_version_async = (
+            _dbos_module.DBOS.get_latest_application_version_async
+        )
+        get_result = _dbos_module.DBOS.get_result
+        get_result_async = _dbos_module.DBOS.get_result_async
+        get_workflow_status = _dbos_module.DBOS.get_workflow_status
+        get_workflow_status_async = _dbos_module.DBOS.get_workflow_status_async
+        import_archived_workflow = _dbos_module.DBOS.import_archived_workflow
+        import_archived_workflow_async = (
+            _dbos_module.DBOS.import_archived_workflow_async
+        )
+        kafka_consumer = _dbos_module.DBOS.kafka_consumer
+        list_application_versions = _dbos_module.DBOS.list_application_versions
+        list_application_versions_async = (
+            _dbos_module.DBOS.list_application_versions_async
+        )
+        list_queued_workflows = _dbos_module.DBOS.list_queued_workflows
+        list_queued_workflows_async = _dbos_module.DBOS.list_queued_workflows_async
+        list_queues = _dbos_module.DBOS.list_queues
+        list_queues_async = _dbos_module.DBOS.list_queues_async
+        list_workflow_steps = _dbos_module.DBOS.list_workflow_steps
+        list_workflow_steps_async = _dbos_module.DBOS.list_workflow_steps_async
+        list_workflows = _dbos_module.DBOS.list_workflows
+        list_workflows_async = _dbos_module.DBOS.list_workflows_async
+        listen_queues = _dbos_module.DBOS.listen_queues
+        load_external_object = _dbos_module.DBOS.load_external_object
+        load_external_object_async = _dbos_module.DBOS.load_external_object_async
+        logger = _dbos_module.DBOS.logger
+        migrate = _dbos_module.DBOS.migrate
+        patch = _dbos_module.DBOS.patch
+        patch_async = _dbos_module.DBOS.patch_async
+        read_stream = _dbos_module.DBOS.read_stream
+        read_stream_async = _dbos_module.DBOS.read_stream_async
+        read_stream_offset = _dbos_module.DBOS.read_stream_offset
+        read_stream_offset_async = _dbos_module.DBOS.read_stream_offset_async
+        recover_workflows = _dbos_module.DBOS.recover_workflows
+        recover_workflows_async = _dbos_module.DBOS.recover_workflows_async
+        recv = _dbos_module.DBOS.recv
+        recv_async = _dbos_module.DBOS.recv_async
+        register_queue = _dbos_module.DBOS.register_queue
+        register_queue_async = _dbos_module.DBOS.register_queue_async
+        required_roles = _dbos_module.DBOS.required_roles
+        reserve_step = _dbos_module.DBOS.reserve_step
+        reset_system_database = _dbos_module.DBOS.reset_system_database
+        resume_workflow = _dbos_module.DBOS.resume_workflow
+        resume_workflow_async = _dbos_module.DBOS.resume_workflow_async
+        resume_workflows = _dbos_module.DBOS.resume_workflows
+        resume_workflows_async = _dbos_module.DBOS.resume_workflows_async
+        retrieve_queue = _dbos_module.DBOS.retrieve_queue
+        retrieve_queue_async = _dbos_module.DBOS.retrieve_queue_async
+        retrieve_workflow = _dbos_module.DBOS.retrieve_workflow
+        retrieve_workflow_async = _dbos_module.DBOS.retrieve_workflow_async
+        rewind_workflow = _dbos_module.DBOS.rewind_workflow
+        rewind_workflow_async = _dbos_module.DBOS.rewind_workflow_async
+        run_step = _dbos_module.DBOS.run_step
+        run_step_async = _dbos_module.DBOS.run_step_async
+        send = _dbos_module.DBOS.send
+        send_async = _dbos_module.DBOS.send_async
+        send_bulk = _dbos_module.DBOS.send_bulk
+        send_bulk_async = _dbos_module.DBOS.send_bulk_async
+        set_authentication = _dbos_module.DBOS.set_authentication
+        set_event = _dbos_module.DBOS.set_event
+        set_event_async = _dbos_module.DBOS.set_event_async
+        set_latest_application_version = (
+            _dbos_module.DBOS.set_latest_application_version
+        )
+        set_latest_application_version_async = (
+            _dbos_module.DBOS.set_latest_application_version_async
+        )
+        set_workflow_delay = _dbos_module.DBOS.set_workflow_delay
+        set_workflow_delay_async = _dbos_module.DBOS.set_workflow_delay_async
+        shard_key = _dbos_module.DBOS.shard_key
+        span = _dbos_module.DBOS.span
+        step_id = _dbos_module.DBOS.step_id
+        step_status = _dbos_module.DBOS.step_status
+        store_external_object = _dbos_module.DBOS.store_external_object
+        store_external_object_async = _dbos_module.DBOS.store_external_object_async
+        tracer = _dbos_module.DBOS.tracer
+        update_workflow_attributes = _dbos_module.DBOS.update_workflow_attributes
+        update_workflow_attributes_async = (
+            _dbos_module.DBOS.update_workflow_attributes_async
+        )
+        wait_first = _dbos_module.DBOS.wait_first
+        wait_first_async = _dbos_module.DBOS.wait_first_async
+        workflow_id = _dbos_module.DBOS.workflow_id
+        write_stream = _dbos_module.DBOS.write_stream
+        write_stream_async = _dbos_module.DBOS.write_stream_async
+        AsyncSQLAlchemyDatasource = _dbos_module.AsyncSQLAlchemyDatasource
+        ClientScheduleInput = _dbos_module.ClientScheduleInput
+        DBOS = _dbos_module.DBOS
+        DBOSClient = _dbos_module.DBOSClient
+        DBOSConfig = _dbos_module.DBOSConfig
+        DBOSConfiguredInstance = _dbos_module.DBOSConfiguredInstance
+        DBOSContextEnsure = _dbos_module.DBOSContextEnsure
+        DBOSContextSetAuth = _dbos_module.DBOSContextSetAuth
+        DBOSPortableJSONSerializer = _dbos_module.DBOSPortableJSONSerializer
+        DebouncerClient = _dbos_module.DebouncerClient
+        DuplicationPolicy = _dbos_module.DuplicationPolicy
+        DurableObject = _dbos_module.DurableObject
+        DurableObjectState = _dbos_module.DurableObjectState
+        EnqueueOptions = _dbos_module.EnqueueOptions
+        ExternalObjectRef = _dbos_module.ExternalObjectRef
+        ExternalStore = _dbos_module.ExternalStore
+        KafkaMessage = _dbos_module.KafkaMessage
+        PortableWorkflowError = _dbos_module.PortableWorkflowError
+        PropagateOtelContext = _dbos_module.PropagateOtelContext
+        Queue = _dbos_module.Queue
+        SQLAlchemyDatasource = _dbos_module.SQLAlchemyDatasource
+        ScheduleInput = _dbos_module.ScheduleInput
+        SendMessage = _dbos_module.SendMessage
+        Serializer = _dbos_module.Serializer
+        SetEnqueueOptions = _dbos_module.SetEnqueueOptions
+        SetShardKey = _dbos_module.SetShardKey
+        SetWorkflowAttributes = _dbos_module.SetWorkflowAttributes
+        SetWorkflowID = _dbos_module.SetWorkflowID
+        SetWorkflowTimeout = _dbos_module.SetWorkflowTimeout
+        StepInfo = _dbos_module.StepInfo
+        StepOptions = _dbos_module.StepOptions
+        StepReservation = _dbos_module.StepReservation
+        VersionInfo = _dbos_module.VersionInfo
+        WorkflowArchive = _dbos_module.WorkflowArchive
+        WorkflowHandle = _dbos_module.WorkflowHandle
+        WorkflowHandleAsync = _dbos_module.WorkflowHandleAsync
+        WorkflowIDReusePolicy = _dbos_module.WorkflowIDReusePolicy
+        WorkflowSchedule = _dbos_module.WorkflowSchedule
+        WorkflowSerializationFormat = _dbos_module.WorkflowSerializationFormat
+        WorkflowStatus = _dbos_module.WorkflowStatus
+        WorkflowStatusString = _dbos_module.WorkflowStatusString
+        cli = _dbos_module.cli
+        error = _dbos_module.error
+        make_pydantic_args_validator = _dbos_module.make_pydantic_args_validator
+        pydantic_args_validator = _dbos_module.pydantic_args_validator
+        run_dbos_database_migrations = _dbos_module.run_dbos_database_migrations

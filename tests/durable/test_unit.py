@@ -7,6 +7,7 @@ import logging
 import pickle
 import sys
 import threading
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -17,6 +18,7 @@ from dspy.utils.dummies import DummyLM
 import dspy_agent_tools.durable.agent as agent_module
 import dspy_agent_tools.durable.human as human_module
 import dspy_agent_tools.durable.runtime as runtime_module
+import dspy_agent_tools.durable.schedule as schedule_module
 from dspy_agent_tools import (
     ApprovalRequest,
     BrowserSession,
@@ -47,6 +49,12 @@ from dspy_agent_tools.durable.function import DurableFunction, _function_name
 from dspy_agent_tools.durable.worker import worker_tools
 
 from .conftest import unique_name
+
+
+def _dbos_api(name: str) -> Any:
+    return getattr(Durable, name)
+
+
 from .helpers import KeyedLM, wait_for_pending
 
 DIRECT_ANSWERS = {
@@ -243,6 +251,21 @@ async def test_async_safe_state_proxy_async_methods():
         "clear_all_async",
         "keys_async",
     ]
+
+
+def test_dbos_version(monkeypatch):
+    import dspy_agent_tools.durable._dbos as dbos_module
+
+    installed = dbos_module.dbos_version()
+    assert installed is not None
+    assert Durable.dbos_version() == installed
+
+    def missing_metadata(name: str) -> str:
+        raise dbos_module.PackageNotFoundError(name)
+
+    monkeypatch.setattr(dbos_module, "version", missing_metadata)
+    assert dbos_module.dbos_version() is None
+    assert Durable.dbos_version() is None
 
 
 def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
@@ -1683,6 +1706,276 @@ async def test_run_async_events(direct_answers_lm, launched_runtime):
 
     assert [event async for event in run.aevents()]
     assert list(run)
+
+
+def test_dbos_passthrough_alert_handler_before_launch(monkeypatch):
+    calls: list[Any] = []
+
+    class FakeDBOS:
+        @classmethod
+        def alert_handler(cls, func: Any) -> Any:
+            calls.append(("register", func))
+            return func
+
+    monkeypatch.setattr(
+        runtime_module.runtime(),
+        "ensure_instance",
+        lambda: calls.append("instance"),
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "load_dbos",
+        lambda: SimpleNamespace(DBOS=FakeDBOS),
+    )
+    agent_module._PASSTHROUGH_CACHE.pop("alert_handler", None)
+
+    def handler(rule_type: str, message: str, metadata: dict[str, str]) -> None:
+        return None
+
+    assert Durable.alert_handler(handler) is handler
+    agent_module._PASSTHROUGH_CACHE.pop("alert_handler", None)
+    assert calls == ["instance", ("register", handler)]
+
+
+def test_dbos_passthrough_missing_optional_dependency(monkeypatch):
+    def missing() -> Any:
+        raise ImportError("no dbos")
+
+    monkeypatch.setattr(agent_module, "load_dbos", missing)
+    with pytest.raises(AttributeError):
+        _dbos_api("list_queues")
+    assert "configure" in dir(Durable)
+
+
+def test_dbos_passthrough_metaclass(monkeypatch):
+    assert "list_workflows" in dir(Durable)
+    first = _dbos_api("list_workflows")
+    second = _dbos_api("list_workflows")
+    assert first is second
+    assert first.__name__ == "list_workflows"
+    assert _dbos_api("patch").__name__ == "patch"
+    with pytest.raises(AttributeError):
+        _dbos_api("does_not_exist")
+    with pytest.raises(AttributeError, match="has no attribute"):
+        agent_module._dbos_passthrough_attribute("does_not_exist")
+
+    monkeypatch.setattr(
+        agent_module.inspect,
+        "signature",
+        lambda _target: (_ for _ in ()).throw(ValueError("no signature")),
+    )
+    agent_module._PASSTHROUGH_CACHE.pop("list_queues", None)
+    assert callable(_dbos_api("list_queues"))
+    agent_module._PASSTHROUGH_CACHE.pop("list_queues", None)
+
+
+def test_durable_workflow_input_helpers(monkeypatch):
+    def sample(a: int, b: int = 2, **extra: Any) -> Any:
+        return a, b, extra
+
+    assert agent_module._durable_workflow_inputs(sample, (1,), {"c": 3}) == {
+        "a": 1,
+        "c": 3,
+    }
+
+    def variadic(*args: Any) -> Any:
+        return args
+
+    with pytest.raises(TypeError, match="variadic positional"):
+        agent_module._durable_workflow_inputs(variadic, (1,), {})
+
+    monkeypatch.setattr(
+        agent_module.inspect,
+        "signature",
+        lambda _func: (_ for _ in ()).throw(ValueError("no signature")),
+    )
+    with pytest.raises(TypeError, match="keyword arguments only"):
+        agent_module._durable_workflow_inputs(sample, (1,), {})
+
+
+def test_durable_target_lookup_and_worker_unwrap():
+    func = Durable(lambda value: value, name=unique_name("lookup-fn"))
+    worker_func = Worker(func)
+    assert agent_module._durable_workflow_target(worker_func) is func._run_workflow
+    assert (
+        agent_module._durable_target_by_workflow_name(func._run_workflow_name) is func
+    )
+
+    agent = Durable(_module(), name=unique_name("lookup-agent"))
+    assert agent_module._durable_workflow_target(agent) is agent._run_workflow
+    assert (
+        agent_module._durable_target_by_workflow_name(agent._run_workflow_name) is agent
+    )
+    assert agent_module._durable_target_by_workflow_name(unique_name("missing")) is None
+
+
+def test_runtime_ensure_instance_paths(monkeypatch):
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: object())
+    runtime_module._Runtime().ensure_instance()
+
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    unmanaged = runtime_module._Runtime()
+    unmanaged.configure(manage_runtime=False)
+    with pytest.raises(DurableError, match="existing DBOS"):
+        unmanaged.ensure_instance()
+
+
+def test_destroy_resets_runtime(monkeypatch):
+    destroyed: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        runtime_module.runtime(),
+        "destroy",
+        lambda **kwargs: destroyed.append(kwargs),
+    )
+    Durable.destroy(destroy_registry=True, workflow_completion_timeout_sec=2)
+    assert destroyed == [
+        {"destroy_registry": True, "workflow_completion_timeout_sec": 2}
+    ]
+
+    fresh: Any = type(runtime_module.runtime())()
+    fresh.launched = True
+    fake_client = SimpleNamespace(destroyed=False)
+
+    def destroy_client() -> None:
+        fake_client.destroyed = True
+
+    fake_client.destroy = destroy_client
+    fresh.client_instance = fake_client
+    live = SimpleNamespace(_launched=True)
+    calls: list[dict[str, Any]] = []
+
+    def fake_destroy(**kwargs: Any) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: live)
+    monkeypatch.setattr(
+        runtime_module,
+        "load_dbos",
+        lambda: SimpleNamespace(DBOS=SimpleNamespace(destroy=fake_destroy)),
+    )
+    fresh.destroy(destroy_registry=True, workflow_completion_timeout_sec=3)
+    assert fake_client.destroyed is True
+    assert calls == [{"destroy_registry": True, "workflow_completion_timeout_sec": 3}]
+    assert fresh.launched is False
+    assert fresh.client_instance is None
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    fresh.destroy()
+    assert len(calls) == 1
+
+
+def test_schedule_helpers_and_target_resolution(monkeypatch):
+    from dbos import _dbos as dbos_module
+
+    assert (
+        schedule_module._target_kind(Durable(_module(), name=unique_name("kind-agent")))
+        == "agent"
+    )
+    assert (
+        schedule_module._target_kind(Durable(lambda: None, name=unique_name("kind-fn")))
+        == "function"
+    )
+    assert schedule_module._target_kind(object()) == "dbos"
+
+    def unknown(_target: Any) -> str:
+        raise RuntimeError("not registered")
+
+    monkeypatch.setattr(dbos_module, "get_dbos_func_name", unknown)
+    with pytest.raises(DurableError, match="not a Durable"):
+        schedule_module.resolve_target(object())
+
+    monkeypatch.setattr(dbos_module, "get_dbos_func_name", lambda _target: "Obj.tick")
+    monkeypatch.setattr(
+        dbos_module,
+        "get_func_info",
+        lambda _target: SimpleNamespace(
+            durable_object=SimpleNamespace(object_name="Obj"),
+            func_type=SimpleNamespace(name="Instance"),
+            class_info=None,
+        ),
+    )
+    with pytest.raises(DurableError, match="must be scheduled"):
+        schedule_module.resolve_target(SimpleNamespace())
+    bound = SimpleNamespace(__self__=SimpleNamespace(object_id="object-1"))
+    assert schedule_module.resolve_target(bound) == {
+        "workflow_name": "Obj.tick",
+        "object_name": "Obj",
+        "object_id": "object-1",
+    }
+
+    monkeypatch.setattr(
+        dbos_module,
+        "get_func_info",
+        lambda _target: SimpleNamespace(
+            durable_object=None,
+            func_type=SimpleNamespace(name="Instance"),
+            class_info=None,
+        ),
+    )
+    with pytest.raises(DurableError, match="configured instance"):
+        schedule_module.resolve_target(object())
+
+    monkeypatch.setattr(
+        dbos_module,
+        "get_func_info",
+        lambda _target: SimpleNamespace(
+            durable_object=None,
+            func_type=SimpleNamespace(name="Class"),
+            class_info=SimpleNamespace(registered_name="Service"),
+        ),
+    )
+    assert schedule_module.resolve_target(object()) == {
+        "workflow_name": "Obj.tick",
+        "workflow_class_name": "Service",
+    }
+
+    agent = Durable(_module(), name=unique_name("resolve-agent"))
+    worker = Worker(agent)
+    assert schedule_module.resolve_target(agent) == {
+        "workflow_name": agent._scheduled_workflow_name
+    }
+    assert schedule_module.resolve_target(worker) == {
+        "workflow_name": agent._scheduled_workflow_name
+    }
+    assert schedule_module._workflow_fn(worker) is agent._scheduled_workflow
+    assert schedule_module._target_kind(worker) == "agent"
+
+    with pytest.raises(DurableError, match="cron is required"):
+        schedule_module.pick_option("cron", None, "schedule", None, required=True)
+    with pytest.raises(DurableError, match="workflow_fn"):
+        schedule_module.register(name=unique_name("missing"), cron="0 0 0 1 1 *")
+
+
+def test_agent_scheduled_inputs(monkeypatch):
+    class ScheduledModule(dspy.Module):
+        def __init__(self) -> None:
+            super().__init__()
+
+        def forward(
+            self,
+            context: Any = None,
+            scheduled_at: Any = None,
+            scheduled_time: Any = None,
+        ) -> Any:
+            return context, scheduled_at, scheduled_time
+
+    agent = Durable(
+        ScheduledModule(),
+        name=unique_name("scheduled-agent-inputs"),
+    )
+    at = datetime.now(UTC)
+    assert agent._scheduled_inputs(at, None) == {
+        "context": {},
+        "scheduled_at": at,
+        "scheduled_time": at,
+    }
+    with pytest.raises(DurableError, match="mapping"):
+        agent._scheduled_inputs(at, "not-a-mapping")
+    monkeypatch.setattr(
+        agent_module.inspect,
+        "signature",
+        lambda _target: (_ for _ in ()).throw(ValueError("no signature")),
+    )
+    assert agent._scheduled_inputs(at, {"question": "?"}) == {"question": "?"}
 
 
 def test_schedule_repr_and_backfill(monkeypatch):
