@@ -509,6 +509,13 @@ researcher.schedule(
     cron="0 8 * * *",
     inputs={"question": "What is new in AI research?"},
     name="daily-ai-research",
+    # schedule="0 8 * * *",  # DBOS-style aliases are accepted too
+    # schedule_name="daily-ai-research",
+    # context={"question": "What is new in AI research?"},
+    # cron_timezone="America/New_York",
+    # queue_name="research",
+    # queue_partition_key="customer-42",  # requires a queue
+    # shard_key="tenant-a",
     # on_conflict="if-changed",  # error | ignore | if-changed | replace
     # automatic_backfill=True,
     # application_name="researcher-worker",  # owner; defaults to this app
@@ -518,11 +525,84 @@ researcher.schedule(
 Schedules are safe to declare on every startup. `on_conflict="if-changed"`
 (the default) leaves an identical registration untouched, including its
 `PAUSED` status and last-fired time, and updates the definition when the cron
-expression, context, timezone, queue, or backfill setting changes.
-`on_conflict="error"` restores strict duplicate errors, `"ignore"` leaves an
-existing row alone, and `"replace"` always updates the definition. A schedule
-name is unique across applications sharing a system database; a conflicting
-owner raises instead of silently taking the name over.
+expression, context, timezone, queue, backfill setting, shard, or partition key
+changes. `on_conflict="error"` restores strict duplicate errors, `"ignore"`
+leaves an existing row alone, and `"replace"` always updates the definition. A
+schedule name is unique across applications sharing a system database; a
+conflicting owner raises instead of silently taking the name over.
+
+The DBOS schedule APIs pass through directly:
+
+```python
+from dspy_agent_tools import Durable
+
+# Atomic create/replace using DBOS-style entries, including Durable targets.
+Durable.apply_schedules(
+    [
+        {
+            "schedule_name": "daily-ai-research",
+            "workflow_fn": researcher,
+            "schedule": "0 8 * * *",
+            "context": {"question": "What is new in AI research?"},
+        }
+    ]
+)
+
+# Strict create: fails if the schedule already exists.
+Durable.create_schedule(
+    schedule_name="nightly-cleanup",
+    workflow_fn=cleanup_worker,
+    schedule="0 0 2 * * *",
+    context={"dry_run": False},
+)
+
+schedule = Durable.get_schedule("daily-ai-research")
+schedule.info()          # DBOS schedule row
+schedule.pause()         # also Durable.pause_schedule(name)
+schedule.resume()        # also Durable.resume_schedule(name)
+run = schedule.trigger() # also Durable.trigger_schedule(name)
+runs = schedule.backfill(start, end)  # also Durable.backfill_schedule(name, start, end)
+schedule.delete()        # also Durable.delete_schedule(name)
+runs = schedule.runs()   # runs tagged with this schedule_name
+runs = Durable.list_runs(schedule_name="daily-ai-research")
+```
+
+`Durable.apply_schedules` delegates to `DBOS.apply_schedules`, so validation of
+cron expressions, timezones, queues, and registered workflows is DBOS's. It
+accepts Durable agents/functions, plain or class `@DBOS.workflow` functions, and
+bound durable-object methods:
+
+```python
+from dbos import DBOS, DurableObject
+from dspy_agent_tools import Durable
+
+@Durable.durable_object("Agent")
+class Agent(DurableObject):
+    @DBOS.workflow()
+    def on_tick(self, scheduled_at, context):
+        ...
+
+agent = Agent.ref("user-42")
+Durable.create_schedule(
+    schedule_name="agent-user-42-tick",
+    workflow_fn=agent.on_tick,
+    schedule="*/5 * * * *",
+    context={"channel": "email"},
+    queue_name="agent_mailbox",
+    queue_partition_key=agent.object_id,
+)
+```
+
+A scheduled `@Durable.workflow` function receives a mapping as keyword inputs by
+default; a non-mapping `context=` uses DBOS's two-argument
+`fn(scheduled_time, context)` form. If the function declares `scheduled_time`,
+`scheduled_at`, or `context` parameters and the mapping does not already supply
+them, Durable injects them for the scheduled invocation.
+
+To manage schedules from another application, `Durable.client()` returns the
+underlying `DBOSClient` configured with the Durable system database and
+application name; its schedule methods take workflow names as strings, exactly
+as in DBOS.
 
 Plain functions become queued workers:
 
