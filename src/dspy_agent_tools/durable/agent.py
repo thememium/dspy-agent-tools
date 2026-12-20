@@ -7,7 +7,7 @@ import functools
 import importlib
 import inspect
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, overload
@@ -35,7 +35,15 @@ from .exceptions import (
     NotInWorkflow,
 )
 from .runtime import runtime
-from .schedule import Schedule, ScheduleConflict, register
+from .schedule import (
+    Schedule,
+    ScheduleConflict,
+    apply_entries,
+    merge_context,
+    pick_option,
+    register,
+    register_entry,
+)
 from .tool import (
     _running_loop,
     call_tool,
@@ -51,7 +59,7 @@ from .tool import (
 )
 
 if TYPE_CHECKING:
-    from dbos import DurableObject, StepOptions, WorkflowSerializationFormat
+    from dbos import DBOSClient, DurableObject, StepOptions, WorkflowSerializationFormat
     from dspy import Module, Tool
 
     from .function import DurableFunction
@@ -259,13 +267,37 @@ class DurableAgent:
             return self._execute(**inputs)
 
         @DBOS.workflow(name=scheduled_name)
-        def scheduled(_scheduled_at: datetime, context: dict[str, Any]) -> Any:
-            return self._execute(**(context or {}))
+        def scheduled(scheduled_at: datetime, context: Any) -> Any:
+            return self._execute(**(self._scheduled_inputs(scheduled_at, context)))
 
         self._run_workflow_name = run_name
         self._scheduled_workflow_name = scheduled_name
         self._run_workflow = run
         self._scheduled_workflow = scheduled
+
+    def _scheduled_inputs(self, scheduled_at: datetime, context: Any) -> dict[str, Any]:
+        if context is None:
+            context = {}
+        if not isinstance(context, Mapping):
+            raise DurableError(
+                "a scheduled Durable agent context must be a mapping of inputs"
+            )
+        inputs = dict(context)
+        target = _module_call_target(self.module)
+        if target is None:
+            target = inspect.getattr_static(type(self.module), "forward", None)
+        if target is not None:
+            try:
+                params = inspect.signature(target).parameters
+            except (TypeError, ValueError):
+                params = {}
+            if "scheduled_time" in params and "scheduled_time" not in inputs:
+                inputs["scheduled_time"] = scheduled_at
+            if "scheduled_at" in params and "scheduled_at" not in inputs:
+                inputs["scheduled_at"] = scheduled_at
+            if "context" in params and "context" not in inputs:
+                inputs["context"] = context
+        return inputs
 
     def _instrument(self, module: Module | None = None) -> None:
         module = module or self.module
@@ -961,11 +993,18 @@ class DurableAgent:
     def schedule(
         self,
         *,
-        cron: str,
-        inputs: dict[str, Any] | None = None,
+        cron: str | None = None,
+        schedule: str | None = None,
+        inputs: Mapping[str, Any] | None = None,
+        context: Mapping[str, Any] | None = None,
         name: str | None = None,
+        schedule_name: str | None = None,
         timezone: str | None = None,
+        cron_timezone: str | None = None,
         queue: str | None = None,
+        queue_name: str | None = None,
+        queue_partition_key: str | None = None,
+        shard_key: str | None = None,
         automatic_backfill: bool = False,
         on_conflict: ScheduleConflict = "if-changed",
         application_name: str | None = None,
@@ -975,20 +1014,35 @@ class DurableAgent:
 
         Safe to call on every startup: identical registrations are kept,
         changed ones replace the existing row, and an explicit
-        ``on_conflict="error"`` restores the strict behavior.
+        ``on_conflict="error"`` restores the strict behavior. DBOS option
+        aliases (``schedule=``, ``schedule_name=``, ``context=``,
+        ``cron_timezone=``, ``queue_name=``) are accepted.
         """
-        schedule_name = name or f"{self.name}:schedule"
-        context = {**(inputs or {}), **schedule_inputs}
+        cron_expr = pick_option("cron", cron, "schedule", schedule, required=True)
+        resolved_name = pick_option(
+            "name", name, "schedule_name", schedule_name, default=f"{self.name}:schedule"
+        )
+        resolved_timezone = pick_option(
+            "timezone", timezone, "cron_timezone", cron_timezone
+        )
+        resolved_queue = pick_option(
+            "queue", queue, "queue_name", queue_name, default=self.queue
+        )
+        merged_context = merge_context(
+            context, inputs, schedule_inputs, allow_scalar=False
+        )
         return register(
-            name=schedule_name,
-            workflow_name=self._scheduled_workflow_name,
-            cron=cron,
-            context=context,
-            timezone=timezone,
-            queue=queue or self.queue,
+            name=resolved_name,
+            workflow_fn=self._scheduled_workflow,
+            cron=cron_expr,
+            context=merged_context,
+            timezone=resolved_timezone,
+            queue=resolved_queue,
             automatic_backfill=automatic_backfill,
             on_conflict=on_conflict,
             application_name=application_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
         )
 
     def __repr__(self) -> str:
@@ -1331,11 +1385,68 @@ class Durable:
         return [wrap_tool(tool, **options) for tool in tools]
 
     @classmethod
-    def schedule(
-        cls, target: DurableAgent | DurableFunction, **options: Any
+    def schedule(cls, target: Any, **options: Any) -> Schedule:
+        """Create a schedule from a durable agent, worker, DBOS workflow, or
+        durable-object method."""
+        if getattr(target, "__durable_worker__", False) or (
+            hasattr(target, "schedule")
+            and getattr(target, "_scheduled_workflow_name", None) is not None
+        ):
+            return target.schedule(**options)
+        return register_entry({"workflow_fn": target, **options})
+
+    @classmethod
+    def create_schedule(
+        cls,
+        *,
+        schedule_name: str | None = None,
+        workflow_fn: Any = None,
+        schedule: str | None = None,
+        context: Any = None,
+        automatic_backfill: bool = False,
+        cron_timezone: str | None = None,
+        queue_name: str | None = None,
+        shard_key: str | None = None,
+        queue_partition_key: str | None = None,
+        application_name: str | None = None,
+        on_conflict: ScheduleConflict = "error",
+        **options: Any,
     ) -> Schedule:
-        """Create a schedule from any durable agent or worker."""
-        return target.schedule(**options)
+        """Create one schedule, failing by default when it already exists.
+
+        Mirrors ``DBOS.create_schedule`` and also accepts Durable target
+        objects, Durable option aliases, and durable-object methods.
+        """
+        entry: dict[str, Any] = {}
+        explicit = {
+            "schedule_name": schedule_name,
+            "workflow_fn": workflow_fn,
+            "schedule": schedule,
+            "context": context,
+            "cron_timezone": cron_timezone,
+            "queue_name": queue_name,
+            "shard_key": shard_key,
+            "queue_partition_key": queue_partition_key,
+            "application_name": application_name,
+        }
+        for key, value in explicit.items():
+            if value is not None:
+                entry[key] = value
+        if automatic_backfill:
+            entry["automatic_backfill"] = True
+        entry.update(options)
+        return register_entry(entry, on_conflict=on_conflict)
+
+    @classmethod
+    def apply_schedules(cls, schedules: Any) -> list[Schedule]:
+        """Atomically create or replace a batch of schedules through DBOS.
+
+        Accepts DBOS-style mappings (``schedule_name``, ``workflow_fn``,
+        ``schedule``, ``context``, ...) keyed by Durable targets, registered
+        DBOS workflows, or durable-object methods. Existing schedules are
+        replaced while preserving their status and last-fired time.
+        """
+        return apply_entries(schedules)
 
     @classmethod
     def pause_point(cls) -> None:
@@ -1423,6 +1534,36 @@ class Durable:
     def list_schedules(cls, **filters: Any) -> list[dict[str, Any]]:
         """List schedule rows from the DBOS system database."""
         return [dict(row) for row in runtime().client().list_schedules(**filters)]
+
+    @classmethod
+    def pause_schedule(cls, name: str) -> Schedule:
+        """Pause a schedule so it stops firing."""
+        return Schedule.get(name).pause()
+
+    @classmethod
+    def resume_schedule(cls, name: str) -> Schedule:
+        """Resume a paused schedule."""
+        return Schedule.get(name).resume()
+
+    @classmethod
+    def delete_schedule(cls, name: str) -> None:
+        """Delete a schedule."""
+        Schedule.get(name).delete()
+
+    @classmethod
+    def trigger_schedule(cls, name: str) -> Run:
+        """Immediately run a schedule once."""
+        return Schedule.get(name).trigger()
+
+    @classmethod
+    def backfill_schedule(cls, name: str, start: Any, end: Any) -> list[Run]:
+        """Queue missed executions of a schedule in ``[start, end)``."""
+        return Schedule.get(name).backfill(start, end)
+
+    @classmethod
+    def client(cls) -> DBOSClient:
+        """Return a DBOS control-plane client for another application."""
+        return runtime().client()
 
     @classmethod
     def operation_id(cls) -> str:
