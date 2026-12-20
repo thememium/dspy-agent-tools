@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.28 (2026-12-20)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.27...v0.1.28)
+
+### 🚀 Enhancements
+
+- **durable**: support per‑run arguments for agent factories ([8af59dd](https://github.com/thememium/dspy-agent-tools/commit/8af59ddcab4a11e12c508d8b6ab89c30b5bc242d))
+
+### 💅 Refactors
+
+- **durable**: add overload signatures for Durable.agent to improve type safety ([d950fec](https://github.com/thememium/dspy-agent-tools/commit/d950fec1052ce3c676622ce4ce608834baf09e05))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.27 (2026-12-20)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.26...v0.1.27)
