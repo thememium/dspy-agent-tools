@@ -117,6 +117,27 @@ def _auto_name(agent: Any) -> str:
     return base if count == 1 else f"{base}#{count}"
 
 
+def _auto_factory_name(factory: Any) -> str:
+    name = getattr(factory, "__qualname__", getattr(factory, "__name__", "factory"))
+    base = f"{getattr(factory, '__module__', 'function')}.{name}"
+    count = _AUTO_COUNTS.get(base, 0) + 1
+    _AUTO_COUNTS[base] = count
+    return base if count == 1 else f"{base}#{count}"
+
+
+def _factory_requires_args(params: Mapping[str, inspect.Parameter]) -> bool:
+    return any(
+        parameter.default is inspect.Parameter.empty
+        and parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+        for parameter in params.values()
+    )
+
+
 def _workflow_name(agent_name: str, version: str | None = None) -> str:
     base = f"dspy-agent:{agent_name}"
     return f"{base}@{version}" if version else base
@@ -218,7 +239,7 @@ class DurableAgent:
         self,
         module: Module | None = None,
         *,
-        factory: Callable[[], Module] | None = None,
+        factory: Callable[..., Module] | None = None,
         name: str | None = None,
         version: str | None = None,
         tenant: str | None = None,
@@ -234,20 +255,28 @@ class DurableAgent:
             raise TypeError("Durable() requires a dspy.Module or a factory")
         if module is not None and factory is not None:
             raise TypeError("pass either a dspy.Module or factory=..., not both")
+        factory_params: dict[str, inspect.Parameter] = {}
         if factory is not None:
-            module = factory()
-        if not _is_dspy_module(module):
+            try:
+                factory_params = dict(inspect.signature(factory).parameters)
+            except (TypeError, ValueError):
+                factory_params = {}
+            module = None if _factory_requires_args(factory_params) else factory()
+        if module is not None and not _is_dspy_module(module):
             raise TypeError(
                 f"Durable() expected a dspy.Module or a callable, got "
                 f"{type(module).__name__}"
             )
-        assert module is not None
+        assert module is not None or factory is not None
         load_dbos()
         if verbose is not None:
             runtime().set_verbose(verbose)
         self.module = module
         self._factory = factory
-        self.name = name or _auto_name(module)
+        self._factory_params = factory_params
+        self.name = name or (
+            _auto_name(module) if module is not None else _auto_factory_name(factory)
+        )
         self.version = version
         self.tenant = tenant
         self.queue = queue
@@ -258,12 +287,13 @@ class DurableAgent:
         self._approval_targets = tuple(approvals or ())
         self._base_recover_callbacks = _callbacks(recover)
 
-        owner = getattr(module, "__durable_agent__", None)
-        if owner is not None and owner != self.name:
-            raise DurableError(
-                f"this module is already wrapped as {owner!r}; wrap each agent once"
-            )
-        vars(module)["__durable_agent__"] = self.name
+        if module is not None:
+            owner = getattr(module, "__durable_agent__", None)
+            if owner is not None and owner != self.name:
+                raise DurableError(
+                    f"this module is already wrapped as {owner!r}; wrap each agent once"
+                )
+            vars(module)["__durable_agent__"] = self.name
 
         key = f"{self.name}@{self.version}" if self.version else self.name
         existing = _AGENTS.get(key)
@@ -274,10 +304,43 @@ class DurableAgent:
             )
         _AGENTS[key] = self
 
-        self._instrument(module)
+        if module is not None:
+            self._instrument(module)
         self._register_workflows()
         if queue:
             runtime().register_queue(queue)
+
+    def _split_factory_inputs(
+        self, inputs: Mapping[str, Any]
+    ) -> tuple[tuple[Any, ...], dict[str, Any], dict[str, Any]]:
+        if self._factory is None or not self._factory_params:
+            return (), {}, dict(inputs)
+        positional: list[Any] = []
+        keywords: dict[str, Any] = {}
+        consumed: set[str] = set()
+        for name, parameter in self._factory_params.items():
+            if parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+                if name in inputs:
+                    positional.append(inputs[name])
+                    consumed.add(name)
+                elif parameter.default is not inspect.Parameter.empty:
+                    positional.append(parameter.default)
+                else:
+                    break
+            elif (
+                parameter.kind
+                in (
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                )
+                and name in inputs
+            ):
+                keywords[name] = inputs[name]
+                consumed.add(name)
+        module_inputs = {
+            key: value for key, value in inputs.items() if key not in consumed
+        }
+        return tuple(positional), keywords, module_inputs
 
     # ------------------------------------------------------------------
     # Registration and instrumentation
@@ -309,6 +372,18 @@ class DurableAgent:
                 "a scheduled Durable agent context must be a mapping of inputs"
             )
         inputs = dict(context)
+        if self.module is None:
+            if "scheduled_time" in self._factory_params and (
+                "scheduled_time" not in inputs
+            ):
+                inputs["scheduled_time"] = scheduled_at
+            if "scheduled_at" in self._factory_params and (
+                "scheduled_at" not in inputs
+            ):
+                inputs["scheduled_at"] = scheduled_at
+            if "context" in self._factory_params and "context" not in inputs:
+                inputs["context"] = context
+            return inputs
         target = _module_call_target(self.module)
         if target is None:
             target = inspect.getattr_static(type(self.module), "forward", None)
@@ -492,11 +567,15 @@ class DurableAgent:
                     )
                 return
 
-    def _module_for_run(self) -> Module:
+    def _module_for_run(
+        self,
+        factory_positional: tuple[Any, ...] = (),
+        factory_keywords: Mapping[str, Any] | None = None,
+    ) -> Module:
         if self._factory is None:
             assert self.module is not None
             return self.module
-        module = self._factory()
+        module = self._factory(*factory_positional, **(factory_keywords or {}))
         if not _is_dspy_module(module):
             raise TypeError(
                 f"agent factory returned {type(module).__name__}, expected dspy.Module"
@@ -832,19 +911,25 @@ class DurableAgent:
     # Execution
     # ------------------------------------------------------------------
     def _execute(self, **inputs: Any) -> Any:
+        factory_positional, factory_keywords, module_inputs = (
+            self._split_factory_inputs(inputs)
+        )
         if not in_workflow_body():
-            return self._call_module(self._module_for_run(), inputs)
+            return self._call_module(
+                self._module_for_run(factory_positional, factory_keywords),
+                module_inputs,
+            )
         with workflow_state(self.name, self.tenant):
             check_pause()
             input_data = jsonable(inputs)
             emit(EventType.RUN_STARTED, agent=self.name, input=input_data)
             set_workflow_event("agent.input", input_data)
             try:
-                module = self._module_for_run()
+                module = self._module_for_run(factory_positional, factory_keywords)
                 for recovery in vars(module)["__durable_recovery_callbacks__"]:
                     recovery()
                 with facade_agent_scope(self.name):
-                    result = self._call_module(module, inputs)
+                    result = self._call_module(module, module_inputs)
             except Exception as exc:
                 if type(exc).__name__ == "DBOSWorkflowCancelledError":
                     raise  # pragma: no cover - DBOS cancellation
@@ -1076,7 +1161,12 @@ class DurableAgent:
         )
 
     def __repr__(self) -> str:
-        return f"DurableAgent(name={self.name!r}, module={type(self.module).__name__})"
+        module_name = (
+            type(self.module).__name__
+            if self.module is not None
+            else getattr(self._factory, "__name__", "factory")
+        )
+        return f"DurableAgent(name={self.name!r}, module={module_name})"
 
 
 def _durable_workflow_target(func: Any) -> Any:
@@ -1444,7 +1534,7 @@ class Durable(metaclass=_DurableMeta):
         @overload
         def agent(
             cls, agent: None = None, **kwargs: Any
-        ) -> Callable[[Callable[[], Module]], DurableAgent]: ...
+        ) -> Callable[[Callable[..., Module]], DurableAgent]: ...
 
         @classmethod
         @overload

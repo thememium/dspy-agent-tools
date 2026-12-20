@@ -1200,6 +1200,22 @@ def test_toolbox_dispatches_the_actual_tool():
     assert "call_tool" not in names
 
 
+def test_agent_factory_accepts_per_run_arguments():
+    seen: list[tuple[str, int]] = []
+
+    @Durable.agent(name=unique_name("factory-args"))
+    def make_agent(ref: str, seed: int = 1):
+        seen.append((ref, seed))
+        return dspy.Predict("question -> answer")
+
+    dspy.configure(lm=KeyedLM(DIRECT_ANSWERS))
+    assert make_agent(ref="one", question="?").answer == "Sunny in Paris"
+    assert make_agent(ref="two", seed=3, question="?").answer == "Sunny in Paris"
+    assert seen == [("one", 1), ("two", 3)]
+    with pytest.raises(AgentExecutionError, match="ref"):
+        make_agent(question="?")
+
+
 def test_agent_factory_can_fail_after_registration():
     calls: list[int] = []
 

@@ -776,6 +776,19 @@ run = make_coder.enqueue(
 )
 ```
 
+Factory parameters are filled from run inputs and consumed before the module
+is called; remaining inputs go to the module. Factory parameter names are
+reserved, so avoid reusing them for module inputs:
+
+```python
+@Durable.agent(name="question-agent")
+def question_agent(ref: str):
+    return QuestionAgent.ref(ref)
+
+
+prediction = question_agent(ref="default", question="What is new in DBOS?")
+```
+
 `Run` exposes `result(timeout=...)`, `pause()`, `resume()`, `fork(...)`,
 `retry()`, `steps()`, and `events()`. Pauses happen before the next predictor
 or tool step; call `Durable.pause_point()` inside a plain workflow for an
