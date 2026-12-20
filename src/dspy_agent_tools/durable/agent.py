@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, overload
 
+from ._dbos import dbos_version as installed_dbos_version
 from ._dbos import load_dbos
 from .context import (
     check_pause,
@@ -1327,6 +1328,11 @@ class Durable(metaclass=_DurableMeta):
             verbose=verbose,
             authorizer=authorizer,
         )
+
+    @classmethod
+    def dbos_version(cls) -> str | None:
+        """Return the installed DBOS distribution version, or ``None``."""
+        return installed_dbos_version()
 
     @classmethod
     def launch(cls) -> None:

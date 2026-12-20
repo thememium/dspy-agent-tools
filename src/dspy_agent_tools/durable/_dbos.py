@@ -12,14 +12,25 @@ _INSTALL_HINT = (
 )
 
 
+def dbos_version() -> str | None:
+    """Return the installed DBOS distribution version, or ``None``."""
+    try:
+        return version("dbos")
+    except PackageNotFoundError:
+        return None
+
+
 def has_dbos_extra() -> bool:
     """Return whether DBOS 3.8+ durable objects and DSPy are installed."""
     if find_spec("dbos") is None or find_spec("dspy") is None:
         return False
+    installed = dbos_version()
+    if installed is None:
+        return False
     try:
-        major, minor = version("dbos").split(".")[:2]
+        major, minor = installed.split(".")[:2]
         return (int(major), int(minor)) >= (3, 8)
-    except (PackageNotFoundError, ValueError):
+    except ValueError:
         return False
 
 
