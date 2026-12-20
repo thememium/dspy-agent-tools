@@ -61,9 +61,7 @@ def pick_option(
 ) -> Any:
     """Resolve a primary option and its DBOS-style alias."""
     if primary is not None and alias is not None and primary != alias:
-        raise DurableError(
-            f"pass either {primary_name}= or {alias_name}=, not both"
-        )
+        raise DurableError(f"pass either {primary_name}= or {alias_name}=, not both")
     value = primary if primary is not None else alias
     if value is None:
         if required:
@@ -580,6 +578,115 @@ def apply_entries(entries: Sequence[Mapping[str, Any]]) -> list[Schedule]:
                 for item in normalized
             ]
             _dbos().apply_schedules(dbos_entries)
+    except DBOSException as exc:
+        raise _wrap_dbos_error(exc) from None
+    return [Schedule(str(item["name"])) for item in normalized]
+
+
+async def register_entry_async(
+    entry: Mapping[str, Any],
+    *,
+    on_conflict: ScheduleConflict | None = None,
+) -> Schedule:
+    """Async variant of :func:`register_entry`."""
+    import asyncio
+
+    default = on_conflict or "if-changed"
+    item = normalize_entry(entry, default_conflict=default)
+    if on_conflict is not None:
+        item["on_conflict"] = on_conflict
+    conflict = str(item.get("on_conflict", "if-changed"))
+    if (
+        conflict == "error"
+        and item.get("workflow_fn") is not None
+        and item.get("application_name") in (None, runtime().name)
+    ):
+        await asyncio.to_thread(runtime().ensure_launched)
+        queue = item.get("queue")
+        if queue is not None:
+            await asyncio.to_thread(runtime().register_queue, queue)
+        from dbos._error import DBOSException
+
+        try:
+            await _dbos().create_schedule_async(
+                schedule_name=str(item["name"]),
+                workflow_fn=item["workflow_fn"],
+                schedule=str(item["cron"]),
+                context=item.get("context"),
+                automatic_backfill=bool(item.get("automatic_backfill", False)),
+                cron_timezone=item.get("timezone"),
+                queue_name=item.get("queue"),
+                shard_key=item.get("shard_key"),
+                queue_partition_key=item.get("queue_partition_key"),
+            )
+        except DBOSException as exc:
+            raise _wrap_dbos_error(exc) from None
+        return Schedule(str(item["name"]))
+    return await asyncio.to_thread(_register_normalized, item)
+
+
+async def apply_entries_async(entries: Sequence[Mapping[str, Any]]) -> list[Schedule]:
+    """Async variant of :func:`apply_entries`."""
+    normalized = [
+        normalize_entry(entry, default_conflict="replace") for entry in entries
+    ]
+    if not normalized:
+        return []
+    import asyncio
+
+    await asyncio.to_thread(runtime().ensure_launched)
+    for item in normalized:
+        queue = item.get("queue")
+        if queue is not None:
+            await asyncio.to_thread(runtime().register_queue, queue)
+
+    owner = runtime().name
+    use_client = any(
+        item.get("workflow_fn") is None
+        or item.get("application_name") not in (None, owner)
+        for item in normalized
+    )
+    from dbos._error import DBOSException
+
+    try:
+        if use_client:
+            client = runtime().client()
+            desired = [
+                _client_schedule(
+                    name=str(item["name"]),
+                    workflow_fn=item.get("workflow_fn"),
+                    workflow_name=item.get("workflow_name"),
+                    cron=str(item["cron"]),
+                    context=item.get("context"),
+                    timezone=item.get("timezone"),
+                    queue=item.get("queue"),
+                    automatic_backfill=bool(item.get("automatic_backfill", False)),
+                    owner=item.get("application_name") or owner,
+                    shard_key=item.get("shard_key"),
+                    queue_partition_key=item.get("queue_partition_key"),
+                    workflow_class_name=item.get("workflow_class_name"),
+                    object_name=item.get("object_name"),
+                    object_id=item.get("object_id"),
+                )
+                for item in normalized
+            ]
+            await client.apply_schedules_async(desired)
+        else:
+            dbos_entries: list[ScheduleInput] = [
+                {
+                    "schedule_name": str(item["name"]),
+                    "workflow_fn": item["workflow_fn"],
+                    "schedule": str(item["cron"]),
+                    "context": item.get("context"),
+                    "automatic_backfill": bool(item.get("automatic_backfill", False)),
+                    "cron_timezone": item.get("timezone"),
+                    "queue_name": item.get("queue"),
+                    "shard_key": item.get("shard_key"),
+                    "queue_partition_key": item.get("queue_partition_key"),
+                }
+                for item in normalized
+            ]
+            await _dbos().apply_schedules_async(dbos_entries)
     except DBOSException as exc:
         raise _wrap_dbos_error(exc) from None
     return [Schedule(str(item["name"])) for item in normalized]

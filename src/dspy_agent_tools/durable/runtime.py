@@ -321,6 +321,29 @@ class _Runtime:
                 )
             return self.client_instance
 
+    def destroy(
+        self,
+        *,
+        destroy_registry: bool = False,
+        workflow_completion_timeout_sec: int = 0,
+    ) -> None:
+        """Destroy the DBOS runtime, matching ``DBOS.destroy``."""
+        with self.lock:
+            if self.client_instance is not None:
+                try:
+                    self.client_instance.destroy()
+                finally:
+                    self.client_instance = None
+            live = _live_instance()
+            if live is not None or destroy_registry:
+                load_dbos().DBOS.destroy(
+                    destroy_registry=destroy_registry,
+                    workflow_completion_timeout_sec=workflow_completion_timeout_sec,
+                )
+            self.launched = False
+            self.adopted = False
+            self.registered_queues.clear()
+
     def shutdown(self, *, timeout: float = 10.0) -> None:
         """Stop DBOS and release the client. Safe to call repeatedly.
 

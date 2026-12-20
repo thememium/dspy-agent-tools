@@ -343,7 +343,11 @@ class DurableFunction:
         """
         cron_expr = pick_option("cron", cron, "schedule", schedule, required=True)
         resolved_name = pick_option(
-            "name", name, "schedule_name", schedule_name, default=f"{self.name}:schedule"
+            "name",
+            name,
+            "schedule_name",
+            schedule_name,
+            default=f"{self.name}:schedule",
         )
         resolved_timezone = pick_option(
             "timezone", timezone, "cron_timezone", cron_timezone

@@ -39,10 +39,12 @@ from .schedule import (
     Schedule,
     ScheduleConflict,
     apply_entries,
+    apply_entries_async,
     merge_context,
     pick_option,
     register,
     register_entry,
+    register_entry_async,
 )
 from .tool import (
     _running_loop,
@@ -1020,7 +1022,11 @@ class DurableAgent:
         """
         cron_expr = pick_option("cron", cron, "schedule", schedule, required=True)
         resolved_name = pick_option(
-            "name", name, "schedule_name", schedule_name, default=f"{self.name}:schedule"
+            "name",
+            name,
+            "schedule_name",
+            schedule_name,
+            default=f"{self.name}:schedule",
         )
         resolved_timezone = pick_option(
             "timezone", timezone, "cron_timezone", cron_timezone
@@ -1049,7 +1055,85 @@ class DurableAgent:
         return f"DurableAgent(name={self.name!r}, module={type(self.module).__name__})"
 
 
-class Durable:
+_PASSTHROUGH_NO_ENSURE_LAUNCH = frozenset(
+    {
+        "alert_handler",
+        "dbos_class",
+        "default_required_roles",
+        "deprecate_patch",
+        "deprecate_patch_async",
+        "kafka_consumer",
+        "migrate",
+        "patch",
+        "patch_async",
+        "required_roles",
+        "reset_system_database",
+    }
+)
+_PASSTHROUGH_CACHE: dict[str, Any] = {}
+
+
+def _dbos_passthrough_attribute(name: str) -> Any:
+    dbos_module = load_dbos()
+    dbos_cls = dbos_module.DBOS
+    try:
+        raw = inspect.getattr_static(dbos_cls, name)
+    except AttributeError as exc:
+        raise AttributeError(
+            f"type object 'Durable' has no attribute {name!r}"
+        ) from exc
+    is_method = isinstance(raw, (classmethod, staticmethod)) or callable(raw)
+    if not is_method:
+        return getattr(dbos_cls, name)
+    if name in _PASSTHROUGH_NO_ENSURE_LAUNCH:
+        return getattr(dbos_cls, name)
+    cached = _PASSTHROUGH_CACHE.get(name)
+    if cached is not None:
+        return cached
+
+    def passthrough(*args: Any, **kwargs: Any) -> Any:
+        runtime().ensure_launched()
+        return getattr(dbos_cls, name)(*args, **kwargs)
+
+    target = getattr(dbos_cls, name)
+    passthrough.__name__ = name
+    passthrough.__qualname__ = f"Durable.{name}"
+    passthrough.__doc__ = getattr(target, "__doc__", None)
+    try:
+        signature_holder: Any = passthrough
+        signature_holder.__signature__ = inspect.signature(target)
+    except (TypeError, ValueError):
+        pass
+    _PASSTHROUGH_CACHE[name] = passthrough
+    return passthrough
+
+
+class _DurableMeta(type):
+    """Forward any other public DBOS class API through ``Durable``."""
+
+    def __getattr__(cls, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        try:
+            dbos_module = load_dbos()
+        except ImportError as exc:
+            raise AttributeError(name) from exc
+        if name not in dir(dbos_module.DBOS):
+            raise AttributeError(f"type object 'Durable' has no attribute {name!r}")
+        return _dbos_passthrough_attribute(name)
+
+    def __dir__(cls) -> list[str]:
+        names = set(super().__dir__())
+        try:
+            names.update(
+                name for name in dir(load_dbos().DBOS) if not name.startswith("_")
+            )
+        except ImportError:
+            pass
+        return sorted(names)
+
+
+class Durable(metaclass=_DurableMeta):
     """Make an existing DSPy agent, function, or tool durable.
 
     ``Durable(agent)`` detects a ``dspy.Module`` and returns
@@ -1255,6 +1339,19 @@ class Durable:
         runtime().shutdown(timeout=timeout)
 
     @classmethod
+    def destroy(
+        cls,
+        *,
+        destroy_registry: bool = False,
+        workflow_completion_timeout_sec: int = 0,
+    ) -> None:
+        """Pass through to ``DBOS.destroy`` and reset Durable runtime state."""
+        runtime().destroy(
+            destroy_registry=destroy_registry,
+            workflow_completion_timeout_sec=workflow_completion_timeout_sec,
+        )
+
+    @classmethod
     def tool(cls, fn: Any = None, **options: Any) -> Any:
         """Checkpoint a single tool, usable directly or as a decorator.
 
@@ -1396,6 +1493,42 @@ class Durable:
         return register_entry({"workflow_fn": target, **options})
 
     @classmethod
+    def _schedule_entry(
+        cls,
+        *,
+        schedule_name: str | None,
+        workflow_fn: Any,
+        schedule: str | None,
+        context: Any,
+        automatic_backfill: bool,
+        cron_timezone: str | None,
+        queue_name: str | None,
+        shard_key: str | None,
+        queue_partition_key: str | None,
+        application_name: str | None,
+        options: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        entry: dict[str, Any] = {}
+        explicit = {
+            "schedule_name": schedule_name,
+            "workflow_fn": workflow_fn,
+            "schedule": schedule,
+            "context": context,
+            "cron_timezone": cron_timezone,
+            "queue_name": queue_name,
+            "shard_key": shard_key,
+            "queue_partition_key": queue_partition_key,
+            "application_name": application_name,
+        }
+        for key, value in explicit.items():
+            if value is not None:
+                entry[key] = value
+        if automatic_backfill:
+            entry["automatic_backfill"] = True
+        entry.update(options)
+        return entry
+
+    @classmethod
     def create_schedule(
         cls,
         *,
@@ -1417,25 +1550,53 @@ class Durable:
         Mirrors ``DBOS.create_schedule`` and also accepts Durable target
         objects, Durable option aliases, and durable-object methods.
         """
-        entry: dict[str, Any] = {}
-        explicit = {
-            "schedule_name": schedule_name,
-            "workflow_fn": workflow_fn,
-            "schedule": schedule,
-            "context": context,
-            "cron_timezone": cron_timezone,
-            "queue_name": queue_name,
-            "shard_key": shard_key,
-            "queue_partition_key": queue_partition_key,
-            "application_name": application_name,
-        }
-        for key, value in explicit.items():
-            if value is not None:
-                entry[key] = value
-        if automatic_backfill:
-            entry["automatic_backfill"] = True
-        entry.update(options)
+        entry = cls._schedule_entry(
+            schedule_name=schedule_name,
+            workflow_fn=workflow_fn,
+            schedule=schedule,
+            context=context,
+            automatic_backfill=automatic_backfill,
+            cron_timezone=cron_timezone,
+            queue_name=queue_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
+            application_name=application_name,
+            options=options,
+        )
         return register_entry(entry, on_conflict=on_conflict)
+
+    @classmethod
+    async def create_schedule_async(
+        cls,
+        *,
+        schedule_name: str | None = None,
+        workflow_fn: Any = None,
+        schedule: str | None = None,
+        context: Any = None,
+        automatic_backfill: bool = False,
+        cron_timezone: str | None = None,
+        queue_name: str | None = None,
+        shard_key: str | None = None,
+        queue_partition_key: str | None = None,
+        application_name: str | None = None,
+        on_conflict: ScheduleConflict = "error",
+        **options: Any,
+    ) -> Schedule:
+        """Async variant of :meth:`create_schedule`."""
+        entry = cls._schedule_entry(
+            schedule_name=schedule_name,
+            workflow_fn=workflow_fn,
+            schedule=schedule,
+            context=context,
+            automatic_backfill=automatic_backfill,
+            cron_timezone=cron_timezone,
+            queue_name=queue_name,
+            shard_key=shard_key,
+            queue_partition_key=queue_partition_key,
+            application_name=application_name,
+            options=options,
+        )
+        return await register_entry_async(entry, on_conflict=on_conflict)
 
     @classmethod
     def apply_schedules(cls, schedules: Any) -> list[Schedule]:
@@ -1447,6 +1608,11 @@ class Durable:
         replaced while preserving their status and last-fired time.
         """
         return apply_entries(schedules)
+
+    @classmethod
+    async def apply_schedules_async(cls, schedules: Any) -> list[Schedule]:
+        """Async variant of :meth:`apply_schedules`."""
+        return await apply_entries_async(schedules)
 
     @classmethod
     def pause_point(cls) -> None:
@@ -1490,10 +1656,10 @@ class Durable:
         time.sleep(seconds)
 
     @classmethod
-    async def asleep(cls, seconds: float) -> None:
+    async def asleep(cls, seconds: float, *, suspend: bool = False) -> None:
         """Async variant of :meth:`sleep`."""
         if in_workflow_body():
-            await load_dbos().DBOS.sleep_async(seconds)
+            await load_dbos().DBOS.sleep_async(seconds, suspend=suspend)
             return
         if in_workflow():
             raise DurableError(
@@ -1503,6 +1669,11 @@ class Durable:
         import asyncio
 
         await asyncio.sleep(seconds)
+
+    @classmethod
+    async def sleep_async(cls, seconds: float, *, suspend: bool = False) -> None:
+        """DBOS-compatible alias for :meth:`asleep`."""
+        await cls.asleep(seconds, suspend=suspend)
 
     @classmethod
     def queue(
@@ -1559,6 +1730,34 @@ class Durable:
     def backfill_schedule(cls, name: str, start: Any, end: Any) -> list[Run]:
         """Queue missed executions of a schedule in ``[start, end)``."""
         return Schedule.get(name).backfill(start, end)
+
+    @classmethod
+    async def get_schedule_async(cls, name: str) -> Schedule:
+        """Async variant of :meth:`get_schedule`."""
+        return Schedule.get(name)
+
+    @classmethod
+    async def list_schedules_async(cls, **filters: Any) -> list[dict[str, Any]]:
+        """Async variant of :meth:`list_schedules`."""
+        rows = await runtime().client().list_schedules_async(**filters)
+        return [dict(row) for row in rows]
+
+    @classmethod
+    async def pause_schedule_async(cls, name: str) -> Schedule:
+        """Async variant of :meth:`pause_schedule`."""
+        await runtime().client().pause_schedule_async(name)
+        return Schedule.get(name)
+
+    @classmethod
+    async def resume_schedule_async(cls, name: str) -> Schedule:
+        """Async variant of :meth:`resume_schedule`."""
+        await runtime().client().resume_schedule_async(name)
+        return Schedule.get(name)
+
+    @classmethod
+    async def delete_schedule_async(cls, name: str) -> None:
+        """Async variant of :meth:`delete_schedule`."""
+        await runtime().client().delete_schedule_async(name)
 
     @classmethod
     def client(cls) -> DBOSClient:
