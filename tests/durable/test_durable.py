@@ -1154,7 +1154,9 @@ def test_agent_factory_validation_and_recovery_list():
             factory=lambda: dspy.Predict("question -> answer"),
         )
     with pytest.raises(TypeError, match="expected a dspy.Module"):
-        Durable.agent(name=unique_name("bad-factory"))(lambda: 42)
+        Durable.agent(name=unique_name("bad-factory"))(
+            lambda: 42  # ty: ignore[invalid-argument-type]
+        )
 
     recovered: list[int] = []
     callback = lambda: recovered.append(1)

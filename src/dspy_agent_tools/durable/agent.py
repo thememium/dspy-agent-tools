@@ -1440,6 +1440,16 @@ class Durable(metaclass=_DurableMeta):
         @overload
         def step(cls, fn: _F, **options: Any) -> _F: ...
 
+        @classmethod
+        @overload
+        def agent(
+            cls, agent: None = None, **kwargs: Any
+        ) -> Callable[[Callable[[], Module]], DurableAgent]: ...
+
+        @classmethod
+        @overload
+        def agent(cls, agent: Module, **kwargs: Any) -> DurableAgent: ...
+
     def __new__(
         cls,
         target: Any = None,
