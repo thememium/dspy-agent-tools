@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.27 (2026-12-20)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.26...v0.1.27)
+
+### 🚀 Enhancements
+
+- **durable**: expose DBOS API with async schedule and workflow support (#26) ([7d8cc7d](https://github.com/thememium/dspy-agent-tools/commit/7d8cc7db487f023c5ebee07ab922bed5e002798b))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.26 (2026-12-19)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.25...v0.1.26)
