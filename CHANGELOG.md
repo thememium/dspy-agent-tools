@@ -143,6 +143,7 @@
 - **durable**: adopt an existing process-wide DBOS runtime instead of
 - **durable**: make `schedule()` idempotent across restarts with
 - **durable**: align scheduling with DBOS: pass-through `create_schedule`, `apply_schedules`, `pause_schedule`, `resume_schedule`, `delete_schedule`, `trigger_schedule`, and `backfill_schedule`; accept durable-object methods, `queue_partition_key`, `shard_key`, scheduled-time context, `Schedule.runs()`, and `list_runs(schedule_name=...)`.
+- **durable**: pass through the rest of the public `DBOS` API from `Durable`, including workflow management, queues, events/streams, workflow context helpers, async variants, and lifecycle methods.
 - **durable**: export `CloudpickleSerializer` for host applications that share
 - **durable**: sync/async parity. `Durable.tool`/`Durable.step` wrappers return
 - **durable**: type the public API (`Durable(...)` overloads,

@@ -557,13 +557,13 @@ Durable.create_schedule(
 )
 
 schedule = Durable.get_schedule("daily-ai-research")
-schedule.info()          # DBOS schedule row
-schedule.pause()         # also Durable.pause_schedule(name)
-schedule.resume()        # also Durable.resume_schedule(name)
-run = schedule.trigger() # also Durable.trigger_schedule(name)
+schedule.info()  # DBOS schedule row
+schedule.pause()  # also Durable.pause_schedule(name)
+schedule.resume()  # also Durable.resume_schedule(name)
+run = schedule.trigger()  # also Durable.trigger_schedule(name)
 runs = schedule.backfill(start, end)  # also Durable.backfill_schedule(name, start, end)
-schedule.delete()        # also Durable.delete_schedule(name)
-runs = schedule.runs()   # runs tagged with this schedule_name
+schedule.delete()  # also Durable.delete_schedule(name)
+runs = schedule.runs()  # runs tagged with this schedule_name
 runs = Durable.list_runs(schedule_name="daily-ai-research")
 ```
 
@@ -576,11 +576,12 @@ bound durable-object methods:
 from dbos import DBOS, DurableObject
 from dspy_agent_tools import Durable
 
+
 @Durable.durable_object("Agent")
 class Agent(DurableObject):
     @DBOS.workflow()
-    def on_tick(self, scheduled_at, context):
-        ...
+    def on_tick(self, scheduled_at, context): ...
+
 
 agent = Agent.ref("user-42")
 Durable.create_schedule(
@@ -636,6 +637,49 @@ Durable.operation_id()  # stable idempotency key in a step
 Queues and schedules are declared before the first run in a server.
 `Durable.launch()` and `Durable.shutdown()` make the lifecycle explicit;
 standalone scripts launch automatically on first use.
+
+## DBOS API pass-through
+
+Everything on the public `DBOS` class is also available on `Durable`. Methods
+that Durable does not wrap explicitly are forwarded to `DBOS` with the Durable
+runtime launched first, so application code never needs to mix `Durable` and
+`DBOS` imports:
+
+```python
+from dspy_agent_tools import Durable
+
+Durable.list_workflows(status="SUCCESS", limit=20)
+Durable.get_workflow_status(run.id)
+Durable.cancel_workflows([run.id])
+Durable.delete_workflows([old.id])
+Durable.resume_workflow(run.id)
+Durable.fork_workflow(run.id, start_step=2)
+Durable.list_queues()
+Durable.retrieve_queue("indexing")
+Durable.register_queue("indexing", worker_concurrency=4)
+Durable.delete_queue("indexing")
+Durable.list_workflow_steps(run.id)
+Durable.get_all_events(run.id)
+Durable.set_latest_application_version("v2")
+```
+
+Workflow helpers such as `workflow_id`, `step_id`, `application_version`,
+`set_event`/`get_event`, `write_stream`/`read_stream`, `send`/`recv`,
+`run_step`, `patch`/`deprecate_patch`, `recover_workflows`, and `wait_first`
+are forwarded as well, including their `_async` variants. Scheduling has
+explicit async wrappers that also accept Durable targets:
+`create_schedule_async`, `apply_schedules_async`, `pause_schedule_async`,
+`resume_schedule_async`, `delete_schedule_async`, `get_schedule_async`, and
+`list_schedules_async`. `await Durable.sleep_async(...)` mirrors
+`Durable.asleep(...)`.
+
+Lifecycle methods map onto Durable's runtime:
+
+- `Durable.destroy(...)` tears down DBOS and resets Durable's runtime state.
+- `Durable.reset_system_database(...)` and `Durable.migrate(...)` pass
+  directly to DBOS.
+- `Durable.client()` returns the underlying `DBOSClient` for its other
+  control-plane methods.
 
 ## Sharing a DBOS runtime
 
