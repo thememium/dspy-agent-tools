@@ -253,6 +253,21 @@ async def test_async_safe_state_proxy_async_methods():
     ]
 
 
+def test_dbos_version(monkeypatch):
+    import dspy_agent_tools.durable._dbos as dbos_module
+
+    installed = dbos_module.dbos_version()
+    assert installed is not None
+    assert Durable.dbos_version() == installed
+
+    def missing_metadata(name: str) -> str:
+        raise dbos_module.PackageNotFoundError(name)
+
+    monkeypatch.setattr(dbos_module, "version", missing_metadata)
+    assert dbos_module.dbos_version() is None
+    assert Durable.dbos_version() is None
+
+
 def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     import dspy_agent_tools.durable._dbos as dbos_module
 
