@@ -642,10 +642,13 @@ standalone scripts launch automatically on first use.
 
 ## DBOS API pass-through
 
-Everything on the public `DBOS` class is also available on `Durable`. Methods
-that Durable does not wrap explicitly are forwarded to `DBOS` with the Durable
-runtime launched first, so application code never needs to mix `Durable` and
-`DBOS` imports:
+Everything on the public `DBOS` class and the public `dbos` module is also
+available on `Durable`. Methods that Durable does not wrap explicitly are
+forwarded to `DBOS` with the Durable runtime launched first, so application
+code never needs to mix `Durable` and `DBOS` imports. The forwarded APIs carry
+the same static types as DBOS, so `ty` understands their arguments and return
+types; `Durable.start_workflow` and `Durable.enqueue_workflow` also accept
+Durable agents/functions and bind positional arguments for them.
 
 ```python
 from dspy_agent_tools import Durable
@@ -665,10 +668,23 @@ Durable.get_all_events(run.id)
 Durable.set_latest_application_version("v2")
 ```
 
-Workflow helpers such as `workflow_id`, `step_id`, `application_version`,
-`set_event`/`get_event`, `write_stream`/`read_stream`, `send`/`recv`,
-`run_step`, `patch`/`deprecate_patch`, `recover_workflows`, and `wait_first`
-are forwarded as well, including their `_async` variants. Scheduling has
+Every item in the DBOS contexts reference is forwarded with matching types:
+`start_workflow`, `wait_first`, `send`/`send_bulk`, `recv`, events
+(`set_event`/`get_event`/`get_all_events`), `sleep`, `asyncio_wait`,
+`run_step`/`reserve_step`, `get_result`, `get_workflow_status`,
+`retrieve_workflow`, streams (`write_stream`/`close_stream`/`read_stream`/
+`read_stream_offset`), `store_external_object`/`load_external_object`,
+`patch`/`deprecate_patch`, and their `_async` forms. The context variables
+`logger`, `workflow_id`, `shard_key`, `step_id`, `step_status`, `span`,
+`executor_id`, `application_version`, `authenticated_user`,
+`authenticated_roles`, and `assumed_role` are exposed as well. Context
+managers and types come straight from `dbos`: `SetWorkflowID`, `SetShardKey`,
+`SetWorkflowTimeout`, `SetWorkflowAttributes`, `PropagateOtelContext`,
+`DBOSContextEnsure`, `DBOSContextSetAuth`, `SetEnqueueOptions`, `Debouncer`,
+`ExternalObjectRef`, `ExternalStore`, `SendMessage`, `StepReservation`,
+`StepStatus`, `WorkflowStatus`, and `WorkflowSerializationFormat`.
+`Durable.Debouncer.create(...)` and `create_async(...)` accept Durable
+workflows and preserve debounce argument binding. Scheduling has
 explicit async wrappers that also accept Durable targets:
 `create_schedule_async`, `apply_schedules_async`, `pause_schedule_async`,
 `resume_schedule_async`, `delete_schedule_async`, `get_schedule_async`, and
