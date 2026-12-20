@@ -7,6 +7,7 @@ import logging
 import pickle
 import sys
 import threading
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -17,6 +18,7 @@ from dspy.utils.dummies import DummyLM
 import dspy_agent_tools.durable.agent as agent_module
 import dspy_agent_tools.durable.human as human_module
 import dspy_agent_tools.durable.runtime as runtime_module
+import dspy_agent_tools.durable.schedule as schedule_module
 from dspy_agent_tools import (
     ApprovalRequest,
     BrowserSession,
@@ -1683,6 +1685,115 @@ async def test_run_async_events(direct_answers_lm, launched_runtime):
 
     assert [event async for event in run.aevents()]
     assert list(run)
+
+
+def test_schedule_helpers_and_target_resolution(monkeypatch):
+    from dbos import _dbos as dbos_module
+
+    assert schedule_module._target_kind(Durable(_module(), name=unique_name("kind-agent"))) == "agent"
+    assert schedule_module._target_kind(Durable(lambda: None, name=unique_name("kind-fn"))) == "function"
+    assert schedule_module._target_kind(object()) == "dbos"
+
+    def unknown(_target: Any) -> str:
+        raise RuntimeError("not registered")
+
+    monkeypatch.setattr(dbos_module, "get_dbos_func_name", unknown)
+    with pytest.raises(DurableError, match="not a Durable"):
+        schedule_module.resolve_target(object())
+
+    monkeypatch.setattr(dbos_module, "get_dbos_func_name", lambda _target: "Obj.tick")
+    monkeypatch.setattr(
+        dbos_module,
+        "get_func_info",
+        lambda _target: SimpleNamespace(
+            durable_object=SimpleNamespace(object_name="Obj"),
+            func_type=SimpleNamespace(name="Instance"),
+            class_info=None,
+        ),
+    )
+    with pytest.raises(DurableError, match="must be scheduled"):
+        schedule_module.resolve_target(SimpleNamespace())
+    bound = SimpleNamespace(__self__=SimpleNamespace(object_id="object-1"))
+    assert schedule_module.resolve_target(bound) == {
+        "workflow_name": "Obj.tick",
+        "object_name": "Obj",
+        "object_id": "object-1",
+    }
+
+    monkeypatch.setattr(
+        dbos_module,
+        "get_func_info",
+        lambda _target: SimpleNamespace(
+            durable_object=None,
+            func_type=SimpleNamespace(name="Instance"),
+            class_info=None,
+        ),
+    )
+    with pytest.raises(DurableError, match="configured instance"):
+        schedule_module.resolve_target(object())
+
+    monkeypatch.setattr(
+        dbos_module,
+        "get_func_info",
+        lambda _target: SimpleNamespace(
+            durable_object=None,
+            func_type=SimpleNamespace(name="Class"),
+            class_info=SimpleNamespace(registered_name="Service"),
+        ),
+    )
+    assert schedule_module.resolve_target(object()) == {
+        "workflow_name": "Obj.tick",
+        "workflow_class_name": "Service",
+    }
+
+    agent = Durable(_module(), name=unique_name("resolve-agent"))
+    worker = Worker(agent)
+    assert schedule_module.resolve_target(agent) == {
+        "workflow_name": agent._scheduled_workflow_name
+    }
+    assert schedule_module.resolve_target(worker) == {
+        "workflow_name": agent._scheduled_workflow_name
+    }
+    assert schedule_module._workflow_fn(worker) is agent._scheduled_workflow
+    assert schedule_module._target_kind(worker) == "agent"
+
+    with pytest.raises(DurableError, match="cron is required"):
+        schedule_module.pick_option("cron", None, "schedule", None, required=True)
+    with pytest.raises(DurableError, match="workflow_fn"):
+        schedule_module.register(name=unique_name("missing"), cron="0 0 0 1 1 *")
+
+
+def test_agent_scheduled_inputs(monkeypatch):
+    class ScheduledModule(dspy.Module):
+        def __init__(self) -> None:
+            super().__init__()
+
+        def forward(
+            self,
+            context: Any = None,
+            scheduled_at: Any = None,
+            scheduled_time: Any = None,
+        ) -> Any:
+            return context, scheduled_at, scheduled_time
+
+    agent = Durable(
+        ScheduledModule(),
+        name=unique_name("scheduled-agent-inputs"),
+    )
+    at = datetime.now(UTC)
+    assert agent._scheduled_inputs(at, None) == {
+        "context": {},
+        "scheduled_at": at,
+        "scheduled_time": at,
+    }
+    with pytest.raises(DurableError, match="mapping"):
+        agent._scheduled_inputs(at, "not-a-mapping")
+    monkeypatch.setattr(
+        agent_module.inspect,
+        "signature",
+        lambda _target: (_ for _ in ()).throw(ValueError("no signature")),
+    )
+    assert agent._scheduled_inputs(at, {"question": "?"}) == {"question": "?"}
 
 
 def test_schedule_repr_and_backfill(monkeypatch):
