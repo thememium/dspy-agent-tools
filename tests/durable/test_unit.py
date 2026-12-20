@@ -1708,6 +1708,35 @@ async def test_run_async_events(direct_answers_lm, launched_runtime):
     assert list(run)
 
 
+def test_dbos_passthrough_alert_handler_before_launch(monkeypatch):
+    calls: list[Any] = []
+
+    class FakeDBOS:
+        @classmethod
+        def alert_handler(cls, func: Any) -> Any:
+            calls.append(("register", func))
+            return func
+
+    monkeypatch.setattr(
+        runtime_module.runtime(),
+        "ensure_instance",
+        lambda: calls.append("instance"),
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "load_dbos",
+        lambda: SimpleNamespace(DBOS=FakeDBOS),
+    )
+    agent_module._PASSTHROUGH_CACHE.pop("alert_handler", None)
+
+    def handler(rule_type: str, message: str, metadata: dict[str, str]) -> None:
+        return None
+
+    assert Durable.alert_handler(handler) is handler
+    agent_module._PASSTHROUGH_CACHE.pop("alert_handler", None)
+    assert calls == ["instance", ("register", handler)]
+
+
 def test_dbos_passthrough_missing_optional_dependency(monkeypatch):
     def missing() -> Any:
         raise ImportError("no dbos")
@@ -1738,6 +1767,57 @@ def test_dbos_passthrough_metaclass(monkeypatch):
     agent_module._PASSTHROUGH_CACHE.pop("list_queues", None)
     assert callable(_dbos_api("list_queues"))
     agent_module._PASSTHROUGH_CACHE.pop("list_queues", None)
+
+
+def test_durable_workflow_input_helpers(monkeypatch):
+    def sample(a: int, b: int = 2, **extra: Any) -> Any:
+        return a, b, extra
+
+    assert agent_module._durable_workflow_inputs(sample, (1,), {"c": 3}) == {
+        "a": 1,
+        "c": 3,
+    }
+
+    def variadic(*args: Any) -> Any:
+        return args
+
+    with pytest.raises(TypeError, match="variadic positional"):
+        agent_module._durable_workflow_inputs(variadic, (1,), {})
+
+    monkeypatch.setattr(
+        agent_module.inspect,
+        "signature",
+        lambda _func: (_ for _ in ()).throw(ValueError("no signature")),
+    )
+    with pytest.raises(TypeError, match="keyword arguments only"):
+        agent_module._durable_workflow_inputs(sample, (1,), {})
+
+
+def test_durable_target_lookup_and_worker_unwrap():
+    func = Durable(lambda value: value, name=unique_name("lookup-fn"))
+    worker_func = Worker(func)
+    assert agent_module._durable_workflow_target(worker_func) is func._run_workflow
+    assert (
+        agent_module._durable_target_by_workflow_name(func._run_workflow_name) is func
+    )
+
+    agent = Durable(_module(), name=unique_name("lookup-agent"))
+    assert agent_module._durable_workflow_target(agent) is agent._run_workflow
+    assert (
+        agent_module._durable_target_by_workflow_name(agent._run_workflow_name) is agent
+    )
+    assert agent_module._durable_target_by_workflow_name(unique_name("missing")) is None
+
+
+def test_runtime_ensure_instance_paths(monkeypatch):
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: object())
+    runtime_module._Runtime().ensure_instance()
+
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    unmanaged = runtime_module._Runtime()
+    unmanaged.configure(manage_runtime=False)
+    with pytest.raises(DurableError, match="existing DBOS"):
+        unmanaged.ensure_instance()
 
 
 def test_destroy_resets_runtime(monkeypatch):
