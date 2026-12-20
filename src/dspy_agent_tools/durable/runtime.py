@@ -255,31 +255,45 @@ class _Runtime:
             return
         self._register_pending_queues(load_dbos().DBOS)
 
+    def ensure_instance(self) -> None:
+        """Construct DBOS from the Durable config without launching it."""
+        load_dbos()
+        with self.lock:
+            if _live_instance() is not None:
+                return
+            if not self.config.manage_runtime:
+                raise DurableError(
+                    "Durable.configure(manage_runtime=False) requires an "
+                    "existing DBOS instance; construct it first, or leave "
+                    "manage_runtime=True."
+                )
+            from dbos import DBOS, DBOSConfig
+
+            config: DBOSConfig = {"name": self.config.name}
+            if self.config.database_url:
+                config["system_database_url"] = self.config.database_url
+            if self.config.application_version:
+                config["application_version"] = self.config.application_version
+            if self.config.executor_id:
+                config["executor_id"] = self.config.executor_id
+            if self.config.log_level:
+                config["log_level"] = self.config.log_level
+                config["console_log_level"] = self.config.log_level
+            elif not self.config.verbose:
+                config["log_level"] = "WARNING"
+                config["console_log_level"] = "WARNING"
+            config["serializer"] = self.serializer
+            self._apply_verbosity(self.config.verbose)
+            DBOS(config=config)
+
     def _launch(self) -> None:
         live = _live_instance()
         if live is not None:
             self._adopt(live)
             return
+        self.ensure_instance()
+        from dbos import DBOS
 
-        from dbos import DBOS, DBOSConfig
-
-        config: DBOSConfig = {"name": self.config.name}
-        if self.config.database_url:
-            config["system_database_url"] = self.config.database_url
-        if self.config.application_version:
-            config["application_version"] = self.config.application_version
-        if self.config.executor_id:
-            config["executor_id"] = self.config.executor_id
-        if self.config.log_level:
-            config["log_level"] = self.config.log_level
-            config["console_log_level"] = self.config.log_level
-        elif not self.config.verbose:
-            config["log_level"] = "WARNING"
-            config["console_log_level"] = "WARNING"
-        config["serializer"] = self.serializer
-        self._apply_verbosity(self.config.verbose)
-
-        DBOS(config=config)
         DBOS.launch()
         self.launched = True
         self._register_pending_queues(DBOS)
