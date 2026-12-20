@@ -1,4 +1,4 @@
-# Durable execution
+# Durable execution (DBOS 3.6–3.8)
 
 `Durable` turns an existing DSPy agent into a DBOS workflow. Predictor calls
 and tool calls become checkpointed steps; a crashed process resumes from the
@@ -21,6 +21,8 @@ Durable.configure(
     name="my-agents",
     database_url=os.environ["DATABASE_URL"],
 )
+
+Durable.dbos_version()  # e.g. "3.8.0"; None when DBOS is not installed
 ```
 
 Logging is quiet by default: DBOS INFO output and DSPy's direct-`forward`

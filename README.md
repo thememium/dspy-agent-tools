@@ -53,7 +53,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
 - **Toolbox** — mix MCP servers, tools, and functions; optional progressive discovery.
 - **Sandbox** (optional) — run a tool catalog inside a microsandbox microVM, with bind mounts and a workspace. See [docs/sandbox.md](docs/sandbox.md).
-- **Durable** (optional) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
+- **Durable** (optional, DBOS 3.6–3.8) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
 
 Tools are just Python functions, exactly as
 [DSPy's docs describe](https://dspy.ai/current/getting-started/react-and-tools/#tools-are-just-python-functions):
