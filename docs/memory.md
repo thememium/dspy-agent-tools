@@ -398,6 +398,20 @@ agent = dspy.ReAct("question -> answer", tools=memory)
 
 result = agent(question="How should I design my memory system?")
 
+# Inputs are recovered from DSPy's call trace when available.
+memory.remember_run(agent, result)
+```
+
+DSPy records each predictor call in `dspy.settings.trace` as
+`(predictor, inputs, prediction)`. When inputs are omitted, `remember_run`
+scans the trace newest-first for an entry whose output values match `result`
+and whose inputs cover the program signature, then uses those matching values.
+Explicit arguments always take precedence over trace-inferred values, and
+missing fields still raise `ValueError` when the trace is unavailable or stale.
+For deterministic use or when traces are disabled, pass inputs explicitly as
+keyword arguments or an `inputs` mapping:
+
+```python
 memory.remember_run(
     agent,
     result,
@@ -405,9 +419,9 @@ memory.remember_run(
 )
 ```
 
-Inputs are passed as keyword arguments or as an `inputs` mapping. The signature
-comes from `program.signature` for a DSPy module or predictor; for a composite
-module without a single `.signature`, pass a signature class directly:
+The signature comes from `program.signature` for a DSPy module or predictor;
+for a composite module without a single `.signature`, pass a signature class
+directly:
 
 ```python
 memory.remember_run(
@@ -430,9 +444,10 @@ inferred messages look like:
 ]
 ```
 
-DSPy predictions do not retain call inputs, so input values must be supplied.
-`remember_run` returns the same rendered records as `memory_extract` and raises
-`PermissionError` on a read-only store.
+DSPy predictions do not retain call inputs themselves; `remember_run` recovers
+them from the matching `dspy.settings.trace` entry when possible, or accepts
+them explicitly. It returns the same rendered records as `memory_extract` and
+raises `PermissionError` on a read-only store.
 
 For arbitrary custom message payloads, use the bound SDK directly:
 

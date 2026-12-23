@@ -476,10 +476,15 @@ agent = dspy.RLM("task -> report", tools=[*user_memory, *project_memory])
 ```
 
 For application-directed extraction after a run, `remember_run` infers the
-user/assistant turns from the program's signature and the result:
+user/assistant turns from the program's signature and the result. Inputs are
+recovered from `dspy.settings.trace` when available, or can be passed
+explicitly:
 
 ```python
 result = agent(question="How should I design my memory system?")
+memory.remember_run(agent, result)
+
+# Deterministic alternative:
 memory.remember_run(
     agent,
     result,
