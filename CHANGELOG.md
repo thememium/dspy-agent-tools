@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.30 (2026-12-23)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.29...v0.1.30)
+
+### 🚀 Enhancements
+
+- **memory**: allow model strings for extraction_lm and embedding_lm ([5056eb3](https://github.com/thememium/dspy-agent-tools/commit/5056eb3f9a47ff17e24960415be6bee2d2fddff3))
+
+### 📖 Documentation
+
+- allow string model names for embedding and extraction ([705f5d4](https://github.com/thememium/dspy-agent-tools/commit/705f5d43d2df50d7de941e7e64929acaec6044cf))
+- clarify embedding model requirement for MemoryStore ([a9f0a82](https://github.com/thememium/dspy-agent-tools/commit/a9f0a82822f1ac0e093c9dc2d8d064928e109d41))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.29 (2026-12-23)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.28...v0.1.29)
