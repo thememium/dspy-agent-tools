@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.1.31 (2026-12-23)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.30...v0.1.31)
+
+### 🚀 Enhancements
+
+- **memory**: allow global scope in MemoryStore ([8a3bb24](https://github.com/thememium/dspy-agent-tools/commit/8a3bb24185ff6dd378122fcf86992b4e4b643694))
+
+### 📖 Documentation
+
+- **memory-store**: make user_id optional ([59c1820](https://github.com/thememium/dspy-agent-tools/commit/59c1820046ac5f88c3e5642820db93f7d4d0226c))
+
+### ✅ Tests
+
+- **memory**: add tests for global store isolation and default user_id ([3d467c6](https://github.com/thememium/dspy-agent-tools/commit/3d467c61c40fc45c6d6ffca4b947091866adacf1))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.30 (2026-12-23)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.29...v0.1.30)
