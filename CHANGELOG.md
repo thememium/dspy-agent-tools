@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.29 (2026-12-23)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.28...v0.1.29)
+
+### 🚀 Enhancements
+
+- **memory**: add persistent memory tools and API (#27) ([627c804](https://github.com/thememium/dspy-agent-tools/commit/627c80491e8622d73dae181be1cf5bde2a6520f0))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.28 (2026-12-20)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.27...v0.1.28)
