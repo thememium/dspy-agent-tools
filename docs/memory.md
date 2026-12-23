@@ -24,7 +24,12 @@ constructing it raises `ImportError` with the install hint.
 import dspy
 from dspy_agent_tools import MemoryStore
 
-memory = MemoryStore(user_id="edward")
+memory = MemoryStore(
+    user_id="edward",
+    # Embeddings are required for every search and save; pass the model
+    # explicitly instead of relying on the SDK's OpenRouter default.
+    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+)
 
 agent = dspy.ReAct("question -> answer", tools=memory)
 ```
@@ -34,7 +39,11 @@ For `dspy.RLM`, use code mode to get JSON-serializable records:
 ```python
 worker = dspy.RLM(
     "task -> report",
-    tools=MemoryStore(user_id="edward", mode="code"),
+    tools=MemoryStore(
+        user_id="edward",
+        embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+        mode="code",
+    ),
 )
 ```
 
@@ -46,6 +55,7 @@ from dspy_agent_tools import CLI, MemoryStore, Skills, bash_exec, web_search
 
 memory = MemoryStore(
     user_id="edward",
+    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
     scope={"agent": "coding-agent", "project": "dspy-agent-tools"},
     mode="code",
 )
@@ -190,7 +200,7 @@ not through a global `memory.configure()` call. Each role has its own parameter:
 | Constructor argument | Used for | Default |
 | --- | --- | --- |
 | `extraction_lm` | `memory_extract` and optional LLM reconciliation in `memory_save` | Active `dspy.settings.lm` at `MemoryStore(...)` construction |
-| `embedding_lm` | Embedding every memory and every search query | `dspy.LM("openrouter/openai/text-embedding-3-small")` from the SDK |
+| `embedding_lm` | Embedding every memory and every search query; required for all reads and writes | `dspy.LM("openrouter/openai/text-embedding-3-small")` from the SDK |
 | `embedding_dim` | Vector column dimension; must match `embedding_lm` | Inferred from an existing table or an embedding probe |
 | `reranker_lm` | Cross-encoder reranking for search | `None` (disabled) |
 
@@ -232,9 +242,11 @@ not use an LM by default: it deduplicates with semantic thresholds, and the
 agent extracts facts itself. Opt into `allow_extract=True` when the agent
 should have the LLM-backed `memory_extract` tool.
 
+`embedding_lm` is the one model every store needs: saving, duplicate
+detection, and searching all embed content, so pass one explicitly in the demo.
 The default `embedding_lm` is hosted by OpenRouter, so set
-`OPENROUTER_API_KEY` (or pass an explicit `embedding_lm` for your provider)
-before constructing a new store or running search/save calls.
+`OPENROUTER_API_KEY` if you rely on it, or pass an explicit `embedding_lm` for
+your provider before constructing a new store or running search/save calls.
 
 The embedding model defines the table schema. Opening an existing table with a
 different `embedding_dim` raises `ValueError`; the adapter never drops and

@@ -440,10 +440,8 @@ from dspy_agent_tools import MemoryStore
 
 memory = MemoryStore(
     user_id="edward",
-    # Models are set per instance on the constructor.
-    extraction_lm=dspy.LM("openrouter/openai/gpt-4o-mini"),
+    # Embeddings are required for search and save.
     embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
-    reranker_lm="cohere/rerank-4-fast",  # optional
 )
 
 agent = dspy.ReAct("question -> answer", tools=memory)
