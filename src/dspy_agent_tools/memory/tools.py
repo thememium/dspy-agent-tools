@@ -105,8 +105,7 @@ def _signature_fields(program: Any) -> tuple[list[str], list[str]]:
     return list(input_fields), list(output_fields)
 
 
-def _input_values(
-    input_names: Sequence[str],
+def _merge_inputs(
     inputs: Mapping[str, Any] | None,
     input_values: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -115,12 +114,41 @@ def _input_values(
     values = dict(input_values)
     if inputs:
         values.update(inputs)
-    missing = [name for name in input_names if name not in values]
-    if missing:
-        raise ValueError(
-            "Missing input values for signature fields: " + ", ".join(missing)
-        )
     return values
+
+
+def _infer_inputs_from_trace(
+    input_names: Sequence[str],
+    output_names: Sequence[str],
+    result_values: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Best-effort input recovery from the latest matching ``dspy.settings.trace``."""
+    import dspy
+
+    trace = getattr(dspy.settings, "trace", None)
+    if not isinstance(trace, Sequence) or isinstance(trace, (str, bytes)):
+        return {}
+    for entry in reversed(trace):
+        if not isinstance(entry, tuple) or len(entry) != 3:
+            continue
+        _, inputs, prediction = entry
+        if not isinstance(inputs, Mapping):
+            continue
+        try:
+            predicted = _result_values(prediction, output_names)
+        except ValueError:
+            continue
+        if any(
+            name in result_values
+            and name in predicted
+            and predicted[name] != result_values[name]
+            for name in output_names
+        ):
+            continue
+        matched = {name: inputs[name] for name in input_names if name in inputs}
+        if matched:
+            return matched
+    return {}
 
 
 def _result_values(result: Any, output_names: Sequence[str]) -> dict[str, Any]:
@@ -553,8 +581,24 @@ class MemoryStore(list):
         self._ensure_writable()
         self._metadata(metadata)
         input_names, output_names = _signature_fields(program)
-        values = _input_values(input_names, inputs, input_values)
         output_values = _result_values(result, output_names)
+        provided = _merge_inputs(inputs, input_values)
+        missing = [name for name in input_names if name not in provided]
+        if missing:
+            inferred = _infer_inputs_from_trace(
+                input_names,
+                output_names,
+                output_values,
+            )
+            for name in missing:
+                if name in inferred:
+                    provided[name] = inferred[name]
+        still_missing = [name for name in input_names if name not in provided]
+        if still_missing:
+            raise ValueError(
+                "Missing input values for signature fields: " + ", ".join(still_missing)
+            )
+        values = provided
         contents: list[dict[str, str]] = []
         if input_names:
             contents.append(
