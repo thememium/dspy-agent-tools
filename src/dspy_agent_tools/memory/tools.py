@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from dspy import Tool
 
 _MODES = ("search", "code")
+_GLOBAL_USER_ID = "__global__"
 _QUERY_TYPES = ("vector", "hybrid")
 
 _LOAD_TOOL_MESSAGE = (
@@ -219,7 +220,8 @@ class MemoryStore(list):
     :attr:`store` for application-directed extraction outside agent calls.
 
     Args:
-        user_id: Owner of every read and write. Required.
+        user_id: Owner of every read and write. When ``None``, the store uses
+            one shared global scope; pass an ID to isolate per-user memories.
         uri: LanceDB directory or URI. Defaults to ``".lancedb"``.
         table_name: LanceDB table name. Defaults to ``"memories"``.
         extraction_lm: Model string or DSPy LM used by extraction and
@@ -264,7 +266,7 @@ class MemoryStore(list):
     def __init__(
         self,
         *,
-        user_id: str,
+        user_id: str | None = None,
         uri: str = ".lancedb",
         table_name: str = "memories",
         extraction_lm: Any = None,
@@ -289,8 +291,12 @@ class MemoryStore(list):
         allow_extract: bool = False,
         allow_delete: bool = False,
     ) -> None:
-        if not isinstance(user_id, str) or not user_id.strip():
-            raise ValueError("MemoryStore() requires a non-empty user_id")
+        if user_id is None:
+            owner_id = _GLOBAL_USER_ID
+        elif not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string or None")
+        else:
+            owner_id = user_id
         if mode not in _MODES:
             raise ValueError(f"Unknown mode {mode!r}: expected 'search' or 'code'")
         if query_type not in _QUERY_TYPES:
@@ -341,13 +347,14 @@ class MemoryStore(list):
         self._backend = backend
         self.reranker = reranker
         self.store = backend.with_scope(
-            user_id=user_id,
+            user_id=owner_id,
             session_id=session_id or "",
             conversation_id=conversation_id or "",
             scope=resolved_scope,
         )
 
         self.user_id = user_id
+        self._owner_id = owner_id
         self.session_id = session_id or ""
         self.conversation_id = conversation_id or ""
         self.scope = resolved_scope
@@ -384,7 +391,7 @@ class MemoryStore(list):
     def _owns(self, memory: Any) -> bool:
         return memory_owns(
             memory,
-            user_id=self.user_id,
+            user_id=self._owner_id,
             session_id=self.session_id,
             conversation_id=self.conversation_id,
             scope=self.scope,
