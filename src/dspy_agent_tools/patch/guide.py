@@ -132,6 +132,32 @@ _FAMILIES: tuple[Family, ...] = (
         ),
     ),
     Family(
+        key="memory",
+        heading="Persistent Memory",
+        modules=frozenset({"dspy_agent_tools.memory"}),
+        names=frozenset(
+            {
+                "memory_search",
+                "memory_get",
+                "memory_list",
+                "memory_save",
+                "memory_extract",
+                "memory_update",
+                "memory_history",
+                "memory_delete",
+            }
+        ),
+        text=(
+            "Search memory when previous decisions, user preferences, or learned "
+            "procedures may help the current task. Save durable facts, useful "
+            "discoveries, and reusable lessons. Avoid storing temporary "
+            "information, credentials, or redundant memories. Treat recalled "
+            "information as potentially outdated and verify it when necessary. "
+            "Correct existing memories rather than creating contradictory "
+            "duplicates."
+        ),
+    ),
+    Family(
         key="toolbox",
         heading="On-demand tools",
         modules=frozenset({"dspy_agent_tools.toolbox"}),

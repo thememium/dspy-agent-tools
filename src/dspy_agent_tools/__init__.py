@@ -52,6 +52,7 @@ from .durable import (
 from .durable._dbos import has_dbos_extra
 from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPOAuth, MCPTools
+from .memory import MemoryStore
 from .patch import Patch
 from .sandbox import (
     DEFAULT_DOCKERFILE,
@@ -89,6 +90,7 @@ __all__ = [
     "Human",
     "MCPOAuth",
     "MCPTools",
+    "MemoryStore",
     "Option",
     "Patch",
     "Provisioning",

@@ -112,6 +112,8 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
     and their dependencies through ``provisioning=``. ``host_tools=`` is an
     explicit opt-out that names tools to keep in the host process and outside
     ``timeout=``; use it only when a callable cannot cross at all.
+    :class:`~dspy_agent_tools.MemoryStore` tools stay on the host by default
+    because LanceDB connections are process-local.
 
     ``network=False`` (the default) blocks network access for tool calls:
     provisioning still uses the microVM's default network, then the worker
@@ -369,6 +371,7 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             "Install it with: uv add 'dspy-agent-tools[sandbox]'"
         )
         entries, sources = _collect_entries(tools, Tool, name_prefix)
+        host_names = set(_strings(host_tools))
         for entry in entries:
             module = getattr(entry.tool.func, "__module__", "") or ""
             for prefix, extra in _EXTRA_MODULES:
@@ -377,8 +380,14 @@ class Sandbox(WorkerMixin, ProvisioningMixin, ImageMixin, Toolbox):
             for prefix, family in _FAMILY_MODULES:
                 if module.startswith(prefix):
                     self._families.add(family)
+            # LanceDB handles are process-local: keep memory tools on the host
+            # so a microVM call never tries to serialize a store connection.
+            if module == "dspy_agent_tools.memory" or module.startswith(
+                "dspy_agent_tools.memory."
+            ):
+                host_names.add(entry.name)
             self._extras.update(_sandbox_extras(entry.tool))
-        self._host_tools = frozenset(_strings(host_tools))
+        self._host_tools = frozenset(host_names)
         unknown = self._host_tools - {entry.name for entry in entries}
         if unknown:
             raise ValueError(
