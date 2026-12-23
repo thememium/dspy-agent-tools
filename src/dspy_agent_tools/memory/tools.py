@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -77,6 +78,78 @@ _DELETE_DESC = (
     "Deactivate one memory by ID so it is no longer returned by search or "
     "list. History is preserved."
 )
+
+
+def _format_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if value is None or isinstance(value, (bool, int, float)):
+        return str(value)
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _signature_fields(program: Any) -> tuple[list[str], list[str]]:
+    signature = getattr(program, "signature", None)
+    if signature is None:
+        signature = program
+    input_fields = getattr(signature, "input_fields", None)
+    output_fields = getattr(signature, "output_fields", None)
+    if not isinstance(input_fields, Mapping) or not isinstance(output_fields, Mapping):
+        raise TypeError(
+            "remember_run() needs a DSPy program or signature exposing "
+            "input_fields and output_fields"
+        )
+    return list(input_fields), list(output_fields)
+
+
+def _input_values(
+    input_names: Sequence[str],
+    inputs: Mapping[str, Any] | None,
+    input_values: Mapping[str, Any],
+) -> dict[str, Any]:
+    if inputs is not None and not isinstance(inputs, Mapping):
+        raise TypeError("inputs must be a mapping or None")
+    values = dict(input_values)
+    if inputs:
+        values.update(inputs)
+    missing = [name for name in input_names if name not in values]
+    if missing:
+        raise ValueError(
+            "Missing input values for signature fields: " + ", ".join(missing)
+        )
+    return values
+
+
+def _result_values(result: Any, output_names: Sequence[str]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    if isinstance(result, Mapping):
+        values.update(result)
+    elif result is not None:
+        for method_name in ("toDict", "model_dump"):
+            method = getattr(result, method_name, None)
+            if callable(method):
+                dumped = method()
+                if isinstance(dumped, Mapping):
+                    values.update(dumped)
+                break
+        for name in output_names:
+            if name not in values and hasattr(result, name):
+                values[name] = getattr(result, name)
+        if len(output_names) == 1 and not any(name in values for name in output_names):
+            values[output_names[0]] = result
+    missing = [name for name in output_names if name not in values]
+    if missing:
+        raise ValueError(
+            "Result is missing signature output fields: " + ", ".join(missing)
+        )
+    return values
+
+
+def _field_text(names: Sequence[str], values: Mapping[str, Any]) -> str:
+    return "\n".join(f"{name}: {_format_value(values[name])}" for name in names)
 
 
 def _tool_names(name_prefix: Any) -> dict[str, str]:
@@ -201,6 +274,7 @@ class MemoryStore(list):
         names = _tool_names(name_prefix)
         tool_cls = load_tool(_LOAD_TOOL_MESSAGE)
         resolved_scope = normalize_scope(scope)
+        extraction_lm_explicit = extraction_lm is not None
         if extraction_lm is None:
             import dspy
 
@@ -231,6 +305,7 @@ class MemoryStore(list):
         self.uri = uri
         self.table_name = table_name
         self.extraction_lm = extraction_lm
+        self._extraction_lm_explicit = extraction_lm_explicit
         self.mode = mode
         self.name_prefix = name_prefix
         self.limit = limit
@@ -270,6 +345,17 @@ class MemoryStore(list):
         if memory is None or not self._owns(memory):
             return None
         return memory
+
+    def _refresh_extraction_lm(self) -> None:
+        """Resolve a late ``dspy.configure(lm=...)`` when none was passed."""
+        if self._extraction_lm_explicit:
+            return
+        import dspy
+
+        current = getattr(dspy.settings, "lm", None)
+        if current is not None and current is not self.extraction_lm:
+            self.extraction_lm = current
+            self._backend._extraction_lm = current
 
     @staticmethod
     def _memory_id(memory_id: str) -> str:
@@ -392,6 +478,7 @@ class MemoryStore(list):
         self._ensure_writable()
         self._nonempty(content, "content")
         self._metadata(metadata)
+        self._refresh_extraction_lm()
         record = self.store.upsert_memory(
             content=content,
             memory_type=memory_type,
@@ -402,18 +489,16 @@ class MemoryStore(list):
         )
         return self._render_record(record)
 
-    def extract(
+    def _extract_contents(
         self,
-        text: str,
-        memory_type: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        contents: list[dict[str, str]],
+        *,
+        memory_type: str | None,
+        metadata: dict[str, Any] | None,
     ) -> list[dict[str, Any]] | str:
-        """Extract and reconcile multiple memories from text."""
-        self._ensure_writable()
-        self._nonempty(text, "text")
-        self._metadata(metadata)
+        self._refresh_extraction_lm()
         records = self.store.upsert_memories(
-            contents=[{"role": "user", "content": text}],
+            contents=contents,
             extract=True,
             memory_type=memory_type,
             metadata=metadata,
@@ -425,6 +510,69 @@ class MemoryStore(list):
             records,
             heading="Extracted",
             empty="No memories extracted.",
+        )
+
+    def extract(
+        self,
+        text: str,
+        memory_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]] | str:
+        """Extract and reconcile multiple memories from text."""
+        self._ensure_writable()
+        self._nonempty(text, "text")
+        self._metadata(metadata)
+        return self._extract_contents(
+            [{"role": "user", "content": text}],
+            memory_type=memory_type,
+            metadata=metadata,
+        )
+
+    def remember_run(
+        self,
+        program: Any,
+        result: Any,
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        memory_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        **input_values: Any,
+    ) -> list[dict[str, Any]] | str:
+        """Extract memories from one DSPy program result and its inputs.
+
+        ``program`` is a DSPy module or predictor with a ``signature`` (or a
+        signature class itself). Input values are supplied as a mapping or as
+        keyword arguments matching the signature's input fields. ``result`` may
+        be a ``dspy.Prediction``, a mapping, an object exposing the output
+        fields, or a scalar for a single-output signature.
+
+        The wrapper formats signature input fields as the user turn and output
+        fields as the assistant turn, then runs the same ``extract=True``
+        reconciliation path as :meth:`extract`.
+        """
+        self._ensure_writable()
+        self._metadata(metadata)
+        input_names, output_names = _signature_fields(program)
+        values = _input_values(input_names, inputs, input_values)
+        output_values = _result_values(result, output_names)
+        contents: list[dict[str, str]] = []
+        if input_names:
+            contents.append(
+                {"role": "user", "content": _field_text(input_names, values)}
+            )
+        if output_names:
+            contents.append(
+                {
+                    "role": "assistant",
+                    "content": _field_text(output_names, output_values),
+                }
+            )
+        if not contents:
+            raise ValueError("remember_run() needs a signature with at least one field")
+        return self._extract_contents(
+            contents,
+            memory_type=memory_type,
+            metadata=metadata,
         )
 
     def update(self, memory_id: str, content: str) -> dict[str, Any] | str:

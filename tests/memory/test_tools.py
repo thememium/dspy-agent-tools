@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from dspy_agent_tools import MemoryStore
 from dspy_agent_tools.memory import MemoryStore as ExportedMemoryStore
+from dspy_agent_tools.memory.tools import _format_value
 
 from .helpers import FakeRecord, build_memory, by_name
 
@@ -186,6 +188,34 @@ class TestConstruction:
 
         assert captured["extraction_lm"] is lm
         assert store.extraction_lm is lm
+
+    def test_default_extraction_lm_resolves_a_late_dspy_configure(self, monkeypatch):
+        import dspy
+
+        with dspy.context(lm=None):
+            store, backend, _ = build_memory(monkeypatch, mode="code")
+        assert store.extraction_lm is None
+
+        lm = object()
+        with dspy.context(lm=lm):
+            store.extract("remember this")
+
+        assert store.extraction_lm is lm
+        assert cast(Any, backend)._extraction_lm is lm
+
+    def test_explicit_extraction_lm_is_not_overridden(self, monkeypatch):
+        import dspy
+
+        explicit = object()
+        store, backend, _ = build_memory(
+            monkeypatch, mode="code", extraction_lm=explicit
+        )
+
+        with dspy.context(lm=object()):
+            store.save("remember this")
+
+        assert store.extraction_lm is explicit
+        assert not hasattr(backend, "_extraction_lm")
 
     def test_scope_model_is_normalized(self, monkeypatch):
         class ScopeModel:
@@ -569,6 +599,217 @@ class TestSaveAndExtract:
             store.update("id", "x")
         with pytest.raises(PermissionError, match="read-only"):
             store.delete("id")
+
+
+class _FakeSignature:
+    def __init__(
+        self,
+        input_fields: dict[str, Any] | None = None,
+        output_fields: dict[str, Any] | None = None,
+    ) -> None:
+        self.input_fields = (
+            input_fields if input_fields is not None else {"question": None}
+        )
+        self.output_fields = (
+            output_fields if output_fields is not None else {"answer": None}
+        )
+
+
+class _FakeProgram:
+    def __init__(self, signature: _FakeSignature) -> None:
+        self.signature = signature
+
+
+class TestRememberRun:
+    def test_formats_signature_fields_as_user_and_assistant_turns(self, monkeypatch):
+        store, backend, _ = build_memory(
+            monkeypatch,
+            mode="code",
+            use_reconciler=False,
+        )
+        program = _FakeProgram(
+            _FakeSignature(
+                {"question": None, "context": None},
+                {"answer": None, "reason": None},
+            )
+        )
+        result = {
+            "answer": "Use uv.",
+            "reason": {"files": ["pyproject.toml"], "ok": True},
+        }
+
+        records = cast(
+            Any,
+            store.remember_run(
+                program,
+                result,
+                question="Which package manager?",
+                context=None,
+                memory_type="lesson",
+                metadata={"source": "run"},
+            ),
+        )
+
+        assert records == []
+        assert backend.bound is not None
+        assert backend.bound.calls[0] == (
+            "upsert_memories",
+            {
+                "contents": [
+                    {
+                        "role": "user",
+                        "content": "question: Which package manager?\ncontext: None",
+                    },
+                    {
+                        "role": "assistant",
+                        "content": 'answer: Use uv.\nreason: {"files": ["pyproject.toml"], "ok": true}',
+                    },
+                ],
+                "extract": True,
+                "memory_type": "lesson",
+                "metadata": {"source": "run"},
+                "similarity_threshold": 0.85,
+                "skip_threshold": 0.85,
+                "use_reconciler": False,
+            },
+        )
+
+    def test_accepts_inputs_mapping_and_signature_directly(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+        signature = _FakeSignature()
+
+        assert (
+            cast(
+                Any,
+                store.remember_run(signature, {"answer": "yes"}, {"question": "ok"}),
+            )
+            == []
+        )
+        assert backend.bound is not None
+        assert backend.bound.calls[0][1]["contents"] == [
+            {"role": "user", "content": "question: ok"},
+            {"role": "assistant", "content": "answer: yes"},
+        ]
+
+    def test_result_shapes(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+        signature = _FakeSignature()
+
+        store.remember_run(
+            signature,
+            SimpleNamespace(answer="attrs"),
+            question="q",
+        )
+        store.remember_run(
+            signature,
+            SimpleNamespace(toDict=lambda: {"answer": "toDict"}),
+            question="q",
+        )
+        store.remember_run(
+            signature,
+            SimpleNamespace(model_dump=lambda: {"answer": "model_dump"}),
+            question="q",
+        )
+        store.remember_run(signature, "scalar", question="q")
+
+        assert backend.bound is not None
+        contents = [call[1]["contents"][1]["content"] for call in backend.bound.calls]
+        assert contents == [
+            "answer: attrs",
+            "answer: toDict",
+            "answer: model_dump",
+            "answer: scalar",
+        ]
+
+    def test_empty_and_partial_signature_fields(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+
+        store.remember_run(
+            _FakeSignature({}, {"answer": None}),
+            {"answer": "only output"},
+        )
+        store.remember_run(
+            _FakeSignature({"question": None}, {}),
+            {},
+            question="only input",
+        )
+        with pytest.raises(ValueError, match="at least one field"):
+            store.remember_run(_FakeSignature({}, {}), {})
+
+        assert backend.bound is not None
+        assert backend.bound.calls[0][1]["contents"] == [
+            {"role": "assistant", "content": "answer: only output"}
+        ]
+        assert backend.bound.calls[1][1]["contents"] == [
+            {"role": "user", "content": "question: only input"}
+        ]
+
+    def test_search_mode_rendering(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="search")
+        backend.extract_results = [FakeRecord(id="r1", content="lesson")]
+
+        result = store.remember_run(_FakeSignature(), {"answer": "yes"}, question="ok")
+
+        assert isinstance(result, str)
+        assert "Extracted 1 memory" in result
+        assert "ID: r1" in result
+
+    def test_validation_and_read_only(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+        readonly, _, _ = build_memory(monkeypatch, read_only=True)
+
+        with pytest.raises(TypeError, match="DSPy program or signature"):
+            store.remember_run(object(), {"answer": "x"}, question="q")
+        with pytest.raises(TypeError, match="inputs must be a mapping"):
+            store.remember_run(
+                _FakeSignature(),
+                {"answer": "x"},
+                cast(Any, "bad"),
+            )
+        with pytest.raises(ValueError, match="Missing input values"):
+            store.remember_run(_FakeSignature(), {"answer": "x"})
+        with pytest.raises(ValueError, match="missing signature output fields"):
+            store.remember_run(_FakeSignature(), {"wrong": "x"}, question="q")
+        with pytest.raises(ValueError, match="missing signature output fields"):
+            store.remember_run(_FakeSignature(), None, question="q")
+        with pytest.raises(TypeError, match="metadata"):
+            store.remember_run(
+                _FakeSignature(),
+                {"answer": "x"},
+                question="q",
+                metadata=cast(Any, "bad"),
+            )
+        with pytest.raises(PermissionError, match="read-only"):
+            readonly.remember_run(_FakeSignature(), {"answer": "x"}, question="q")
+        assert backend.bound is not None
+        assert backend.bound.calls == []
+
+    def test_inputs_mapping_overrides_keyword_values(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+
+        store.remember_run(
+            _FakeSignature({"a": None, "b": None}, {"out": None}),
+            {"out": "x"},
+            {"a": "mapped"},
+            a="kw",
+            b="kw-b",
+        )
+
+        assert backend.bound is not None
+        assert backend.bound.calls[0][1]["contents"][0]["content"] == (
+            "a: mapped\nb: kw-b"
+        )
+
+
+def test_format_value_handles_scalars_containers_and_cycles():
+    assert _format_value("text") == "text"
+    assert _format_value(None) == "None"
+    assert _format_value(True) == "True"
+    assert _format_value(3) == "3"
+    assert _format_value({"b": 2, "a": 1}) == '{"a": 1, "b": 2}'
+    circular: list[Any] = []
+    circular.append(circular)
+    assert _format_value(circular) == str(circular)
 
 
 class TestUpdate:

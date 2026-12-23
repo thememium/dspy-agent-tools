@@ -450,10 +450,11 @@ agent = dspy.ReAct("question -> answer", tools=memory)
 worker = dspy.RLM("task -> report", tools=MemoryStore(user_id="edward", mode="code"))
 ```
 
-Models have sensible defaults: `extraction_lm` uses the active DSPy LM at
-construction (`dspy.configure(lm=...)` first if you omit it), `embedding_lm`
-uses the SDK's default embedding model, and reranking is enabled only when
-`reranker_lm` is configured.
+Models have sensible defaults: `extraction_lm` uses the active DSPy LM (at
+construction, or the active LM on the next extract/save call if configured
+later), `embedding_lm` uses the SDK's OpenRouter-hosted default embedding model
+(so set `OPENROUTER_API_KEY` or pass `embedding_lm` explicitly), and reranking
+is enabled only when `reranker_lm` is configured.
 
 Default tools are `memory_search`, `memory_get`, `memory_list`, `memory_save`,
 `memory_extract`, `memory_update`, and `memory_history`; `allow_delete=True`

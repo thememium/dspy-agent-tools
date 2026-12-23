@@ -221,6 +221,14 @@ dspy.configure(lm=dspy.LM("openrouter/openai/gpt-oss-120b"))
 memory = MemoryStore(user_id="edward")
 ```
 
+If no DSPy LM is active at construction, the default is resolved lazily on the
+next `memory_extract` or reconciliation-capable `memory_save` call, so
+configuring DSPy after constructing the store also works.
+
+The default `embedding_lm` is hosted by OpenRouter, so set
+`OPENROUTER_API_KEY` (or pass an explicit `embedding_lm` for your provider)
+before constructing a new store or running search/save calls.
+
 The embedding model defines the table schema. Opening an existing table with a
 different `embedding_dim` raises `ValueError`; the adapter never drops and
 recreates stored memories. Use the same embedding model and dimension when
