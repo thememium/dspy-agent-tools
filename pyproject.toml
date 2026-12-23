@@ -36,14 +36,19 @@ browser = ["dspy>=3.1", "pydoll-python>=3.0.0"]
 dbos = ["cloudpickle>=3.0.0", "dbos>=3.6.0,<3.9", "dspy>=3.4.1"]
 ffmpeg = ["imageio-ffmpeg>=0.8.1"]
 mcp = ["dspy>=3.4.1", "httpx2>=2.10", "mcp>=2"]
+# Persistent agent memory; dspy-lancedb-memory brings LanceDB, LiteLLM, and
+# PyArrow. The adapter imports it lazily.
+memory = ["dspy>=3.4.1", "dspy-lancedb-memory>=0.1.14"]
 # Tool calls execute in a microsandbox microVM; cloudpickle ships the call.
 sandbox = ["cloudpickle>=3.0.0", "microsandbox>=0.8.4"]
 # Every optional bridge in one install. Extras cannot reference each other,
-# so the dependencies are the union of browser, dbos, ffmpeg, mcp, and sandbox.
+# so the dependencies are the union of browser, dbos, ffmpeg, mcp, memory, and
+# sandbox.
 all = [
   "cloudpickle>=3.0.0",
   "dbos>=3.6.0,<3.9",
   "dspy>=3.4.1",
+  "dspy-lancedb-memory>=0.1.14",
   "httpx2>=2.10",
   "imageio-ffmpeg>=0.8.1",
   "mcp>=2",
@@ -55,6 +60,12 @@ all = [
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
 
+# Local development uses the sibling checkout at
+# ~/ghq/github.com/thememium/dspy-lancedb-memory. Published wheels still
+# resolve the version range from project.optional-dependencies.
+[tool.uv.sources]
+dspy-lancedb-memory = { path = "../dspy-lancedb-memory", editable = true }
+
 [dependency-groups]
 dev = [
   "bandit>=1.9.4",
@@ -62,6 +73,7 @@ dev = [
   "dbos>=3.6.0,<3.9",
   "deptry>=0.25.1",
   "dspy>=3.4.1",
+  "dspy-lancedb-memory>=0.1.14",
   "httpx2>=2.10",
   "isort>=9.0.2",
   "mcp>=2",
