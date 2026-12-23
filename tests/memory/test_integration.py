@@ -138,6 +138,25 @@ def test_scope_and_user_isolation_with_real_store(tmp_path, monkeypatch):
     assert cast(Any, other_user.list_memories()) == []
 
 
+def test_global_store_omits_user_id_and_is_isolated_from_user_stores(
+    tmp_path, monkeypatch
+):
+    global_a = _make(tmp_path, monkeypatch, user_id=None, mode="code")
+    saved = cast(Any, global_a.save("alpha project uses uv"))
+    memory_id = saved["id"]
+
+    global_b = _make(tmp_path, monkeypatch, user_id=None, mode="code")
+    scoped = _make(tmp_path, monkeypatch, user_id="edward", mode="code")
+
+    assert global_b.user_id is None
+    assert cast(Any, global_b.get(memory_id))["content"] == "alpha project uses uv"
+    assert [row["id"] for row in cast(Any, global_b.search("alpha"))] == [memory_id]
+    assert [row["id"] for row in cast(Any, global_b.list_memories())] == [memory_id]
+    assert cast(Any, scoped.get(memory_id)) is None
+    assert cast(Any, scoped.search("alpha")) == []
+    assert cast(Any, scoped.list_memories()) == []
+
+
 def test_read_only_store_exposes_read_tools_and_uses_existing_data(
     tmp_path, monkeypatch
 ):

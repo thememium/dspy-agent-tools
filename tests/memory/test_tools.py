@@ -105,6 +105,12 @@ class TestConstruction:
         assert store.allow_extract is False
         assert store.allow_delete is False
 
+    def test_user_id_is_optional_and_defaults_to_global_scope(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, user_id=None)
+
+        assert store.user_id is None
+        assert backend.bound_args["user_id"] == "__global__"
+
     def test_model_strings_become_dspy_lm(self, monkeypatch):
         store, _, captured = build_memory(
             monkeypatch,
