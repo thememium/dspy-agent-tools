@@ -18,7 +18,6 @@ DEFAULT_TOOLS = [
     "memory_get",
     "memory_list",
     "memory_save",
-    "memory_extract",
     "memory_update",
     "memory_history",
 ]
@@ -62,7 +61,6 @@ class TestConstruction:
                 "get",
                 "list",
                 "save",
-                "extract",
                 "update",
                 "history",
             )
@@ -102,10 +100,11 @@ class TestConstruction:
         assert store.skip_threshold == 0.9
         assert store.use_reconciler is False
         assert store.read_only is False
+        assert store.allow_extract is False
         assert store.allow_delete is False
 
     def test_tool_schemas_have_expected_parameters(self, monkeypatch):
-        store, _, _ = build_memory(monkeypatch, mode="code")
+        store, _, _ = build_memory(monkeypatch, mode="code", allow_extract=True)
         tools = by_name(store)
 
         assert list(tools["memory_search"].args) == [
@@ -134,11 +133,19 @@ class TestConstruction:
         assert list(tools["memory_history"].args) == ["memory_id"]
         assert "Search persistent memories" in str(tools["memory_search"].desc)
 
+    def test_extract_is_opt_in(self, monkeypatch):
+        default, _, _ = build_memory(monkeypatch)
+        assert "memory_extract" not in by_name(default)
+        assert [tool.name for tool in default] == DEFAULT_TOOLS
+
+        opted_in, _, _ = build_memory(monkeypatch, allow_extract=True)
+        assert "memory_extract" in by_name(opted_in)
+
     def test_delete_is_opt_in(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch, allow_delete=True)
 
         assert [tool.name for tool in store][-1] == "memory_delete"
-        assert len(store) == 8
+        assert len(store) == len(DEFAULT_TOOLS) + 1
 
     def test_read_only_omits_every_write_tool(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch, read_only=True, allow_delete=True)
@@ -158,7 +165,6 @@ class TestConstruction:
             "get",
             "list",
             "save",
-            "extract",
             "update",
             "history",
         ]
@@ -378,7 +384,9 @@ class TestSearch:
 
 class TestToolInvocation:
     def test_every_tool_wrapper_delegates(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code", allow_delete=True)
+        store, backend, _ = build_memory(
+            monkeypatch, mode="code", allow_extract=True, allow_delete=True
+        )
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
         backend.list_results = [FakeRecord(id="m1", content="alpha")]
         backend.extract_results = [FakeRecord(id="m2", content="beta")]
@@ -531,6 +539,7 @@ class TestSaveAndExtract:
         assert backend.bound is not None
         assert backend.bound.calls[0][1]["memory_type"] == "semantic"
         assert backend.bound.calls[0][1]["metadata"] is None
+        assert backend.bound.calls[0][1]["use_reconciler"] is False
 
     def test_extract_code_and_search_mode(self, monkeypatch):
         code_store, backend, _ = build_memory(

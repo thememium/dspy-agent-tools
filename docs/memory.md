@@ -72,7 +72,7 @@ No context manager, global SDK configuration, or extra DSPy module is needed.
 | `memory_get` | Retrieve one memory by ID | `get_memory` |
 | `memory_list` | List memories without semantic search | `list_memories` |
 | `memory_save` | Remember a fact, preference, lesson, or event | `upsert_memory` |
-| `memory_extract` | Extract and reconcile multiple memories from text | `upsert_memories` |
+| `memory_extract` | Extract and reconcile multiple memories from text; opt-in with `allow_extract=True` | `upsert_memories` |
 | `memory_update` | Correct an existing memory | `update_memory` |
 | `memory_history` | Retrieve previous versions of a memory | `get_memory_history` |
 | `memory_delete` | Deactivate a memory; opt-in with `allow_delete=True` | `delete_memory` |
@@ -124,11 +124,15 @@ def memory_delete(memory_id: str) -> dict | str: ...
 Ownership, models, paths, thresholds, and scope are bound to the `MemoryStore`
 instance; the agent never supplies a user ID, session, model, or database path.
 
-The default surface has seven tools. Deletion is opt-in:
+The default surface has six tools. Server-side LLM extraction and deletion
+are opt-in:
 
 ```python
-MemoryStore(user_id="edward", allow_delete=True)
+MemoryStore(user_id="edward", allow_extract=True, allow_delete=True)
 ```
+
+By default the agent extracts the facts itself and passes them to
+`memory_save`; `memory_extract` is omitted unless `allow_extract=True`.
 
 `name_prefix` renames every tool, defaulting to `"memory"`:
 
@@ -185,7 +189,7 @@ not through a global `memory.configure()` call. Each role has its own parameter:
 
 | Constructor argument | Used for | Default |
 | --- | --- | --- |
-| `extraction_lm` | `memory_extract` and semantic reconciliation in `memory_save` | Active `dspy.settings.lm` at `MemoryStore(...)` construction |
+| `extraction_lm` | `memory_extract` and optional LLM reconciliation in `memory_save` | Active `dspy.settings.lm` at `MemoryStore(...)` construction |
 | `embedding_lm` | Embedding every memory and every search query | `dspy.LM("openrouter/openai/text-embedding-3-small")` from the SDK |
 | `embedding_dim` | Vector column dimension; must match `embedding_lm` | Inferred from an existing table or an embedding probe |
 | `reranker_lm` | Cross-encoder reranking for search | `None` (disabled) |
@@ -222,8 +226,11 @@ memory = MemoryStore(user_id="edward")
 ```
 
 If no DSPy LM is active at construction, the default is resolved lazily on the
-next `memory_extract` or reconciliation-capable `memory_save` call, so
-configuring DSPy after constructing the store also works.
+next `memory_extract` call (or `memory_save` with `use_reconciler=True`), so
+configuring DSPy after constructing the store also works. `memory_save` does
+not use an LM by default: it deduplicates with semantic thresholds, and the
+agent extracts facts itself. Opt into `allow_extract=True` when the agent
+should have the LLM-backed `memory_extract` tool.
 
 The default `embedding_lm` is hosted by OpenRouter, so set
 `OPENROUTER_API_KEY` (or pass an explicit `embedding_lm` for your provider)
@@ -264,11 +271,12 @@ memory = MemoryStore(
     # Reconciliation
     similarity_threshold=0.85,
     skip_threshold=0.85,
-    use_reconciler=True,
+    use_reconciler=False,
     # Tools
     mode="code",
     name_prefix="memory",
     read_only=False,
+    allow_extract=False,
     allow_delete=False,
 )
 ```
@@ -293,10 +301,11 @@ memory = MemoryStore(
 | `refine_factor` | `None` | Optional LanceDB vector refine factor. |
 | `similarity_threshold` | `0.85` | Similarity needed to reconcile as an update. |
 | `skip_threshold` | `0.85` | Similarity treated as an already-known duplicate. |
-| `use_reconciler` | `True` | LLM reconciliation during semantic upserts. |
+| `use_reconciler` | `False` | LLM reconciliation during semantic upserts; opt in when an extraction LM is configured. |
 | `mode` | `"search"` | `"search"` or `"code"`. |
 | `name_prefix` | `"memory"` | Must produce valid Python identifiers. |
 | `read_only` | `False` | Omit write tools. |
+| `allow_extract` | `False` | Add `memory_extract`; enables server-side LLM extraction. |
 | `allow_delete` | `False` | Add `memory_delete`. |
 
 Configuration is per instance; the adapter instantiates the backend directly

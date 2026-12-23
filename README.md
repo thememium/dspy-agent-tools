@@ -451,15 +451,16 @@ worker = dspy.RLM("task -> report", tools=MemoryStore(user_id="edward", mode="co
 ```
 
 Models have sensible defaults: `extraction_lm` uses the active DSPy LM (at
-construction, or the active LM on the next extract/save call if configured
-later), `embedding_lm` uses the SDK's OpenRouter-hosted default embedding model
-(so set `OPENROUTER_API_KEY` or pass `embedding_lm` explicitly), and reranking
-is enabled only when `reranker_lm` is configured.
+construction, or the active LM on the next extract call or opt-in reconciled
+save if configured later), `embedding_lm` uses the SDK's OpenRouter-hosted
+default embedding model (so set `OPENROUTER_API_KEY` or pass `embedding_lm`
+explicitly), and reranking is enabled only when `reranker_lm` is configured.
 
 Default tools are `memory_search`, `memory_get`, `memory_list`, `memory_save`,
-`memory_extract`, `memory_update`, and `memory_history`; `allow_delete=True`
-adds `memory_delete`, and `read_only=True` omits every write tool. `mode="search"`
-returns text for ReAct; `mode="code"` returns JSON-safe dictionaries for RLM.
+`memory_update`, and `memory_history`; `allow_extract=True` adds
+`memory_extract`, `allow_delete=True` adds `memory_delete`, and `read_only=True`
+omits every write tool. `mode="search"` returns text for ReAct; `mode="code"`
+returns JSON-safe dictionaries for RLM.
 
 Multiple stores can share one LanceDB table while isolating layers with scopes
 and `name_prefix`:
@@ -861,8 +862,8 @@ and [Patching an existing agent](#patching-an-existing-agent).
 | **`memory_search`** | Search memories by natural language; optional `memory_type`, `limit`, and structured `metadata_filter`. |
 | **`memory_get`** | Retrieve one memory by ID within the bound ownership and scope. |
 | **`memory_list`** | List memories without a semantic query. |
-| **`memory_save`** | Upsert one durable memory with semantic deduplication and optional reconciliation. |
-| **`memory_extract`** | Extract and reconcile multiple memories from text or a conversation turn. |
+| **`memory_save`** | Upsert one durable memory with semantic deduplication and optional LLM reconciliation. The agent supplies the extracted fact; no LLM call is made by default. |
+| **`memory_extract`** | Optional (`allow_extract=True`): extract and reconcile multiple memories from text via an extraction LM. |
 | **`memory_update`** | Correct a memory's content while preserving its version history. |
 | **`memory_history`** | Return the version chain for a memory ID. |
 | **`memory_delete`** | Optional (`allow_delete=True`): deactivate a memory; omitted in read-only stores. |

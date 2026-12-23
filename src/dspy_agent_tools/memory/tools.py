@@ -58,7 +58,7 @@ _LIST_DESC = (
 )
 _SAVE_DESC = (
     "Remember one durable fact, preference, decision, procedure, lesson, or "
-    "artifact reference. Reconciles against similar existing memories, "
+    "artifact reference. Deduplicates against similar existing memories, "
     "updating or skipping duplicates instead of creating contradictions."
 )
 _EXTRACT_DESC = (
@@ -235,11 +235,16 @@ class MemoryStore(list):
         skip_threshold: Similarity at or above which a write is treated as an
             already-known duplicate.
         use_reconciler: Use LLM reconciliation during semantic upserts.
+            Defaults to ``False`` so ``memory_save`` works without an
+            extraction LM; the agent can call ``memory_extract`` explicitly.
         mode: ``"search"`` (default) returns readable text for ``dspy.ReAct``;
             ``"code"`` returns JSON-safe dicts for ``dspy.RLM``.
         name_prefix: Prefix for tool names. Defaults to ``"memory"``, producing
             ``memory_search`` and siblings.
         read_only: Omit save, extract, update, and delete tools.
+        allow_extract: Add ``memory_extract``. Defaults to ``False`` because
+            the agent can extract facts itself and pass them to
+            ``memory_save``; opt in for server-side LLM extraction.
         allow_delete: Add ``memory_delete`` (requires ``read_only=False``).
     """
 
@@ -264,10 +269,11 @@ class MemoryStore(list):
         refine_factor: int | None = None,
         similarity_threshold: float = 0.85,
         skip_threshold: float = 0.85,
-        use_reconciler: bool = True,
+        use_reconciler: bool = False,
         mode: Literal["search", "code"] = "search",
         name_prefix: str = "memory",
         read_only: bool = False,
+        allow_extract: bool = False,
         allow_delete: bool = False,
     ) -> None:
         if not isinstance(user_id, str) or not user_id.strip():
@@ -348,6 +354,7 @@ class MemoryStore(list):
         self.skip_threshold = skip_threshold
         self.use_reconciler = use_reconciler
         self.read_only = read_only
+        self.allow_extract = allow_extract
         self.allow_delete = allow_delete
 
         tools = _build_tools(
@@ -762,13 +769,12 @@ def _build_tools(
         tool_cls(list_tool, name=names["list"], desc=_LIST_DESC),
     ]
     if not store.read_only:
-        tools.extend(
-            [
-                tool_cls(save_tool, name=names["save"], desc=_SAVE_DESC),
-                tool_cls(extract_tool, name=names["extract"], desc=_EXTRACT_DESC),
-                tool_cls(update_tool, name=names["update"], desc=_UPDATE_DESC),
-            ]
-        )
+        tools.append(tool_cls(save_tool, name=names["save"], desc=_SAVE_DESC))
+        if store.allow_extract:
+            tools.append(
+                tool_cls(extract_tool, name=names["extract"], desc=_EXTRACT_DESC)
+            )
+        tools.append(tool_cls(update_tool, name=names["update"], desc=_UPDATE_DESC))
     tools.append(tool_cls(history_tool, name=names["history"], desc=_HISTORY_DESC))
     if not store.read_only and store.allow_delete:
         tools.append(tool_cls(delete_tool, name=names["delete"], desc=_DELETE_DESC))
