@@ -38,6 +38,7 @@ EXPECTED_EXPORTS = {
     "MCP",
     "MCPOAuth",
     "MCPTools",
+    "MemoryStore",
     "Skill",
     "SkillTools",
     "Skills",
