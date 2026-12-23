@@ -48,6 +48,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Search** — web and news search with engine failover and explicit status
 - **CLI** — shell-free typed facade over any executable; discovery or explicit `Command` tools. See [docs/cli.md](docs/cli.md).
 - **MCP** (optional) — local stdio or remote HTTP/SSE servers as `dspy.Tool`s. See [docs/mcp.md](docs/mcp.md).
+- **Memory** (optional) — persistent agent memory over LanceDB with search, reconciliation, scopes, and version history. See [docs/memory.md](docs/memory.md).
 - **Skills** — Agent Skills folders as progressive-disclosure tools. See [docs/skills.md](docs/skills.md).
 - **Patch** — add tools to a built agent and inject one guidance section per tool family. See [docs/patch.md](docs/patch.md).
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
@@ -63,9 +64,9 @@ that purpose — each one tells the model WHAT the tool does, WHEN to use it
 instead of a sibling tool, and HOW to pass arguments.
 
 Requires **Python 3.13+**; run agents with **DSPy 3.1+**. The `[browser]` extra
-installs DSPy; `[mcp]` requires **DSPy 3.4.1+** for its MCP result conversion API;
-`[sandbox]` adds `microsandbox` and `cloudpickle`. `[all]` installs every
-optional bridge at once.
+installs DSPy; `[mcp]` and `[memory]` require **DSPy 3.4.1+**; `[memory]` adds
+`dspy-lancedb-memory`; `[sandbox]` adds `microsandbox` and `cloudpickle`.
+`[all]` installs every optional bridge at once.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -112,6 +113,14 @@ The MCP bridge pulls in DSPy, `httpx2`, and MCP SDK 2.x:
 uv add "dspy-agent-tools[mcp]"
 ```
 
+The memory bridge pulls in DSPy and `dspy-lancedb-memory` (LanceDB, LiteLLM,
+and PyArrow). Importing `MemoryStore` works without it; constructing it raises
+`ImportError` with the install hint:
+
+```bash
+uv add "dspy-agent-tools[memory]"
+```
+
 <a name="durable-execution"></a>
 
 `Durable` turns an existing DSPy agent into a DBOS workflow: predictor and
@@ -127,7 +136,7 @@ See [docs/durable.md](docs/durable.md) for configuration, captured inputs and
 outputs, the workflow and step decorators, human approvals, workers, queues,
 schedules, run control, and what is and is not checkpointed.
 
-To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, and MCP):
+To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, MCP, and memory):
 
 ```bash
 uv add 'dspy-agent-tools[all]'
@@ -419,6 +428,56 @@ See [docs/skills.md](docs/skills.md) for the skill layout, validation rules,
 sandbox for bundled scripts, and every constructor option. See [Patching an
 existing agent](#patching-an-existing-agent) to add them to a built agent.
 
+### With persistent memory
+
+`MemoryStore` wraps `dspy-lancedb-memory` as one list of `dspy.Tool` objects.
+Storage, models, ownership, and scope are bound at construction, so tools never
+ask the agent for a user ID or database path:
+
+```python
+import dspy
+from dspy_agent_tools import MemoryStore
+
+memory = MemoryStore(
+    user_id="edward",
+    # Models are set per instance on the constructor.
+    extraction_lm=dspy.LM("openrouter/openai/gpt-4o-mini"),
+    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+    reranker_lm="cohere/rerank-4-fast",  # optional
+)
+
+agent = dspy.ReAct("question -> answer", tools=memory)
+worker = dspy.RLM("task -> report", tools=MemoryStore(user_id="edward", mode="code"))
+```
+
+Models have sensible defaults: `extraction_lm` uses the active DSPy LM at
+construction (`dspy.configure(lm=...)` first if you omit it), `embedding_lm`
+uses the SDK's default embedding model, and reranking is enabled only when
+`reranker_lm` is configured.
+
+Default tools are `memory_search`, `memory_get`, `memory_list`, `memory_save`,
+`memory_extract`, `memory_update`, and `memory_history`; `allow_delete=True`
+adds `memory_delete`, and `read_only=True` omits every write tool. `mode="search"`
+returns text for ReAct; `mode="code"` returns JSON-safe dictionaries for RLM.
+
+Multiple stores can share one LanceDB table while isolating layers with scopes
+and `name_prefix`:
+
+```python
+user_memory = MemoryStore(user_id="edward", name_prefix="user_memory", mode="code")
+project_memory = MemoryStore(
+    user_id="edward",
+    scope={"project": "dspy-agent-tools"},
+    name_prefix="project_memory",
+    mode="code",
+)
+agent = dspy.RLM("task -> report", tools=[*user_memory, *project_memory])
+```
+
+See [docs/memory.md](docs/memory.md) for modes, every constructor option, the
+memory taxonomy, scopes, read-only knowledge bases, `.store` for
+application-directed extraction, and Patch/Sandbox integration.
+
 ### Patching an existing agent
 
 `Patch(agent, tools=..., guide=None, drop=..., describe=True)` extends an agent
@@ -429,8 +488,8 @@ same agent, so it chains, and it works for `dspy.ReAct`, `dspy.ReActV2`, and
 configuration, callbacks, history, the compiled flag, and for `dspy.RLM` its
 call budget, sub-LM, and interpreter factory.
 
-Any source works — `Skills(...)`, `MCP(...)`, `CLI(...)`, `Browser()`,
-`Toolbox(...)`, `dspy.Tool` objects, or plain functions:
+Any source works — `Skills(...)`, `MemoryStore(...)`, `MCP(...)`, `CLI(...)`,
+`Browser()`, `Toolbox(...)`, `dspy.Tool` objects, or plain functions:
 
 ```python
 from dspy_agent_tools import CLI, Patch, Skills, bash_exec, read_file
@@ -775,6 +834,24 @@ or list are no longer referenced. See [docs/mcp.md](docs/mcp.md).
 `Patch(agent, tools=skills)` appends the catalog and tools to an existing
 `dspy.ReAct`, `dspy.ReActV2`, or `dspy.RLM`. See [docs/skills.md](docs/skills.md)
 and [Patching an existing agent](#patching-an-existing-agent).
+
+### Memory (`dspy_agent_tools.memory`)
+
+| Tool | Use it for |
+| --- | --- |
+| **`MemoryStore`** | Return a `list` subclass of `dspy.Tool` objects backed by one scoped `dspy-lancedb-memory` store. Accepts storage, models, ownership, search, reconciliation, `mode`, `name_prefix`, `read_only`, and `allow_delete`. `.store` exposes the bound SDK for application-directed extraction. |
+| **`memory_search`** | Search memories by natural language; optional `memory_type`, `limit`, and structured `metadata_filter`. |
+| **`memory_get`** | Retrieve one memory by ID within the bound ownership and scope. |
+| **`memory_list`** | List memories without a semantic query. |
+| **`memory_save`** | Upsert one durable memory with semantic deduplication and optional reconciliation. |
+| **`memory_extract`** | Extract and reconcile multiple memories from text or a conversation turn. |
+| **`memory_update`** | Correct a memory's content while preserving its version history. |
+| **`memory_history`** | Return the version chain for a memory ID. |
+| **`memory_delete`** | Optional (`allow_delete=True`): deactivate a memory; omitted in read-only stores. |
+
+`mode="search"` returns text; `mode="code"` returns JSON-safe dictionaries.
+`Patch` injects a `## Persistent Memory` section for the family, and `Sandbox`
+keeps memory tools on the host by default. See [docs/memory.md](docs/memory.md).
 
 ### Patch (`dspy_agent_tools.patch`)
 

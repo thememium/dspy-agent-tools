@@ -77,8 +77,8 @@ make.
 
 Families come from `dspy_agent_tools.patch.guide`, and a tool joins a family by its
 module (`dspy_agent_tools.bash`, `.files`, `.search`, `.browser`, `.cli`,
-`.mcp`, `.skills`, `.toolbox`) or by a name a foreign tool is likely to use,
-such as `shell`, `run_command`, or `web_search`. The headings list the tools
+`.mcp`, `.skills`, `.memory`, `.toolbox`) or by a name a foreign tool is likely
+to use, such as `shell`, `run_command`, or `web_search`. The headings list the tools
 that are actually on the agent, so a prefixed name (`name_prefix="skill_"`)
 shows up as it is callable.
 
