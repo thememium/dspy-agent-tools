@@ -387,9 +387,10 @@ pre-populated knowledge base with a compatible memory schema.
 ## Application-directed memory
 
 Agent-directed memory is the default: the agent decides what to remember and
-when to recall it. For application-directed extraction after a run, use the
-bound SDK on `.store`; the wrapper never intercepts DSPy forwards or adds hidden
-extraction calls:
+when to recall it. For application-directed extraction after a run, call
+`remember_run` with the program that ran, its inputs, and the result. It reads
+the program's DSPy signature to label and order the user and assistant turns,
+then runs the same `upsert_memories(extract=True)` path as `memory_extract`:
 
 ```python
 memory = MemoryStore(user_id="edward")
@@ -397,6 +398,45 @@ agent = dspy.ReAct("question -> answer", tools=memory)
 
 result = agent(question="How should I design my memory system?")
 
+memory.remember_run(
+    agent,
+    result,
+    question="How should I design my memory system?",
+)
+```
+
+Inputs are passed as keyword arguments or as an `inputs` mapping. The signature
+comes from `program.signature` for a DSPy module or predictor; for a composite
+module without a single `.signature`, pass a signature class directly:
+
+```python
+memory.remember_run(
+    QA,  # dspy.Signature subclass
+    result,
+    inputs={"question": "How should I design my memory system?"},
+    memory_type="episodic",
+    metadata={"source": "agent-run"},
+)
+```
+
+The result may be a `dspy.Prediction`, a mapping, an object exposing the
+signature's output fields, or a scalar for a single-output signature. The
+inferred messages look like:
+
+```python
+[
+    {"role": "user", "content": "question: How should I design my memory system?"},
+    {"role": "assistant", "content": "answer: ..."},
+]
+```
+
+DSPy predictions do not retain call inputs, so input values must be supplied.
+`remember_run` returns the same rendered records as `memory_extract` and raises
+`PermissionError` on a read-only store.
+
+For arbitrary custom message payloads, use the bound SDK directly:
+
+```python
 memory.store.upsert_memories(
     contents=[
         {"role": "user", "content": "How should I design my memory system?"},
@@ -407,7 +447,8 @@ memory.store.upsert_memories(
 ```
 
 `.store` is the SDK's `BoundMemoryStore`, with the same ownership and scope
-already applied.
+already applied. The wrapper never intercepts DSPy forwards or adds hidden
+extraction calls.
 
 ## Toolbox, Patch, Sandbox, and Durable
 

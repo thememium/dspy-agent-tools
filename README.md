@@ -475,9 +475,21 @@ project_memory = MemoryStore(
 agent = dspy.RLM("task -> report", tools=[*user_memory, *project_memory])
 ```
 
+For application-directed extraction after a run, `remember_run` infers the
+user/assistant turns from the program's signature and the result:
+
+```python
+result = agent(question="How should I design my memory system?")
+memory.remember_run(
+    agent,
+    result,
+    question="How should I design my memory system?",
+)
+```
+
 See [docs/memory.md](docs/memory.md) for modes, every constructor option, the
-memory taxonomy, scopes, read-only knowledge bases, `.store` for
-application-directed extraction, and Patch/Sandbox integration.
+memory taxonomy, scopes, read-only knowledge bases, `remember_run` and `.store`
+for application-directed extraction, and Patch/Sandbox integration.
 
 ### Patching an existing agent
 

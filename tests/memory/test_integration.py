@@ -221,3 +221,45 @@ def test_real_extract_uses_sdk_extraction(tmp_path, monkeypatch):
     assert len(results) == 1
     assert results[0]["content"] == "Lesson from chat"
     assert results[0]["memory_type"] == "lesson"
+
+
+def test_remember_run_uses_dspy_signature_and_prediction(tmp_path, monkeypatch):
+    from dspy_lancedb_memory import store as sdk_store
+    from dspy_lancedb_memory.models import MemoryItem
+
+    store = _make(tmp_path, monkeypatch, mode="code", use_reconciler=False)
+    captured: dict[str, Any] = {}
+
+    class DummyExtractor:
+        def __init__(self, signature=None):
+            self.signature = signature
+
+        def __call__(self, messages):
+            captured["messages"] = messages
+            return SimpleNamespace(
+                memories=[MemoryItem(content="Lesson from run", type="lesson")]
+            )
+
+    monkeypatch.setattr(sdk_store, "MemoryExtractor", DummyExtractor)
+
+    class QA(dspy.Signature):
+        question: str = dspy.InputField()
+        answer: str = dspy.OutputField()
+
+    program = dspy.Predict(QA)
+    result = dspy.Prediction(answer="Use uv instead of pip.")
+
+    records = cast(
+        Any,
+        store.remember_run(
+            program,
+            result,
+            question="Which package manager should I use?",
+        ),
+    )
+
+    assert captured["messages"] == [
+        {"role": "user", "content": "question: Which package manager should I use?"},
+        {"role": "assistant", "content": "answer: Use uv instead of pip."},
+    ]
+    assert records[0]["content"] == "Lesson from run"
