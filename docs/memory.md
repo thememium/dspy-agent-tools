@@ -34,6 +34,9 @@ memory = MemoryStore(
 agent = dspy.ReAct("question -> answer", tools=memory)
 ```
 
+`user_id` is optional. Omitting it creates a globally scoped store that shares
+one memory namespace; pass `user_id="edward"` to isolate memories per user.
+
 For `dspy.RLM`, use code mode to get JSON-serializable records:
 
 ```python
@@ -297,7 +300,7 @@ memory = MemoryStore(
 | --- | --- | --- |
 | `uri` | `".lancedb"` | LanceDB directory or URI. |
 | `table_name` | `"memories"` | LanceDB table name. |
-| `user_id` | required | Owner of every read and write. |
+| `user_id` | `None` | Owner of every read and write. Omit for one shared global scope. |
 | `session_id` | `None` | Optional session filter and ownership dimension. |
 | `conversation_id` | `None` | Optional conversation filter and ownership dimension. |
 | `scope` | `{}` | Custom hierarchical ownership/query dimensions. |
@@ -375,9 +378,11 @@ that key and value. Add an explicit `{"layer": "user"}` or
 `{"layer": "project"}` dimension for exclusive layers.
 
 All stores can share one physical LanceDB table when their embedding
-configuration matches. ID-based operations (`get`, `update`, `history`,
-`delete`) validate `user_id`, the bound session/conversation, and scope before
-touching a record, and history filters out records outside the bound ownership.
+configuration matches. Omitting `user_id` binds a store to the shared global
+namespace; those records are isolated from stores bound to explicit user IDs.
+ID-based operations (`get`, `update`, `history`, `delete`) validate the resolved
+user scope, the bound session/conversation, and scope before touching a record,
+and history filters out records outside the bound ownership.
 
 ## Read-only knowledge bases
 

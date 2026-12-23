@@ -432,7 +432,8 @@ existing agent](#patching-an-existing-agent) to add them to a built agent.
 
 `MemoryStore` wraps `dspy-lancedb-memory` as one list of `dspy.Tool` objects.
 Storage, models, ownership, and scope are bound at construction, so tools never
-ask the agent for a user ID or database path:
+ask the agent for a user ID or database path. `user_id` is optional: omit it for
+one shared global scope, or pass it to isolate memories per user:
 
 ```python
 import dspy
@@ -858,7 +859,7 @@ and [Patching an existing agent](#patching-an-existing-agent).
 
 | Tool | Use it for |
 | --- | --- |
-| **`MemoryStore`** | Return a `list` subclass of `dspy.Tool` objects backed by one scoped `dspy-lancedb-memory` store. Accepts storage, models, ownership, search, reconciliation, `mode`, `name_prefix`, `read_only`, and `allow_delete`. `.store` exposes the bound SDK for application-directed extraction. |
+| **`MemoryStore`** | Return a `list` subclass of `dspy.Tool` objects backed by one scoped `dspy-lancedb-memory` store. Accepts storage, models, optional `user_id` ownership, search, reconciliation, `mode`, `name_prefix`, `read_only`, and `allow_delete`. `.store` exposes the bound SDK for application-directed extraction. |
 | **`memory_search`** | Search memories by natural language; optional `memory_type`, `limit`, and structured `metadata_filter`. |
 | **`memory_get`** | Retrieve one memory by ID within the bound ownership and scope. |
 | **`memory_list`** | List memories without a semantic query. |
