@@ -441,18 +441,20 @@ from dspy_agent_tools import MemoryStore
 memory = MemoryStore(
     user_id="edward",
     # Embeddings are required for search and save.
-    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+    embedding_lm="openrouter/openai/text-embedding-3-small",
 )
 
 agent = dspy.ReAct("question -> answer", tools=memory)
 worker = dspy.RLM("task -> report", tools=MemoryStore(user_id="edward", mode="code"))
 ```
 
-Models have sensible defaults: `extraction_lm` uses the active DSPy LM (at
-construction, or the active LM on the next extract call or opt-in reconciled
-save if configured later), `embedding_lm` uses the SDK's OpenRouter-hosted
-default embedding model (so set `OPENROUTER_API_KEY` or pass `embedding_lm`
-explicitly), and reranking is enabled only when `reranker_lm` is configured.
+Model strings and `dspy.LM` objects both work for `extraction_lm` and
+`embedding_lm`. Models have sensible defaults: `extraction_lm` uses the active
+DSPy LM (at construction, or the active LM on the next extract call or opt-in
+reconciled save if configured later), `embedding_lm` uses the SDK's
+OpenRouter-hosted default embedding model (so set `OPENROUTER_API_KEY` or pass
+`embedding_lm` explicitly), and reranking is enabled only when `reranker_lm` is
+configured.
 
 Default tools are `memory_search`, `memory_get`, `memory_list`, `memory_save`,
 `memory_update`, and `memory_history`; `allow_extract=True` adds

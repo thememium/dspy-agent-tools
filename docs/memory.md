@@ -28,7 +28,7 @@ memory = MemoryStore(
     user_id="edward",
     # Embeddings are required for every search and save; pass the model
     # explicitly instead of relying on the SDK's OpenRouter default.
-    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+    embedding_lm="openrouter/openai/text-embedding-3-small",
 )
 
 agent = dspy.ReAct("question -> answer", tools=memory)
@@ -41,7 +41,7 @@ worker = dspy.RLM(
     "task -> report",
     tools=MemoryStore(
         user_id="edward",
-        embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+        embedding_lm="openrouter/openai/text-embedding-3-small",
         mode="code",
     ),
 )
@@ -55,7 +55,7 @@ from dspy_agent_tools import CLI, MemoryStore, Skills, bash_exec, web_search
 
 memory = MemoryStore(
     user_id="edward",
-    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"agent": "coding-agent", "project": "dspy-agent-tools"},
     mode="code",
 )
@@ -204,8 +204,8 @@ not through a global `memory.configure()` call. Each role has its own parameter:
 | `embedding_dim` | Vector column dimension; must match `embedding_lm` | Inferred from an existing table or an embedding probe |
 | `reranker_lm` | Cross-encoder reranking for search | `None` (disabled) |
 
-Pass `dspy.LM` objects for extraction and embeddings, and a model string,
-`dspy.LM`, or LanceDB `Reranker` for reranking:
+Pass model strings or `dspy.LM` objects for extraction and embeddings, and a
+model string, `dspy.LM`, or LanceDB `Reranker` for reranking:
 
 ```python
 import dspy
@@ -213,8 +213,8 @@ from dspy_agent_tools import MemoryStore
 
 memory = MemoryStore(
     user_id="edward",
-    extraction_lm=dspy.LM("openrouter/openai/gpt-oss-120b"),
-    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+    extraction_lm="openrouter/openai/gpt-oss-120b",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     embedding_dim=1536,  # optional; inferred when omitted
     reranker_lm="cohere/rerank-4-fast",  # optional; omit to disable reranking
 )
@@ -264,8 +264,8 @@ memory = MemoryStore(
     uri="./data/memory",
     table_name="agent_memories",
     # Models
-    extraction_lm=dspy.LM("openrouter/openai/gpt-oss-120b"),
-    embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
+    extraction_lm="openrouter/openai/gpt-oss-120b",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     embedding_dim=1536,
     reranker_lm="cohere/rerank-4-fast",
     # Ownership
