@@ -386,6 +386,7 @@ class TestToolInvocation:
         tools = by_name(store)
 
         assert tools["memory_get"](memory_id="m1")["id"] == "m1"
+        assert tools["memory_save"](content="delta")["id"] == "saved-1"
         assert tools["memory_list"]()[0]["id"] == "m1"
         assert tools["memory_extract"](text="beta")[0]["id"] == "m2"
         assert tools["memory_update"](memory_id="m1", content="new")["id"] == "m1-next"
@@ -799,6 +800,93 @@ class TestRememberRun:
         assert backend.bound.calls[0][1]["contents"][0]["content"] == (
             "a: mapped\nb: kw-b"
         )
+
+    def test_infers_missing_inputs_from_dspy_trace(self, monkeypatch):
+        import dspy
+
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+        signature = _FakeSignature(
+            {"question": None, "context": None},
+            {"answer": None},
+        )
+        trace = [
+            (
+                None,
+                {
+                    "question": "from trace",
+                    "context": "ctx",
+                    "trajectory": "ignored",
+                },
+                SimpleNamespace(answer="final"),
+            ),
+            (None, {"question": "stale", "context": "stale"}, {"answer": "other"}),
+            (None, {"question": "q", "context": "c"}, {"wrong": "answer"}),
+            (None, "not-a-mapping", {"answer": "final"}),
+            ("too-short",),
+            "malformed",
+        ]
+
+        with dspy.context(trace=trace):
+            store.remember_run(signature, {"answer": "final"})
+
+        assert backend.bound is not None
+        assert backend.bound.calls[0][1]["contents"][0]["content"] == (
+            "question: from trace\ncontext: ctx"
+        )
+
+    def test_trace_inference_merges_with_explicit_inputs_and_handles_gaps(
+        self, monkeypatch
+    ):
+        import dspy
+
+        store, backend, _ = build_memory(monkeypatch, mode="code")
+        signature = _FakeSignature(
+            {"question": None, "context": None},
+            {"answer": None},
+        )
+        trace = [
+            (
+                None,
+                {"question": "old question", "context": "trace context"},
+                {"answer": "final"},
+            )
+        ]
+
+        with dspy.context(trace=trace):
+            store.remember_run(signature, {"answer": "final"}, question="explicit")
+
+        assert backend.bound is not None
+        assert backend.bound.calls[0][1]["contents"][0]["content"] == (
+            "question: explicit\ncontext: trace context"
+        )
+
+        with (
+            dspy.context(trace=[(None, {"question": "q"}, {"answer": "final"})]),
+            pytest.raises(ValueError, match="Missing input values.*context"),
+        ):
+            store.remember_run(
+                signature,
+                {"answer": "final"},
+                question="explicit",
+            )
+
+    def test_trace_inference_is_skipped_when_trace_is_missing(self, monkeypatch):
+        import dspy
+
+        store, _, _ = build_memory(monkeypatch, mode="code")
+        signature = _FakeSignature()
+
+        with (
+            dspy.context(trace=None),
+            pytest.raises(ValueError, match="Missing input values"),
+        ):
+            store.remember_run(signature, {"answer": "final"})
+
+        with (
+            dspy.context(trace=[]),
+            pytest.raises(ValueError, match="Missing input values"),
+        ):
+            store.remember_run(signature, {"answer": "final"})
 
 
 def test_format_value_handles_scalars_containers_and_cycles():

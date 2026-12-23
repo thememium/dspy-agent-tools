@@ -247,19 +247,61 @@ def test_remember_run_uses_dspy_signature_and_prediction(tmp_path, monkeypatch):
         answer: str = dspy.OutputField()
 
     program = dspy.Predict(QA)
-    result = dspy.Prediction(answer="Use uv instead of pip.")
+    from dspy.utils.dummies import DummyLM
 
-    records = cast(
-        Any,
-        store.remember_run(
-            program,
-            result,
-            question="Which package manager should I use?",
-        ),
-    )
+    with dspy.context(
+        lm=DummyLM([{"answer": "Use uv instead of pip."}]),
+        trace=[],
+    ):
+        result = program(question="Which package manager should I use?")
+        records = cast(Any, store.remember_run(program, result))
 
     assert captured["messages"] == [
         {"role": "user", "content": "question: Which package manager should I use?"},
         {"role": "assistant", "content": "answer: Use uv instead of pip."},
     ]
     assert records[0]["content"] == "Lesson from run"
+
+
+def test_remember_run_infers_react_inputs_from_trace(tmp_path, monkeypatch):
+    from dspy.utils.dummies import DummyLM
+    from dspy_lancedb_memory import store as sdk_store
+    from dspy_lancedb_memory.models import MemoryItem
+
+    store = _make(tmp_path, monkeypatch, mode="code", use_reconciler=False)
+    captured: list[Any] = []
+
+    class DummyExtractor:
+        def __init__(self, signature=None):
+            self.signature = signature
+
+        def __call__(self, messages):
+            captured.append(messages)
+            return SimpleNamespace(
+                memories=[MemoryItem(content="React lesson", type="lesson")]
+            )
+
+    monkeypatch.setattr(sdk_store, "MemoryExtractor", DummyExtractor)
+    lm = DummyLM(
+        [
+            {
+                "next_thought": "finish",
+                "next_tool_name": "finish",
+                "next_tool_args": {},
+            },
+            {"reasoning": "done", "answer": "final answer"},
+        ]
+    )
+
+    with dspy.context(lm=lm, trace=[]):
+        agent = dspy.ReAct(QA, tools=[])
+        result = agent(question="What should we remember?")
+        records = cast(Any, store.remember_run(agent, result))
+
+    assert captured == [
+        [
+            {"role": "user", "content": "question: What should we remember?"},
+            {"role": "assistant", "content": "answer: final answer"},
+        ]
+    ]
+    assert records[0]["content"] == "React lesson"

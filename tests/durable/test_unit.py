@@ -2320,6 +2320,75 @@ def test_set_workflow_event_outside_workflow_is_noop():
     assert context.set_workflow_event("agent.input", {"question": "?"}) is None
 
 
+def test_auto_factory_names_fall_back_to_callable_defaults():
+    from dspy_agent_tools.durable.agent import DurableAgent
+
+    class Factory:
+        def __call__(self, required: str):
+            return _module()
+
+    first = DurableAgent(factory=Factory())
+    second = DurableAgent(factory=Factory())
+
+    expected = f"{Factory.__module__}.factory"
+    assert first.name == expected
+    assert second.name == f"{expected}#2"
+
+
+def test_factory_with_uninspectable_signature_builds_at_registration(monkeypatch):
+    calls: list[int] = []
+
+    def factory():
+        calls.append(1)
+        return _module()
+
+    monkeypatch.setattr(
+        agent_module.inspect,
+        "signature",
+        lambda _target: (_ for _ in ()).throw(TypeError("no signature")),
+    )
+    agent = Durable.agent(name=unique_name("uninspectable-factory"))(factory)
+
+    assert calls == [1]
+    assert agent.module is not None
+
+
+def test_factory_positional_only_inputs_are_split():
+    def factory(first, second=2, /):
+        return _module()
+
+    agent = Durable.agent(name=unique_name("positional-only"))(factory)
+
+    assert agent._split_factory_inputs({}) == ((), {}, {})
+    assert agent._split_factory_inputs({"first": "a"}) == (("a", 2), {}, {})
+    assert agent._split_factory_inputs(
+        {"first": "a", "second": 3, "question": "?"}
+    ) == (("a", 3), {}, {"question": "?"})
+
+
+def test_scheduled_inputs_fill_factory_parameters():
+    def factory(
+        work: str,
+        scheduled_time: Any = None,
+        scheduled_at: Any = None,
+        context: Any = None,
+    ):
+        return _module()
+
+    agent = Durable.agent(name=unique_name("scheduled-factory"))(factory)
+    at = datetime.now(UTC)
+
+    assert agent._scheduled_inputs(at, None) == {
+        "scheduled_time": at,
+        "scheduled_at": at,
+        "context": {},
+    }
+    assert agent._scheduled_inputs(
+        at,
+        {"scheduled_time": "time", "scheduled_at": "at", "context": {"x": 1}},
+    ) == {"scheduled_time": "time", "scheduled_at": "at", "context": {"x": 1}}
+
+
 def test_prediction_checkpoint_preserves_completions_and_field_types(monkeypatch):
     from dspy_agent_tools.durable.serializer import _dumps, _loads
 
