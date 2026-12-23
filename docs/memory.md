@@ -87,7 +87,9 @@ def memory_search(
     metadata_filter: dict | None = None,
 ) -> list[dict] | str: ...
 
+
 def memory_get(memory_id: str) -> dict | None | str: ...
+
 
 def memory_list(
     memory_type: str | None = None,
@@ -95,11 +97,13 @@ def memory_list(
     metadata_filter: dict | None = None,
 ) -> list[dict] | str: ...
 
+
 def memory_save(
     content: str,
     memory_type: str = "semantic",
     metadata: dict | None = None,
 ) -> dict | str: ...
+
 
 def memory_extract(
     text: str,
@@ -107,9 +111,12 @@ def memory_extract(
     metadata: dict | None = None,
 ) -> list[dict] | str: ...
 
+
 def memory_update(memory_id: str, content: str) -> dict | str: ...
 
+
 def memory_history(memory_id: str) -> list[dict] | str: ...
+
 
 def memory_delete(memory_id: str) -> dict | str: ...
 ```
@@ -229,19 +236,16 @@ memory = MemoryStore(
     # Storage
     uri="./data/memory",
     table_name="agent_memories",
-
     # Models
     extraction_lm=dspy.LM("openrouter/openai/gpt-oss-120b"),
     embedding_lm=dspy.LM("openrouter/openai/text-embedding-3-small"),
     embedding_dim=1536,
     reranker_lm="cohere/rerank-4-fast",
-
     # Ownership
     user_id="edward",
     session_id=None,
     conversation_id=None,
     scope={"agent": "coding-agent", "project": "dspy-agent-tools"},
-
     # Search
     query_type="hybrid",
     limit=10,
@@ -249,12 +253,10 @@ memory = MemoryStore(
     rerank_limit_multiplier=10,
     min_relevance_score=None,
     refine_factor=None,
-
     # Reconciliation
     similarity_threshold=0.85,
     skip_threshold=0.85,
     use_reconciler=True,
-
     # Tools
     mode="code",
     name_prefix="memory",
