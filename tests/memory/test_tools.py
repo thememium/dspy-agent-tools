@@ -30,12 +30,14 @@ def test_package_export_is_same_class():
 class TestConstruction:
     def test_default_tool_surface_and_configuration(self, monkeypatch):
         reranker = object()
+        extraction_lm = SimpleNamespace(model="extract-lm")
+        embedding_lm = SimpleNamespace(model="embed-lm")
         store, backend, captured = build_memory(
             monkeypatch,
             uri="db",
             table_name="facts",
-            extraction_lm="extract-lm",
-            embedding_lm="embed-lm",
+            extraction_lm=extraction_lm,
+            embedding_lm=embedding_lm,
             embedding_dim=3,
             reranker_lm="cohere/rerank",
             reranker=reranker,
@@ -68,8 +70,8 @@ class TestConstruction:
         assert captured == {
             "uri": "db",
             "table_name": "facts",
-            "extraction_lm": "extract-lm",
-            "embedding_lm": "embed-lm",
+            "extraction_lm": extraction_lm,
+            "embedding_lm": embedding_lm,
             "embedding_dim": 3,
             "reranker_lm": "cohere/rerank",
             "rerank_limit_multiplier": 4,
@@ -102,6 +104,23 @@ class TestConstruction:
         assert store.read_only is False
         assert store.allow_extract is False
         assert store.allow_delete is False
+
+    def test_model_strings_become_dspy_lm(self, monkeypatch):
+        store, _, captured = build_memory(
+            monkeypatch,
+            extraction_lm="openrouter/openai/gpt-oss-120b",
+            embedding_lm="openrouter/openai/text-embedding-3-small",
+        )
+
+        assert captured["extraction_lm"].model == "openrouter/openai/gpt-oss-120b"
+        assert (
+            captured["embedding_lm"].model == "openrouter/openai/text-embedding-3-small"
+        )
+        assert store.extraction_lm is captured["extraction_lm"]
+        with pytest.raises(ValueError, match="embedding_lm"):
+            build_memory(monkeypatch, embedding_lm="   ")
+        with pytest.raises(ValueError, match="extraction_lm"):
+            build_memory(monkeypatch, extraction_lm="")
 
     def test_tool_schemas_have_expected_parameters(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch, mode="code", allow_extract=True)

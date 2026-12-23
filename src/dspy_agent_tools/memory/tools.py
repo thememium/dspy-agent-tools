@@ -180,6 +180,18 @@ def _field_text(names: Sequence[str], values: Mapping[str, Any]) -> str:
     return "\n".join(f"{name}: {_format_value(values[name])}" for name in names)
 
 
+def _resolve_lm(value: Any, name: str) -> Any:
+    """Build a ``dspy.LM`` when a model string is passed instead of an LM."""
+    if not isinstance(value, str):
+        return value
+    model = value.strip()
+    if not model:
+        raise ValueError(f"{name} must be a non-empty model string")
+    import dspy
+
+    return dspy.LM(model)
+
+
 def _tool_names(name_prefix: Any) -> dict[str, str]:
     if not isinstance(name_prefix, str):
         raise TypeError("name_prefix must be a string")
@@ -210,9 +222,10 @@ class MemoryStore(list):
         user_id: Owner of every read and write. Required.
         uri: LanceDB directory or URI. Defaults to ``".lancedb"``.
         table_name: LanceDB table name. Defaults to ``"memories"``.
-        extraction_lm: DSPy LM used by extraction and reconciliation. ``None``
-            uses the active DSPy LM at call time.
-        embedding_lm: DSPy embedding LM. ``None`` uses the upstream default.
+        extraction_lm: Model string or DSPy LM used by extraction and
+            reconciliation. ``None`` uses the active DSPy LM at call time.
+        embedding_lm: Model string or DSPy embedding LM. ``None`` uses the
+            upstream default.
         embedding_dim: Vector dimension. ``None`` infers it from an existing
             table or an embedding probe.
         reranker_lm: Reranker model string, ``dspy.LM``, or LanceDB
@@ -308,6 +321,8 @@ class MemoryStore(list):
         names = _tool_names(name_prefix)
         tool_cls = load_tool(_LOAD_TOOL_MESSAGE)
         resolved_scope = normalize_scope(scope)
+        extraction_lm = _resolve_lm(extraction_lm, "extraction_lm")
+        embedding_lm = _resolve_lm(embedding_lm, "embedding_lm")
         extraction_lm_explicit = extraction_lm is not None
         if extraction_lm is None:
             import dspy
