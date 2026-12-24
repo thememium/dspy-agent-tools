@@ -9,7 +9,7 @@ import pytest
 
 from dspy_agent_tools import MemoryStore
 from dspy_agent_tools.memory import MemoryStore as ExportedMemoryStore
-from dspy_agent_tools.memory.tools import _format_value
+from dspy_agent_tools.memory.tools import _format_value, _resolve_embedding_lm
 
 from .helpers import FakeRecord, build_memory, by_name
 
@@ -157,6 +157,68 @@ class TestConstruction:
         assert resolved.kwargs["api_base"] == "https://openrouter.ai/api/v1"
         assert resolved.kwargs["api_key"] == "or-key"
         assert "api_base" not in lm.kwargs
+
+    def test_non_openrouter_embedding_string_has_no_endpoint_options(self, monkeypatch):
+        monkeypatch.delenv("OPENROUTER_API_BASE", raising=False)
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        _, _, captured = build_memory(
+            monkeypatch,
+            embedding_lm="openai/text-embedding-3-small",
+        )
+
+        kwargs = captured["embedding_lm"].kwargs
+        assert "api_base" not in kwargs
+        assert "api_key" not in kwargs
+
+    def test_explicit_openrouter_lm_keeps_its_own_endpoint_and_key(self, monkeypatch):
+        class FakeLM:
+            def __init__(self, model, kwargs):
+                self.model = model
+                self.kwargs = dict(kwargs)
+
+            def copy(self, **kwargs):
+                return FakeLM(self.model, {**self.kwargs, **kwargs})
+
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        with_api_base = FakeLM(
+            "openrouter/openai/text-embedding-3-small",
+            {"api_base": "https://custom/v1"},
+        )
+        assert _resolve_embedding_lm(with_api_base) is with_api_base
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+        resolved = _resolve_embedding_lm(with_api_base)
+        assert resolved is not with_api_base
+        assert resolved.kwargs == {
+            "api_base": "https://custom/v1",
+            "api_key": "or-key",
+        }
+
+        with_base_url = FakeLM(
+            "openrouter/openai/text-embedding-3-small",
+            {"base_url": "https://proxy/v1"},
+        )
+        resolved = _resolve_embedding_lm(with_base_url)
+        assert resolved.kwargs == {
+            "base_url": "https://proxy/v1",
+            "api_base": "https://proxy/v1",
+            "api_key": "or-key",
+        }
+
+        with_api_key = FakeLM(
+            "openrouter/openai/text-embedding-3-small",
+            {"api_key": "own-key"},
+        )
+        resolved = _resolve_embedding_lm(with_api_key)
+        assert resolved.kwargs == {
+            "api_key": "own-key",
+            "api_base": "https://openrouter.ai/api/v1",
+        }
+
+        without_copy = SimpleNamespace(
+            model="openrouter/openai/text-embedding-3-small", kwargs={}
+        )
+        assert _resolve_embedding_lm(without_copy) is without_copy
 
     def test_tool_schemas_have_expected_parameters(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch, mode="structured", allow_extract=True)
