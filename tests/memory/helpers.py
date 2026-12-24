@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from dspy_agent_tools import MemoryStore
@@ -171,7 +172,10 @@ def build_memory(
     monkeypatch.setattr(
         "dspy_agent_tools.memory.tools.create_backend", fake_create_backend
     )
-    options: dict[str, Any] = {"user_id": "edward"}
+    options: dict[str, Any] = {
+        "user_id": "edward",
+        "embedding_lm": SimpleNamespace(model="embed-lm"),
+    }
     options.update(kwargs)
     return MemoryStore(**options), backend, captured
 

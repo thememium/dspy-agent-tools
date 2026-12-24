@@ -128,6 +128,36 @@ class TestConstruction:
         with pytest.raises(ValueError, match="extraction_lm"):
             build_memory(monkeypatch, extraction_lm="")
 
+    def test_openrouter_embeddings_use_openai_compatible_endpoint(self, monkeypatch):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+        _, _, captured = build_memory(
+            monkeypatch,
+            embedding_lm="openrouter/openai/text-embedding-3-small",
+        )
+
+        embedding_lm = captured["embedding_lm"]
+        assert embedding_lm.model == "openrouter/openai/text-embedding-3-small"
+        assert embedding_lm.kwargs["api_base"] == "https://openrouter.ai/api/v1"
+        assert embedding_lm.kwargs["api_key"] == "or-key"
+
+    def test_missing_embedding_lm_raises(self, monkeypatch):
+        with pytest.raises(ValueError, match="embedding_lm is required"):
+            build_memory(monkeypatch, embedding_lm=None)
+
+    def test_explicit_openrouter_embedding_lm_gets_missing_endpoint(self, monkeypatch):
+        import dspy
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+        lm = dspy.LM("openrouter/openai/text-embedding-3-small")
+        _, _, captured = build_memory(monkeypatch, embedding_lm=lm)
+
+        resolved = captured["embedding_lm"]
+        assert resolved is not lm
+        assert resolved.model == lm.model
+        assert resolved.kwargs["api_base"] == "https://openrouter.ai/api/v1"
+        assert resolved.kwargs["api_key"] == "or-key"
+        assert "api_base" not in lm.kwargs
+
     def test_tool_schemas_have_expected_parameters(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch, mode="code", allow_extract=True)
         tools = by_name(store)

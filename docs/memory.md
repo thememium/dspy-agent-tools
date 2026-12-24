@@ -26,8 +26,7 @@ from dspy_agent_tools import MemoryStore
 
 memory = MemoryStore(
     user_id="edward",
-    # Embeddings are required for every search and save; pass the model
-    # explicitly instead of relying on the SDK's OpenRouter default.
+    # Embeddings are required for every search and save.
     embedding_lm="openrouter/openai/text-embedding-3-small",
 )
 
@@ -141,7 +140,12 @@ The default surface has six tools. Server-side LLM extraction and deletion
 are opt-in:
 
 ```python
-MemoryStore(user_id="edward", allow_extract=True, allow_delete=True)
+MemoryStore(
+    user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
+    allow_extract=True,
+    allow_delete=True,
+)
 ```
 
 By default the agent extracts the facts itself and passes them to
@@ -150,7 +154,11 @@ By default the agent extracts the facts itself and passes them to
 `name_prefix` renames every tool, defaulting to `"memory"`:
 
 ```python
-MemoryStore(user_id="edward", name_prefix="user_memory")
+MemoryStore(
+    user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
+    name_prefix="user_memory",
+)
 # user_memory_search, user_memory_get, ...
 ```
 
@@ -203,7 +211,7 @@ not through a global `memory.configure()` call. Each role has its own parameter:
 | Constructor argument | Used for | Default |
 | --- | --- | --- |
 | `extraction_lm` | `memory_extract` and optional LLM reconciliation in `memory_save` | Active `dspy.settings.lm` at `MemoryStore(...)` construction |
-| `embedding_lm` | Embedding every memory and every search query; required for all reads and writes | `dspy.LM("openrouter/openai/text-embedding-3-small")` from the SDK |
+| `embedding_lm` | Embedding every memory and every search query; required for all reads and writes | Required; no default |
 | `embedding_dim` | Vector column dimension; must match `embedding_lm` | Inferred from an existing table or an embedding probe |
 | `reranker_lm` | Cross-encoder reranking for search | `None` (disabled) |
 
@@ -235,7 +243,10 @@ import dspy
 from dspy_agent_tools import MemoryStore
 
 dspy.configure(lm=dspy.LM("openrouter/openai/gpt-oss-120b"))
-memory = MemoryStore(user_id="edward")
+memory = MemoryStore(
+    user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
+)
 ```
 
 If no DSPy LM is active at construction, the default is resolved lazily on the
@@ -246,10 +257,11 @@ agent extracts facts itself. Opt into `allow_extract=True` when the agent
 should have the LLM-backed `memory_extract` tool.
 
 `embedding_lm` is the one model every store needs: saving, duplicate
-detection, and searching all embed content, so pass one explicitly in the demo.
-The default `embedding_lm` is hosted by OpenRouter, so set
-`OPENROUTER_API_KEY` if you rely on it, or pass an explicit `embedding_lm` for
-your provider before constructing a new store or running search/save calls.
+detection, and searching all embed content. It has no default; omitting it
+raises `ValueError`. OpenRouter model strings use OpenRouter's
+OpenAI-compatible endpoint (set `OPENROUTER_API_KEY`). Other providers need an
+explicit `dspy.LM` with `api_base` or an OpenAI-compatible `openai/<model>`
+endpoint.
 
 The embedding model defines the table schema. Opening an existing table with a
 different `embedding_dim` raises `ValueError`; the adapter never drops and
@@ -305,7 +317,7 @@ memory = MemoryStore(
 | `conversation_id` | `None` | Optional conversation filter and ownership dimension. |
 | `scope` | `{}` | Custom hierarchical ownership/query dimensions. |
 | `extraction_lm` | active DSPy LM | Used by extraction and reconciliation. |
-| `embedding_lm` | SDK default | `dspy.LM("openrouter/openai/text-embedding-3-small")`. |
+| `embedding_lm` | required | Model string or `dspy.LM`; omitting it raises `ValueError`. |
 | `embedding_dim` | inferred | From an existing table or an embedding probe. |
 | `reranker_lm` | `None` | Model string, `dspy.LM`, or LanceDB `Reranker`. |
 | `query_type` | `"hybrid"` | `"hybrid"` or `"vector"`. |
@@ -349,17 +361,20 @@ from dspy_agent_tools import MemoryStore
 
 user_memory = MemoryStore(
     user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     name_prefix="user_memory",
     mode="code",
 )
 agent_memory = MemoryStore(
     user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"agent": "coding-agent"},
     name_prefix="agent_memory",
     mode="code",
 )
 project_memory = MemoryStore(
     user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"agent": "coding-agent", "repository": "dspy-agent-tools"},
     name_prefix="project_memory",
     mode="code",
@@ -394,12 +409,18 @@ knowledge = MemoryStore(
     uri="./data/knowledge",
     table_name="documentation",
     user_id="engineering",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     name_prefix="knowledge",
     read_only=True,
     mode="code",
 )
 
-memory = MemoryStore(uri="./data/memory", user_id="edward", mode="code")
+memory = MemoryStore(
+    uri="./data/memory",
+    user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
+    mode="code",
+)
 
 agent = dspy.RLM(
     "question -> answer",
@@ -419,7 +440,10 @@ the program's DSPy signature to label and order the user and assistant turns,
 then runs the same `upsert_memories(extract=True)` path as `memory_extract`:
 
 ```python
-memory = MemoryStore(user_id="edward")
+memory = MemoryStore(
+    user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
+)
 agent = dspy.ReAct("question -> answer", tools=memory)
 
 result = agent(question="How should I design my memory system?")
@@ -502,7 +526,11 @@ agent = dspy.RLM(
     "task -> report",
     tools=Toolbox(
         [
-            MemoryStore(user_id="edward", mode="code"),
+            MemoryStore(
+                user_id="edward",
+                embedding_lm="openrouter/openai/text-embedding-3-small",
+                mode="code",
+            ),
             Skills("./skills", mode="code"),
             MCP(command="my-mcp-server"),
             bash_exec,
@@ -519,7 +547,13 @@ guidance alongside the other families:
 from dspy_agent_tools import MemoryStore, Patch
 
 agent = dspy.ReAct("question -> answer")
-Patch(agent, tools=MemoryStore(user_id="edward"))
+Patch(
+    agent,
+    tools=MemoryStore(
+        user_id="edward",
+        embedding_lm="openrouter/openai/text-embedding-3-small",
+    ),
+)
 ```
 
 When `MemoryStore` tools are wrapped in `Sandbox`, they stay in the host process

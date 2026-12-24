@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -193,6 +194,58 @@ def _resolve_lm(value: Any, name: str) -> Any:
     return dspy.LM(model)
 
 
+_OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
+
+
+def _embedding_endpoint(model: str) -> dict[str, Any]:
+    """Return OpenAI-compatible endpoint options for supported providers."""
+    if not model.startswith("openrouter/"):
+        return {}
+    options: dict[str, Any] = {
+        "api_base": os.getenv("OPENROUTER_API_BASE") or _OPENROUTER_API_BASE
+    }
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if api_key:
+        options["api_key"] = api_key
+    return options
+
+
+def _resolve_embedding_lm(value: Any) -> Any:
+    """Resolve an embedding LM and route OpenRouter via its OpenAI-compatible endpoint.
+
+    DSPy 3.5+ rejects hosted embedding models whose provider prefix is not
+    ``openai/`` or ``azure/``. The memory SDK rewrites a model to ``openai/<id>``
+    when ``api_base`` is set, so OpenRouter models need its base URL.
+    """
+    if value is None:
+        raise ValueError("embedding_lm is required")
+    if isinstance(value, str):
+        model = value.strip()
+        if not model:
+            raise ValueError("embedding_lm must be a non-empty model string")
+        import dspy
+
+        return dspy.LM(model, **_embedding_endpoint(model))
+    model = getattr(value, "model", None)
+    if not isinstance(model, str) or not model.startswith("openrouter/"):
+        return value
+    options = _embedding_endpoint(model)
+    lm_kwargs = getattr(value, "kwargs", None)
+    if isinstance(lm_kwargs, Mapping):
+        if lm_kwargs.get("api_base"):
+            options.pop("api_base", None)
+        elif lm_kwargs.get("base_url"):
+            options["api_base"] = lm_kwargs["base_url"]
+        if lm_kwargs.get("api_key"):
+            options.pop("api_key", None)
+    if not options:
+        return value
+    copy = getattr(value, "copy", None)
+    if not callable(copy):
+        return value
+    return copy(**options)
+
+
 def _tool_names(name_prefix: Any) -> dict[str, str]:
     if not isinstance(name_prefix, str):
         raise TypeError("name_prefix must be a string")
@@ -226,8 +279,8 @@ class MemoryStore(list):
         table_name: LanceDB table name. Defaults to ``"memories"``.
         extraction_lm: Model string or DSPy LM used by extraction and
             reconciliation. ``None`` uses the active DSPy LM at call time.
-        embedding_lm: Model string or DSPy embedding LM. ``None`` uses the
-            upstream default.
+        embedding_lm: Model string or DSPy embedding LM; required.
+            Raises ``ValueError`` when omitted.
         embedding_dim: Vector dimension. ``None`` infers it from an existing
             table or an embedding probe.
         reranker_lm: Reranker model string, ``dspy.LM``, or LanceDB
@@ -328,7 +381,7 @@ class MemoryStore(list):
         tool_cls = load_tool(_LOAD_TOOL_MESSAGE)
         resolved_scope = normalize_scope(scope)
         extraction_lm = _resolve_lm(extraction_lm, "extraction_lm")
-        embedding_lm = _resolve_lm(embedding_lm, "embedding_lm")
+        embedding_lm = _resolve_embedding_lm(embedding_lm)
         extraction_lm_explicit = extraction_lm is not None
         if extraction_lm is None:
             import dspy

@@ -446,15 +446,21 @@ memory = MemoryStore(
 )
 
 agent = dspy.ReAct("question -> answer", tools=memory)
-worker = dspy.RLM("task -> report", tools=MemoryStore(user_id="edward", mode="code"))
+worker = dspy.RLM(
+    "task -> report",
+    tools=MemoryStore(
+        user_id="edward",
+        embedding_lm="openrouter/openai/text-embedding-3-small",
+        mode="code",
+    ),
+)
 ```
 
 Model strings and `dspy.LM` objects both work for `extraction_lm` and
-`embedding_lm`. Models have sensible defaults: `extraction_lm` uses the active
-DSPy LM (at construction, or the active LM on the next extract call or opt-in
-reconciled save if configured later), `embedding_lm` uses the SDK's
-OpenRouter-hosted default embedding model (so set `OPENROUTER_API_KEY` or pass
-`embedding_lm` explicitly), and reranking is enabled only when `reranker_lm` is
+`embedding_lm`. `embedding_lm` is required; `MemoryStore` raises `ValueError`
+when it is omitted. `extraction_lm` uses the active DSPy LM (at construction,
+or the active LM on the next extract call or opt-in reconciled save if
+configured later), and reranking is enabled only when `reranker_lm` is
 configured.
 
 Default tools are `memory_search`, `memory_get`, `memory_list`, `memory_save`,
@@ -467,9 +473,15 @@ Multiple stores can share one LanceDB table while isolating layers with scopes
 and `name_prefix`:
 
 ```python
-user_memory = MemoryStore(user_id="edward", name_prefix="user_memory", mode="code")
+user_memory = MemoryStore(
+    user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
+    name_prefix="user_memory",
+    mode="code",
+)
 project_memory = MemoryStore(
     user_id="edward",
+    embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"project": "dspy-agent-tools"},
     name_prefix="project_memory",
     mode="code",
