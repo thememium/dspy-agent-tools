@@ -1,0 +1,32 @@
+name: Check
+on: [pull_request, push]
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked --python 3.13
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run ty check && uv run deptry .
+      - run: uv run pytest -q -n 2 --dist worksteal
+      - run: uv run tests/consumer.py
+      - run: uv run examples/tune_discovery.py
+      - run: uv build
+      - name: Check the base install and DSPy consumer independently
+        run: |
+          wheel=$(realpath dist/*.whl)
+          uv run --isolated --no-project --with "$wheel" tests/test_smoke.py
+          uv venv "$RUNNER_TEMP/consumer" --python 3.13
+          uv pip install --python "$RUNNER_TEMP/consumer" "$wheel" dspy
+          "$RUNNER_TEMP/consumer/bin/python" tests/consumer.py
+          "$RUNNER_TEMP/consumer/bin/dat" check
+          "$RUNNER_TEMP/consumer/bin/dat" init plugin "$RUNNER_TEMP/example"
+          uv pip install --python "$RUNNER_TEMP/consumer" --no-deps "$RUNNER_TEMP/example"
+          "$RUNNER_TEMP/consumer/bin/dat" --plugin example check
+          "$RUNNER_TEMP/consumer/bin/dat" --plugin example run greet --name Ada
+          cp tests/consumer.py "$RUNNER_TEMP/consumer.py"
+          .venv/bin/ty check --python "$RUNNER_TEMP/consumer" "$RUNNER_TEMP/consumer.py"
