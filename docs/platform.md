@@ -18,7 +18,8 @@ Use `Toolbox` when you want discovery, execution policies or plugins.
 A plain function with type hints and a docstring works on its own. The optional decorator attaches a frozen `ToolSpec`. Direct calls keep the original function's signature and return value.
 
 ```python
-from dspy_agent_tools import Toolbox, tool
+import dspy
+from dspy_agent_tools import tool
 
 
 @tool(
@@ -26,7 +27,9 @@ from dspy_agent_tools import Toolbox, tool
     family="support",
     summary="Look up a ticket by ID.",
     aliases=["case status", "issue state"],
-    examples=["Is case T-1 closed?"],
+    when="Checking the status of a known ticket.",
+    avoid="Opening a new ticket.",
+    examples=[{"ticket_id": "T-1"}],
     effects=["read"],
     read_only=True,
     timeout=5,
@@ -37,10 +40,21 @@ def lookup(ticket_id: str) -> dict:
     return {"id": ticket_id, "status": "open"}
 
 
-with Toolbox([lookup], mode="code") as tools:
-    entry = tools.search("case status")[0]
-    print(entry.name, entry.spec, entry.schema)
-    print(tools.call(entry.name, ticket_id="T-1").data)
+agent = dspy.ReAct("task -> answer", tools=[lookup])
+print(dspy.Tool(lookup).desc)
+```
+
+The decorator updates the function's docstring in place. If supplied, `name` sets its Python `__name__` and DSPy tool name. The original docstring is retained for comparison. Only put public examples in the metadata, since all rendered guidance can reach the model. Dictionary examples must be JSON serializable and bind to the function signature. Plain text examples still work. Timeout and caching settings apply only through Toolbox.
+
+```text
+Look up a ticket by ID.
+Return the current status of a support ticket. Pass an ID like T-1.
+Use when: Checking the status of a known ticket.
+Avoid: Opening a new ticket.
+Also known as: case status, issue state
+Examples:
+- {"ticket_id": "T-1"}
+Effects: read-only
 ```
 
 Use aliases for words people actually search for. BM25 gives names and aliases more weight than the summary, examples and parameter names. With no summary, discovery indexes the docstring. Full details always include the execution docstring. `family` selects an existing [Patch](patch.md) guidance section when the key matches. Other family keys remain available to consumers. Effects are descriptive labels. A read-only declaration enables optional retries and caching, so only set it when repeating a call is safe.
@@ -91,12 +105,75 @@ For microVM execution use the `[sandbox]` extra. Use `Toolbox([read_file]).with_
 
 ## Evaluate tools
 
+### Compare direct ReAct descriptions
+
+Inspect both descriptions locally with `uv run dat inspect bash_ripgrep`. The `original_description` field is the baseline and `description` is the current DSPy description. The adapter may flatten whitespace or encode the tool as a provider schema.
+
+For a small trial with your configured provider, run the following command. **This makes real LM requests and can incur charges.** Each prompt is run twice per repetition, and ReAct can make multiple LM calls per run.
+
+```sh
+uv run dat eval compare --dataset coding --model openai/gpt-4o-mini --limit 5 --runs 1 --details
+```
+
+Remove `--limit` and use `--runs 5` for 1,000 agent runs over 100 prompts. Use `--seed` to reproduce the sample and order, and `--max-iters` to control the iteration budget. The CLI disables caching and sets temperature to zero. For a compatible local server, supply `--api-base http://127.0.0.1:8080/v1 --model openai/local-model`. A custom endpoint receives `DAT_API_KEY` if set, otherwise a placeholder.
+
+- **Raw and spec** share names, schemas, prompts and tool order. Raw uses the original docstring. Spec uses the rendered description. The runner randomizes the tools and variant order for each pair.
+- **Selection** counts the first underlying tool on the 90 tool-required prompts. **Unnecessary call rate** covers the ten prompts that require no tool. Lower is better for this second metric.
+- **Paired selection** reports wins, losses and the change in selection rate, computed as spec minus raw. A delta of 0.05 means five percentage points. The 95% bootstrap interval resamples prompts 2,000 times, keeping repeated trials together. If it includes zero, the direction is uncertain. Tiny samples and all-tie results give limited evidence.
+- **Completion** on the synthetic coding set requires a schema-valid call to the labeled tool, a matching argument fragment and a final answer containing the simulated reply. No-tool cases require the expected answer without a call. This tests routing and response handling. It cannot establish whether a real edit, deletion or shell command would succeed. The hand-authored labels in [benchmark.py](../src/dspy_agent_tools/benchmark.py) encode tool preferences. Review them against your workflow.
+- Compare call counts and reported token usage too. `--details` includes each prompt, tool order, actual tool choices, validity and completion. Redirect stdout to save JSON. Other datasets omit fixture grades and report null completion.
+
+To grade your own prompts, pass the same list of functions you would give to ReAct. The comparison substitutes simulated functions for every original tool. A custom simulator and grader are ordinary Python code and do run.
+
+```python
+import dspy
+from dspy_agent_tools import bash_ripgrep, read_file
+from dspy_agent_tools.eval import Case, ToolEval
+
+cases = [
+    Case(
+        "Where is load_cart defined?",
+        ("bash_ripgrep",),
+        lambda p: "cart.py" in p.answer,
+    ),
+    Case(
+        "Read VERSION and report the version.",
+        ("read_file",),
+        lambda p: "1.2.3" in p.answer,
+    ),
+    Case("Uppercase apple.", (), lambda p: p.answer.strip() == "APPLE"),
+]
+
+
+def simulate(name, args):
+    if name == "bash_ripgrep" and "load_cart" in args["pattern"]:
+        return "cart.py:12:def load_cart():"
+    if name == "read_file" and args["path"] == "VERSION":
+        return ("    1 | 1.2.3", "abc12345")
+    return {"error": "No matching fixture"}
+
+
+report = ToolEval([bash_ripgrep, read_file], cases).compare(
+    lm=dspy.LM("openai/gpt-4o-mini", temperature=0, cache=False),
+    simulate=simulate,
+    runs=3,
+)
+print(report["paired"])
+```
+
+Use `Case(query, ())` for a no-tool prompt. Without a simulator or fixture, the double returns a generic acknowledgment. Only graded cases contribute to completion.
+
+### Evaluate retrieval offline
+
+
 ```sh
 uv run dat eval core
 uv run dat eval paraphrases
 ```
 
 These commands run retrieval only. The 15 core queries are regression examples used to tune aliases. The eight paraphrases are a separate diagnostic set. Scores are fractions of queries with an acceptable result in the top 1, 3 or 5.
+
+### Run an agent with live tools
 
 For an agent evaluation, supply your own cases with a grading function. This executes real tools and uses your configured LM. Give the agent a disposable workspace and suitable permissions. Even a short evaluation can spend provider credits or change files.
 
@@ -122,6 +199,8 @@ print(report)
 The evaluator reads DSPy 3.4 ReAct trajectories and 3.5 ReAct history. Selection scores the first underlying tool. Argument validity checks the tool schema. Calls count discovery round trips and exclude finish or submit. Completion uses graded cases. Recovery measures completion on graded cases that encountered a tool failure. Token counts use reported LM usage. Metrics without observations are `None`. Use `input_field="question"` for a different agent signature.
 
 Try `uv run python examples/tune_discovery.py` for a [working BestOfN example](../examples/tune_discovery.py). It uses scripted candidate descriptions, ranks them with the discovery benchmark and scores the winner on two separate prompts. Pass `--model provider/model` to generate candidates with a configured provider. That option sends the example tool description to the provider and can incur charges. The script prints suggestions without editing source files.
+
+Add `--objective selection --model provider/model` to the BestOfN example to score each proposal using paired ReAct calls on training cases, then compare the selected description on held-out prompts. This makes additional model requests for every candidate.
 
 For DSPy optimization, keep training examples separate from evaluation prompts. Use a grader as the optimizer metric, then compare the original and compiled agents on the same held-out cases. Check both completion and call counts before adopting a change.
 

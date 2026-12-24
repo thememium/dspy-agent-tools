@@ -56,7 +56,17 @@ def main():
         "--model",
         help="Opt in to a provider model with up to four candidate generations.",
     )
+    parser.add_argument(
+        "--objective",
+        choices=["discovery", "selection"],
+        default="discovery",
+        help="Rank proposals by offline retrieval or actual ReAct tool selection.",
+    )
     args = parser.parse_args()
+    if args.objective == "selection" and not args.model:
+        parser.error(
+            "--objective selection requires --model and makes repeated LM calls"
+        )
     baseline = "Return a shipment's current location by order ID."
     answers = [
         {"summary": baseline, "aliases": ["shipping"]},
@@ -66,25 +76,41 @@ def main():
         },
     ]
     lm = dspy.LM(args.model) if args.model else DummyLM(answers)
+    judge = (
+        dspy.LM(args.model, cache=False, temperature=0)
+        if args.objective == "selection"
+        else None
+    )
+
+    def reward(inputs, pred):
+        if judge is None:
+            return score(pred.summary, pred.aliases, TRAIN)
+        with catalog(pred.summary, pred.aliases) as tools:
+            return ToolEval(tools, TRAIN).compare(lm=judge)["spec"]["selection"]
+
     chooser = dspy.BestOfN(
         module=dspy.Predict(Describe),
         N=4 if args.model else len(answers),
-        reward_fn=lambda inputs, pred: score(pred.summary, pred.aliases, TRAIN),
+        reward_fn=reward,
         threshold=1.0,
     )
     with dspy.context(lm=lm):
         best = chooser(description=baseline)
-    print(
-        json.dumps(
-            {
-                "summary": best.summary,
-                "aliases": best.aliases,
-                "held_out_before": score(baseline, [], HELD_OUT),
-                "held_out_after": score(best.summary, best.aliases, HELD_OUT),
-            },
-            indent=2,
+    output = {"summary": best.summary, "aliases": best.aliases}
+    if judge is None:
+        output.update(
+            held_out_before=score(baseline, [], HELD_OUT),
+            held_out_after=score(best.summary, best.aliases, HELD_OUT),
         )
-    )
+    else:
+        with catalog(best.summary, best.aliases) as tools:
+            report = ToolEval(tools, HELD_OUT).compare(lm=judge)
+        output.update(
+            held_out_before=report["raw"]["selection"],
+            held_out_after=report["spec"]["selection"],
+            paired=report["paired"]["selection"],
+        )
+    print(json.dumps(output, indent=2))
 
 
 if __name__ == "__main__":
