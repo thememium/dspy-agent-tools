@@ -69,6 +69,8 @@ def _is_junk(element) -> bool:
 
 
 @tool(
+    when="You need a raw response or API payload.",
+    examples=[{"url": "https://example.org/data.json"}],
     family="shell",
     aliases=["HTTP request", "JSON API", "raw response", "headers"],
     effects=["network"],
@@ -102,6 +104,9 @@ def bash_curl(url: str, options: str = "-sSL") -> str:
 
 
 @tool(
+    when="You need readable text from a known page.",
+    avoid="Looking up an unknown URL. Use web_search instead.",
+    examples=[{"url": "https://example.org/guide"}],
     family="shell",
     aliases=["read webpage", "extract article", "download URL", "markdown"],
     effects=["network"],
@@ -192,6 +197,8 @@ def bash_fetch(url: str, options: str = "-sSL") -> str:
 
 
 @tool(
+    when="You need the immediate entries in a directory.",
+    examples=[{"path": "src"}],
     family="shell",
     aliases=["list directory", "folder contents"],
     effects=["read"],

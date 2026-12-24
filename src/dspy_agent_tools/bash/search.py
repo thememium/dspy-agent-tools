@@ -59,6 +59,9 @@ def _run_search(
 
 
 @tool(
+    when="You know a symbol or text fragment but need its location.",
+    avoid="Filename matching. Use bash_find instead.",
+    examples=[{"pattern": "class User", "path": "src"}],
     family="shell",
     aliases=[
         "grep",
@@ -114,6 +117,7 @@ def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
 
 
 @tool(
+    when="You need separate results for multiple content patterns in one call.",
     family="shell",
     aliases=["multiple regex searches"],
     effects=["read"],
@@ -169,6 +173,8 @@ def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
 
 
 @tool(
+    when="You have a filename or a filename regex.",
+    examples=[{"pattern": "^config[.]toml$"}],
     family="shell",
     aliases=["locate files by name", "recursive filenames"],
     effects=["read"],
@@ -215,6 +221,7 @@ def bash_find(pattern: str | None = None, path: str = ".", options: str = "") ->
 
 
 @tool(
+    when="You need separate results for multiple filename regexes in one call.",
     family="shell",
     aliases=["multiple filename searches"],
     effects=["read"],
@@ -265,6 +272,8 @@ def bash_find_batch(searches: list[dict[str, str]]) -> str:
 
 
 @tool(
+    when="The path pattern contains wildcards.",
+    examples=[{"pattern": "tests/**/*.py"}],
     family="shell",
     aliases=["wildcard", "match path pattern"],
     effects=["read"],
@@ -315,6 +324,7 @@ def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
 
 
 @tool(
+    when="You need separate results for multiple glob patterns in one call.",
     family="shell",
     aliases=["multiple wildcard patterns"],
     effects=["read"],

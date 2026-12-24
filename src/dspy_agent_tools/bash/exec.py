@@ -12,6 +12,9 @@ _CD_PATTERN = re.compile(r"^\s*cd\s+(\S+)\s*&&\s*")
 
 
 @tool(
+    when="A build, test or version-control command is required.",
+    avoid="Reading a known text file. Use read_file instead.",
+    examples=[{"command": "git status --short"}],
     family="shell",
     aliases=[
         "git status",
