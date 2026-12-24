@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from statistics import median
+from statistics import mean, median
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from .benchmark import CODING
 from .toolbox import Toolbox
 
 
@@ -17,6 +18,8 @@ class Case:
     query: str
     expected: tuple[str, ...]
     check: Callable[[Any], bool] | None = None
+    # The coding benchmark uses a synthetic reply, never a real tool call.
+    fixture: tuple[str, str] | None = None
 
 
 CODING_BASICS = (
@@ -52,6 +55,11 @@ PARAPHRASES = (
 _DATASETS = {
     "coding-basics": CODING_BASICS,
     "core": CORE_CASES,
+    "coding": tuple(
+        Case(query, (name,) if name else (), fixture=(fragment, answer))
+        for name, records in CODING.items()
+        for query, fragment, answer in records
+    ),
     "paraphrases": PARAPHRASES,
 }
 
@@ -105,12 +113,37 @@ class ToolEval:
     ):
         self.tools = tools if isinstance(tools, Toolbox) else Toolbox(tools)
         self.cases = _DATASETS[dataset] if isinstance(dataset, str) else tuple(dataset)
-        if not self.cases or any(not case.expected for case in self.cases):
-            raise ValueError("Each evaluation needs prompts and expected tool names")
+        if not self.cases:
+            raise ValueError("An evaluation needs at least one case")
+
+    def compare(
+        self,
+        *,
+        lm: Any,
+        runs: int = 1,
+        seed: int = 42,
+        max_iters: int = 3,
+        limit: int | None = None,
+        simulate: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> dict[str, Any]:
+        """Pair raw and rendered direct ReAct descriptions against inert tool doubles."""
+        from .comparison import compare
+
+        return compare(
+            self,
+            lm=lm,
+            runs=runs,
+            seed=seed,
+            max_iters=max_iters,
+            limit=limit,
+            simulate=simulate,
+        )
 
     def discovery(self) -> dict[str, Any]:
         rows: list[dict[str, Any]] = []
         for case in self.cases:
+            if not case.expected:
+                continue
             names = [e.name for e in self.tools.search(case.query)]
             rank = next((i for i, n in enumerate(names, 1) if n in case.expected), None)
             rows.append(
@@ -135,62 +168,101 @@ class ToolEval:
         self, agent: Callable[..., Any], *, input_field: str = "task"
     ) -> dict[str, Any]:
         """Run real calls. Only graded cases contribute to task completion."""
-        schemas = {e.name: e.schema for e in self.tools.entries}
-        valid, selected, completed, recovered, calls, tokens = [], [], [], [], [], []
-        rows: list[dict[str, Any]] = []
-        prefix = self.tools.name_prefix
-        for case in self.cases:
-            prediction = agent(**{input_field: case.query})
-            attempted = []
-            failed = False
-            count = 0
-            for raw_name, args, observation, is_error in _calls(prediction):
-                count += 1
-                failed |= is_error or (
-                    isinstance(observation, dict) and bool(observation.get("error"))
-                )
-                if raw_name in (prefix + "search_tools", prefix + "get_tool_details"):
-                    continue
-                name = raw_name
-                if name == prefix + "call_tool":
-                    name = args.get("name")
-                    args = args.get("arguments") or {}
-                attempted.append(name)
-                schema = schemas.get(name)
-                valid.append(
-                    schema is not None
-                    and isinstance(args, dict)
-                    and Draft202012Validator(schema).is_valid(args)
-                    and (
-                        schema.get("additionalProperties") is True
-                        or args.keys() <= schema.get("properties", {}).keys()
-                    )
-                )
-            calls.append(count)
-            selected.append(bool(attempted and attempted[0] in case.expected))
-            passed = bool(case.check(prediction)) if case.check else None
-            if passed is not None:
-                completed.append(passed)
-                if failed:
-                    recovered.append(passed)
-            usage = getattr(prediction, "get_lm_usage", lambda: None)() or {}
-            totals = [v["total_tokens"] for v in usage.values() if "total_tokens" in v]
-            if totals:
-                tokens.append(sum(totals))
-            rows.append(
-                {
-                    "query": case.query,
-                    "tools": attempted,
-                    "passed": passed,
-                    "calls": count,
-                }
+        if any(case.fixture for case in self.cases):
+            raise ValueError(
+                "Synthetic fixtures require compare() to avoid live tool execution"
             )
-        return {
-            "selection": _ratio(selected),
-            "argument_validity": _ratio(valid),
-            "completion": _ratio(completed),
-            "recovery": _ratio(recovered),
-            "median_calls": median(calls),
-            "median_tokens": median(tokens) if tokens else None,
-            "cases": rows,
-        }
+        rows = [
+            _score(self.tools, case, agent(**{input_field: case.query}))
+            for case in self.cases
+        ]
+        return {**_summary(rows), "cases": rows}
+
+
+def _score(tools: Toolbox, case: Case, prediction: Any) -> dict[str, Any]:
+    schemas = {e.name: e.schema for e in tools.entries}
+    prefix = tools.name_prefix
+    attempted = []
+    valid = []
+    failed = False
+    count = 0
+    observed = False
+    for raw_name, args, observation, is_error in _calls(prediction):
+        count += 1
+        failed |= is_error or (
+            isinstance(observation, dict) and bool(observation.get("error"))
+        )
+        if tools.mode and raw_name in (
+            prefix + "search_tools",
+            prefix + "get_tool_details",
+        ):
+            continue
+        name = raw_name
+        if raw_name == prefix + "call_tool" and raw_name not in schemas:
+            name = args.get("name")
+            args = args.get("arguments") or {}
+        attempted.append(name)
+        schema = schemas.get(name)
+        valid.append(
+            schema is not None
+            and isinstance(args, dict)
+            and Draft202012Validator(schema).is_valid(args)
+            and (
+                schema.get("additionalProperties") is True
+                or args.keys() <= schema.get("properties", {}).keys()
+            )
+        )
+        if (
+            case.fixture
+            and valid[-1]
+            and name in case.expected
+            and observation == case.fixture[1]
+        ):
+            observed = True
+    passed = bool(case.check(prediction)) if case.check else None
+    if case.fixture:
+        answer = str(prediction.answer).strip().casefold()
+        expected = case.fixture[1].casefold()
+        passed = (
+            (observed and expected in answer)
+            if case.expected
+            else (not count and answer.rstrip(".") == expected)
+        )
+    selected = (
+        bool(attempted and attempted[0] in case.expected)
+        if case.expected
+        else not count
+    )
+    usage = getattr(prediction, "get_lm_usage", lambda: None)() or {}
+    totals = [v["total_tokens"] for v in usage.values() if "total_tokens" in v]
+    return {
+        "query": case.query,
+        "expected": case.expected,
+        "tools": attempted,
+        "selected": selected,
+        "passed": passed,
+        "calls": count,
+        "failed": failed,
+        "valid": valid,
+        "tokens": sum(totals) if totals else None,
+    }
+
+
+def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    calls = [r["calls"] for r in rows]
+    tokens = [r["tokens"] for r in rows if r["tokens"] is not None]
+    return {
+        "selection": _ratio([r["selected"] for r in rows if r["expected"]]),
+        "unnecessary_call_rate": _ratio(
+            [bool(r["calls"]) for r in rows if not r["expected"]]
+        ),
+        "argument_validity": _ratio([v for r in rows for v in r["valid"]]),
+        "completion": _ratio([r["passed"] for r in rows if r["passed"] is not None]),
+        "recovery": _ratio(
+            [r["passed"] for r in rows if r["passed"] is not None and r["failed"]]
+        ),
+        "median_calls": median(calls),
+        "mean_calls": mean(calls),
+        "median_tokens": median(tokens) if tokens else None,
+        "mean_tokens": mean(tokens) if tokens else None,
+    }

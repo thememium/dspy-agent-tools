@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import shutil
 from dataclasses import asdict
@@ -14,7 +15,8 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from . import bash, files, search
-from .eval import ToolEval
+from .eval import _DATASETS, ToolEval
+from .spec import original_doc
 from .toolbox import Toolbox
 from .toolbox.catalog import _details_record, _search_text
 
@@ -167,11 +169,44 @@ def main(argv: list[str] | None = None) -> int:
     init = subs.add_parser("init")
     init.add_argument("kind", choices=["coding-agent", "plugin"])
     init.add_argument("path", type=Path, nargs="?", default=Path("."))
-    subs.add_parser("eval").add_argument(
-        "dataset",
-        choices=["core", "coding-basics", "paraphrases"],
-        nargs="?",
-        default="core",
+    evaluation = subs.add_parser(
+        "eval",
+        help="Score discovery offline or compare direct tool descriptions with an LM",
+    )
+    evaluation.set_defaults(dataset="core")
+    actions = evaluation.add_subparsers(dest="action")
+    for dataset in _DATASETS:
+        actions.add_parser(
+            dataset, help=f"Offline retrieval on {dataset}"
+        ).set_defaults(dataset=dataset)
+    compare = actions.add_parser(
+        "compare", help="Run paired ReAct trials with simulated tools"
+    )
+    compare.add_argument("--dataset", choices=list(_DATASETS), default="coding")
+    compare.add_argument(
+        "--model", required=True, help="DSPy provider/model. Makes real LM requests."
+    )
+    compare.add_argument(
+        "--variants",
+        choices=["raw,spec"],
+        default="raw,spec",
+        help="Compare original and enriched descriptions in randomized order",
+    )
+    compare.add_argument(
+        "--api-base", help="Custom endpoint. Uses DAT_API_KEY or a local placeholder."
+    )
+    compare.add_argument(
+        "--runs", type=int, default=1, help="Paired repetitions per prompt"
+    )
+    compare.add_argument(
+        "--limit", type=int, help="Number of prompts to sample without replacement"
+    )
+    compare.add_argument("--seed", type=int, default=42)
+    compare.add_argument("--max-iters", type=int, default=3)
+    compare.add_argument(
+        "--details",
+        action="store_true",
+        help="Include per-prompt results and tool order",
     )
     opts = parser.parse_args(argv)
     try:
@@ -184,7 +219,29 @@ def main(argv: list[str] | None = None) -> int:
             Toolbox.from_plugins(*opts.plugin) if opts.plugin else Toolbox(CORE)
         ) as box:
             if opts.cmd == "eval":
-                _json(ToolEval(box, opts.dataset).discovery())
+                evaluation = ToolEval(box, opts.dataset)
+                if opts.action == "compare":
+                    import dspy
+
+                    config: dict[str, Any] = {}
+                    if opts.api_base:
+                        config.update(
+                            api_base=opts.api_base,
+                            api_key=os.environ.get("DAT_API_KEY", "local"),
+                        )
+                    lm = dspy.LM(opts.model, temperature=0, cache=False, **config)
+                    report = evaluation.compare(
+                        lm=lm,
+                        runs=opts.runs,
+                        seed=opts.seed,
+                        max_iters=opts.max_iters,
+                        limit=opts.limit,
+                    )
+                    if not opts.details:
+                        report.pop("pairs")
+                    _json({"dataset": opts.dataset, **report})
+                else:
+                    _json(evaluation.discovery())
             elif opts.cmd == "search":
                 print(_search_text(box.search(opts.query)))
             elif opts.cmd in ("run", "inspect"):
@@ -192,7 +249,15 @@ def main(argv: list[str] | None = None) -> int:
                 if entry is None:
                     parser.error(f"Unknown tool {opts.name!r}")
                 if opts.cmd == "inspect":
-                    _json({**_details_record(entry), "spec": asdict(entry.spec)})
+                    _json(
+                        {
+                            **_details_record(entry),
+                            "original_description": original_doc(
+                                entry.tool, entry.description
+                            ),
+                            "spec": asdict(entry.spec),
+                        }
+                    )
                 else:
                     result = box.call(
                         entry.name, **_arguments(parser, entry, opts.args)
