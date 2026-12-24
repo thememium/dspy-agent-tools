@@ -471,3 +471,19 @@ async def test_all_host_tools_skip_registration(tmp_path):
     await tools.prepare()
 
     assert tools._sent_tools == set()
+
+
+def test_fluent_sandbox_preserves_host_approval(tmp_path):
+    with (
+        Toolbox([add], mode="code")
+        .with_approval("add")
+        .with_sandbox(sandbox=FakeSandbox(tmp_path)) as box
+    ):
+        assert (
+            box[2](name="add", arguments={"a": 1, "b": 3})["error"]["code"]
+            == "APPROVAL_REQUIRED"
+        )
+        box.with_approval("add", lambda *_: True)
+        assert box[2](name="add", arguments={"a": 1, "b": 3}) == 4
+        with pytest.raises(ValueError, match="already sandboxed"):
+            box.with_sandbox()
