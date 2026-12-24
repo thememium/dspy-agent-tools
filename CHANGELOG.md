@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.1.32 (2026-12-24)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.31...v0.1.32)
+
+### 🚀 Enhancements
+
+- **memory**: enforce required embedding_lm and OpenRouter endpoint config ([cabcffa](https://github.com/thememium/dspy-agent-tools/commit/cabcffa66c294f963280fcb7e9a26af18305ad4e))
+
+### 💅 Refactors
+
+- **memory**: rename mode values from code/search to structured/string and update docs/tests ([3d205b0](https://github.com/thememium/dspy-agent-tools/commit/3d205b037207dc13d18746ce7cfb9b56ca05e149))
+- **memory**: add backend cache and refactor MemoryStore init ([9e86998](https://github.com/thememium/dspy-agent-tools/commit/9e869982a75970c22cc52db72932ea494307853d))
+
+### 🏡 Chore
+
+- **deps**: bump dspy-lancedb-memory to 0.1.15 and remove local editable source ([5f2d370](https://github.com/thememium/dspy-agent-tools/commit/5f2d3701b1cd4bffc40967f90d2c86dfe9942adf))
+
+### ✅ Tests
+
+- **memory**: add tests for _resolve_embedding_lm behavior ([a196796](https://github.com/thememium/dspy-agent-tools/commit/a19679662e836fd791141b91d56f2f8e3c98a7af))
+- **memory**: add tests for backend caching and key generation ([6dd7b9f](https://github.com/thememium/dspy-agent-tools/commit/6dd7b9fd4911f6fceb063c08dd8aebf57668493a))
+
+### 🎨 Styles
+
+- **test_tools.py**: break long build_memory call arguments ([7be71b3](https://github.com/thememium/dspy-agent-tools/commit/7be71b3628505ef9a3feb6b4437de820ef19c554))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.31 (2026-12-23)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.30...v0.1.31)
