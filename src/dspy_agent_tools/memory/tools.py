@@ -335,24 +335,6 @@ class MemoryStore(list):
 
             extraction_lm = getattr(dspy.settings, "lm", None)
 
-        backend, reranker = create_backend(
-            uri=uri,
-            table_name=table_name,
-            extraction_lm=extraction_lm,
-            embedding_lm=embedding_lm,
-            embedding_dim=embedding_dim,
-            reranker_lm=reranker_lm,
-            rerank_limit_multiplier=rerank_limit_multiplier,
-        )
-        self._backend = backend
-        self.reranker = reranker
-        self.store = backend.with_scope(
-            user_id=owner_id,
-            session_id=session_id or "",
-            conversation_id=conversation_id or "",
-            scope=resolved_scope,
-        )
-
         self.user_id = user_id
         self._owner_id = owner_id
         self.session_id = session_id or ""
@@ -362,14 +344,18 @@ class MemoryStore(list):
         self.table_name = table_name
         self.extraction_lm = extraction_lm
         self._extraction_lm_explicit = extraction_lm_explicit
+        self._embedding_lm = embedding_lm
+        self._embedding_dim = embedding_dim
+        self._reranker_lm = reranker_lm
+        self.rerank_limit_multiplier = rerank_limit_multiplier
+        _, reranker = self._bind_backend()
+        self.use_reranker = (
+            reranker is not None if use_reranker is None else bool(use_reranker)
+        )
         self.mode = mode
         self.name_prefix = name_prefix
         self.limit = limit
         self.query_type = query_type
-        self.use_reranker = (
-            reranker is not None if use_reranker is None else bool(use_reranker)
-        )
-        self.rerank_limit_multiplier = rerank_limit_multiplier
         self.min_relevance_score = min_relevance_score
         self.refine_factor = refine_factor
         self.similarity_threshold = similarity_threshold
@@ -403,8 +389,33 @@ class MemoryStore(list):
             return None
         return memory
 
+    def _bind_backend(self) -> tuple[Any, Any]:
+        """Bind this instance to the shared backend for its config and scope."""
+        backend, reranker = create_backend(
+            uri=self.uri,
+            table_name=self.table_name,
+            extraction_lm=self.extraction_lm,
+            embedding_lm=self._embedding_lm,
+            embedding_dim=self._embedding_dim,
+            reranker_lm=self._reranker_lm,
+            rerank_limit_multiplier=self.rerank_limit_multiplier,
+        )
+        self._backend = backend
+        self.reranker = reranker
+        self.store = backend.with_scope(
+            user_id=self._owner_id,
+            session_id=self.session_id,
+            conversation_id=self.conversation_id,
+            scope=self.scope,
+        )
+        return backend, reranker
+
     def _refresh_extraction_lm(self) -> None:
-        """Resolve a late ``dspy.configure(lm=...)`` when none was passed."""
+        """Resolve a late ``dspy.configure(lm=...)`` when none was passed.
+
+        Rebinds to the cached backend for the new LM instead of mutating a
+        shared backend, so stores with different extraction LMs stay isolated.
+        """
         if self._extraction_lm_explicit:
             return
         import dspy
@@ -412,7 +423,7 @@ class MemoryStore(list):
         current = getattr(dspy.settings, "lm", None)
         if current is not None and current is not self.extraction_lm:
             self.extraction_lm = current
-            self._backend._extraction_lm = current
+            self._bind_backend()
 
     @staticmethod
     def _memory_id(memory_id: str) -> str:

@@ -8,6 +8,9 @@ imports and runs without LanceDB, PyArrow, or the SDK.
 from __future__ import annotations
 
 import json
+import os
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +21,100 @@ _INSTALL_MESSAGE = (
     "dspy_agent_tools.MemoryStore requires dspy-lancedb-memory. "
     "Install it with: uv add 'dspy-agent-tools[memory]'"
 )
+
+_BACKEND_CACHE_MAX = 128
+_BACKEND_CACHE: OrderedDict[tuple[Any, ...], tuple[Any, Any]] = OrderedDict()
+_BACKEND_CACHE_LOCK = threading.Lock()
+
+
+def _clear_backend_cache() -> None:
+    """Drop cached backends; intended for tests and long-lived reconfiguration."""
+    with _BACKEND_CACHE_LOCK:
+        _BACKEND_CACHE.clear()
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return tuple(sorted((str(key), _freeze(item)) for key, item in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return tuple(sorted(repr(item) for item in value))
+    try:
+        hash(value)
+    except TypeError:
+        return repr(value)
+    return value
+
+
+def _embedding_key(embedding_lm: Any) -> Any:
+    """Key for the inputs the SDK reads from an embedding LM."""
+    if embedding_lm is None:
+        return None
+    if isinstance(embedding_lm, str):
+        return ("model", embedding_lm.strip())
+    model = getattr(embedding_lm, "model", None)
+    if not isinstance(model, str):
+        return ("object", id(embedding_lm))
+    kwargs = getattr(embedding_lm, "kwargs", None)
+    if isinstance(kwargs, Mapping):
+        return (
+            "lm",
+            model,
+            kwargs.get("api_base") or None,
+            kwargs.get("api_key") or None,
+        )
+    return ("lm", model, None, None)
+
+
+def _extraction_key(extraction_lm: Any) -> Any:
+    """Key for the extraction LM stored on the backend."""
+    if extraction_lm is None:
+        return None
+    if isinstance(extraction_lm, str):
+        return ("model", extraction_lm.strip())
+    model = getattr(extraction_lm, "model", None)
+    if not isinstance(model, str):
+        return ("object", id(extraction_lm))
+    if getattr(extraction_lm, "callbacks", None):
+        return ("object", id(extraction_lm))
+    kwargs = getattr(extraction_lm, "kwargs", None)
+    if isinstance(kwargs, Mapping):
+        return ("lm", model, _freeze(kwargs))
+    return ("lm", model, None)
+
+
+def _reranker_key(reranker_lm: Any) -> Any:
+    """Key for the reranker configuration read by ``_build_reranker``."""
+    if reranker_lm is None:
+        return None
+    if isinstance(reranker_lm, str):
+        return ("model", reranker_lm.strip())
+    if callable(getattr(reranker_lm, "rerank_vector", None)):
+        return ("object", id(reranker_lm))
+    model = getattr(reranker_lm, "model", None)
+    if not isinstance(model, str):
+        return ("object", id(reranker_lm))
+    kwargs = getattr(reranker_lm, "kwargs", None)
+    if isinstance(kwargs, Mapping):
+        return (
+            "lm",
+            model,
+            kwargs.get("api_base") or None,
+            kwargs.get("api_key") or None,
+        )
+    return ("lm", model, None, None)
+
+
+def _uri_key(uri: Any) -> str:
+    """Normalize local relative paths so cwd changes cannot reuse a backend."""
+    try:
+        text = os.fspath(uri)
+    except TypeError:
+        return repr(uri)
+    if "://" in text:
+        return text
+    return os.path.abspath(text)
 
 
 def _load_sdk() -> tuple[type[LanceDSPyMemoryStore], Any]:
@@ -93,8 +190,32 @@ def create_backend(
     reranker_lm: Any,
     rerank_limit_multiplier: int,
 ) -> tuple[Any, Any]:
-    """Instantiate one backend and its bound store for this adapter."""
+    """Return a backend and reranker for one storage/model configuration.
+
+    Backends are cached per process by everything they read at construction:
+    URI, table, embedding model, extraction model, reranker, dimension, and
+    schema-affecting options. Ownership dimensions (``user_id``, session,
+    conversation, scope) and tool/search defaults stay per :class:`MemoryStore`
+    instance via ``with_scope`` and adapter attributes, so they never belong in
+    the cache key.
+    """
     store_cls, reranker_cls = _load_sdk()
+    key = (
+        store_cls,
+        reranker_cls,
+        _uri_key(uri),
+        table_name,
+        _extraction_key(extraction_lm),
+        _embedding_key(embedding_lm),
+        embedding_dim,
+        _reranker_key(reranker_lm),
+        rerank_limit_multiplier,
+    )
+    with _BACKEND_CACHE_LOCK:
+        cached = _BACKEND_CACHE.get(key)
+        if cached is not None:
+            _BACKEND_CACHE.move_to_end(key)
+            return cached
     reranker = _build_reranker(reranker_cls, reranker_lm)
     backend = store_cls(
         uri=uri,
@@ -105,7 +226,16 @@ def create_backend(
         reranker=reranker,
         rerank_limit_multiplier=rerank_limit_multiplier,
     )
-    return backend, reranker
+    entry = (backend, reranker)
+    with _BACKEND_CACHE_LOCK:
+        existing = _BACKEND_CACHE.get(key)
+        if existing is not None:
+            _BACKEND_CACHE.move_to_end(key)
+            return existing
+        _BACKEND_CACHE[key] = entry
+        while len(_BACKEND_CACHE) > _BACKEND_CACHE_MAX:
+            _BACKEND_CACHE.popitem(last=False)
+    return entry
 
 
 def _value_matches(actual: Any, expected: Any) -> bool:
