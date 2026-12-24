@@ -1124,7 +1124,9 @@ class TestHistory:
 
 class TestDelete:
     def test_code_mode_deactivates_and_returns_status(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="structured", allow_delete=True)
+        store, backend, _ = build_memory(
+            monkeypatch, mode="structured", allow_delete=True
+        )
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
 
         result = cast(Any, store.delete("m1"))
@@ -1181,7 +1183,9 @@ class TestDelete:
             allowed.delete("")
 
     def test_tool_delete_callable(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="structured", allow_delete=True)
+        store, backend, _ = build_memory(
+            monkeypatch, mode="structured", allow_delete=True
+        )
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
 
         result = by_name(store)["memory_delete"](memory_id="m1")
