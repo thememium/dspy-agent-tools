@@ -55,7 +55,7 @@ def _make(
 
 
 def test_real_store_round_trip(tmp_path, monkeypatch):
-    store = _make(tmp_path, monkeypatch, mode="code", allow_delete=True)
+    store = _make(tmp_path, monkeypatch, mode="structured", allow_delete=True)
 
     saved = cast(Any, store.save("alpha project uses uv", metadata={"source": "chat"}))
     assert saved["id"]
@@ -84,7 +84,7 @@ def test_real_store_round_trip(tmp_path, monkeypatch):
 
 
 def test_real_store_tools_work_sync_and_async(tmp_path, monkeypatch):
-    store = _make(tmp_path, monkeypatch, mode="code")
+    store = _make(tmp_path, monkeypatch, mode="structured")
     tools = by_name(store)
 
     assert tools["memory_search"](query="alpha") == []
@@ -100,14 +100,14 @@ def test_scope_and_user_isolation_with_real_store(tmp_path, monkeypatch):
     alpha = _make(
         tmp_path,
         monkeypatch,
-        mode="code",
+        mode="structured",
         scope={"project": "alpha"},
         allow_delete=True,
     )
     beta = _make(
         tmp_path,
         monkeypatch,
-        mode="code",
+        mode="structured",
         scope={"project": "beta"},
         allow_delete=True,
     )
@@ -115,7 +115,7 @@ def test_scope_and_user_isolation_with_real_store(tmp_path, monkeypatch):
         tmp_path,
         monkeypatch,
         user_id="someone-else",
-        mode="code",
+        mode="structured",
         scope={"project": "alpha"},
         allow_delete=True,
     )
@@ -141,12 +141,12 @@ def test_scope_and_user_isolation_with_real_store(tmp_path, monkeypatch):
 def test_global_store_omits_user_id_and_is_isolated_from_user_stores(
     tmp_path, monkeypatch
 ):
-    global_a = _make(tmp_path, monkeypatch, user_id=None, mode="code")
+    global_a = _make(tmp_path, monkeypatch, user_id=None, mode="structured")
     saved = cast(Any, global_a.save("alpha project uses uv"))
     memory_id = saved["id"]
 
-    global_b = _make(tmp_path, monkeypatch, user_id=None, mode="code")
-    scoped = _make(tmp_path, monkeypatch, user_id="edward", mode="code")
+    global_b = _make(tmp_path, monkeypatch, user_id=None, mode="structured")
+    scoped = _make(tmp_path, monkeypatch, user_id="edward", mode="structured")
 
     assert global_b.user_id is None
     assert cast(Any, global_b.get(memory_id))["content"] == "alpha project uses uv"
@@ -160,10 +160,10 @@ def test_global_store_omits_user_id_and_is_isolated_from_user_stores(
 def test_read_only_store_exposes_read_tools_and_uses_existing_data(
     tmp_path, monkeypatch
 ):
-    writer = _make(tmp_path, monkeypatch, mode="code")
+    writer = _make(tmp_path, monkeypatch, mode="structured")
     saved = cast(Any, writer.save("alpha project uses uv"))
 
-    readonly = _make(tmp_path, monkeypatch, mode="code", read_only=True)
+    readonly = _make(tmp_path, monkeypatch, mode="structured", read_only=True)
     assert [tool.name for tool in readonly] == [
         "memory_search",
         "memory_get",
@@ -176,7 +176,7 @@ def test_read_only_store_exposes_read_tools_and_uses_existing_data(
 
 
 def test_dimension_mismatch_refuses_to_drop_data(tmp_path, monkeypatch):
-    store = _make(tmp_path, monkeypatch, mode="code")
+    store = _make(tmp_path, monkeypatch, mode="structured")
     saved = cast(Any, store.save("alpha project uses uv"))
 
     with pytest.raises(ValueError, match="vector dimension"):
@@ -192,7 +192,7 @@ def test_dimension_mismatch_refuses_to_drop_data(tmp_path, monkeypatch):
 
 
 def test_patch_toolbox_and_sandbox_integration(tmp_path, monkeypatch):
-    store = _make(tmp_path, monkeypatch, mode="code", name_prefix="kb")
+    store = _make(tmp_path, monkeypatch, mode="structured", name_prefix="kb")
     agent = dspy.ReAct(QA, tools=[])
 
     Patch(agent, tools=store)
@@ -215,7 +215,7 @@ def test_real_extract_uses_sdk_extraction(tmp_path, monkeypatch):
     from dspy_lancedb_memory import store as sdk_store
     from dspy_lancedb_memory.models import MemoryItem
 
-    store = _make(tmp_path, monkeypatch, mode="code", use_reconciler=False)
+    store = _make(tmp_path, monkeypatch, mode="structured", use_reconciler=False)
 
     class DummyExtractor:
         def __init__(self, signature=None):
@@ -246,7 +246,7 @@ def test_remember_run_uses_dspy_signature_and_prediction(tmp_path, monkeypatch):
     from dspy_lancedb_memory import store as sdk_store
     from dspy_lancedb_memory.models import MemoryItem
 
-    store = _make(tmp_path, monkeypatch, mode="code", use_reconciler=False)
+    store = _make(tmp_path, monkeypatch, mode="structured", use_reconciler=False)
     captured: dict[str, Any] = {}
 
     class DummyExtractor:
@@ -287,7 +287,7 @@ def test_remember_run_infers_react_inputs_from_trace(tmp_path, monkeypatch):
     from dspy_lancedb_memory import store as sdk_store
     from dspy_lancedb_memory.models import MemoryItem
 
-    store = _make(tmp_path, monkeypatch, mode="code", use_reconciler=False)
+    store = _make(tmp_path, monkeypatch, mode="structured", use_reconciler=False)
     captured: list[Any] = []
 
     class DummyExtractor:

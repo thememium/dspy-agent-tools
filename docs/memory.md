@@ -36,7 +36,7 @@ agent = dspy.ReAct("question -> answer", tools=memory)
 `user_id` is optional. Omitting it creates a globally scoped store that shares
 one memory namespace; pass `user_id="edward"` to isolate memories per user.
 
-For `dspy.RLM`, use code mode to get JSON-serializable records:
+For `dspy.RLM`, use structured mode to get JSON-serializable records:
 
 ```python
 worker = dspy.RLM(
@@ -44,7 +44,7 @@ worker = dspy.RLM(
     tools=MemoryStore(
         user_id="edward",
         embedding_lm="openrouter/openai/text-embedding-3-small",
-        mode="code",
+        mode="structured",
     ),
 )
 ```
@@ -59,7 +59,7 @@ memory = MemoryStore(
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"agent": "coding-agent", "project": "dspy-agent-tools"},
-    mode="code",
+    mode="structured",
 )
 
 agent = dspy.RLM(
@@ -164,23 +164,8 @@ MemoryStore(
 
 ## Modes
 
-`mode="search"` (default) returns readable text for `dspy.ReAct` and
-`dspy.ReActV2`:
-
-```plaintext
-Found 2 memories
-
-[1] procedural | relevance: 0.94
-ID: a39d...
-Use DBOS durable workflows for long-running agents.
-
-[2] preference | relevance: 0.89
-ID: b671...
-Prefer lightweight wrappers and minimal dependencies.
-```
-
-`mode="code"` returns JSON-safe dictionaries via `Memory.model_dump(mode="json")`
-for `dspy.RLM`:
+`mode="structured"` (default) returns JSON-safe dictionaries via
+`Memory.model_dump(mode="json")`:
 
 ```python
 [
@@ -197,9 +182,23 @@ for `dspy.RLM`:
 ]
 ```
 
+`mode="string"` returns readable text for `dspy.ReAct` and `dspy.ReActV2`:
+
+```plaintext
+Found 2 memories
+
+[1] procedural | relevance: 0.94
+ID: a39d...
+Use DBOS durable workflows for long-running agents.
+
+[2] preference | relevance: 0.89
+ID: b671...
+Prefer lightweight wrappers and minimal dependencies.
+```
+
 Lists, saves, updates, history, deletion, and errors follow the same split:
-text in search mode, maps in code mode. Missing `get` returns `None` in code
-mode and a not-found message in search mode. Write tools return an `{"error":
+maps in structured mode, text in string mode. Missing `get` returns `None` in
+structured mode and a not-found message in string mode. Write tools return an `{"error":
 ...}` map (or `Error`-style text) when an ID is missing or outside the bound
 scope.
 
@@ -300,7 +299,7 @@ memory = MemoryStore(
     skip_threshold=0.85,
     use_reconciler=False,
     # Tools
-    mode="code",
+    mode="structured",
     name_prefix="memory",
     read_only=False,
     allow_extract=False,
@@ -329,7 +328,7 @@ memory = MemoryStore(
 | `similarity_threshold` | `0.85` | Similarity needed to reconcile as an update. |
 | `skip_threshold` | `0.85` | Similarity treated as an already-known duplicate. |
 | `use_reconciler` | `False` | LLM reconciliation during semantic upserts; opt in when an extraction LM is configured. |
-| `mode` | `"search"` | `"search"` or `"code"`. |
+| `mode` | `"structured"` | `"structured"` (JSON-safe dicts) or `"string"` (readable text). |
 | `name_prefix` | `"memory"` | Must produce valid Python identifiers. |
 | `read_only` | `False` | Omit write tools. |
 | `allow_extract` | `False` | Add `memory_extract`; enables server-side LLM extraction. |
@@ -363,21 +362,21 @@ user_memory = MemoryStore(
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
     name_prefix="user_memory",
-    mode="code",
+    mode="structured",
 )
 agent_memory = MemoryStore(
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"agent": "coding-agent"},
     name_prefix="agent_memory",
-    mode="code",
+    mode="structured",
 )
 project_memory = MemoryStore(
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"agent": "coding-agent", "repository": "dspy-agent-tools"},
     name_prefix="project_memory",
-    mode="code",
+    mode="structured",
 )
 
 agent = dspy.RLM(
@@ -412,14 +411,14 @@ knowledge = MemoryStore(
     embedding_lm="openrouter/openai/text-embedding-3-small",
     name_prefix="knowledge",
     read_only=True,
-    mode="code",
+    mode="structured",
 )
 
 memory = MemoryStore(
     uri="./data/memory",
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
-    mode="code",
+    mode="structured",
 )
 
 agent = dspy.RLM(
@@ -529,13 +528,13 @@ agent = dspy.RLM(
             MemoryStore(
                 user_id="edward",
                 embedding_lm="openrouter/openai/text-embedding-3-small",
-                mode="code",
+                mode="structured",
             ),
             Skills("./skills", mode="code"),
             MCP(command="my-mcp-server"),
             bash_exec,
         ],
-        mode="code",
+        mode="structured",
     ),
 )
 ```

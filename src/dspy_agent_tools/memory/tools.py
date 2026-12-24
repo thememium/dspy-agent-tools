@@ -23,7 +23,7 @@ from .store import create_backend, memory_owns, normalize_scope
 if TYPE_CHECKING:
     from dspy import Tool
 
-_MODES = ("search", "code")
+_MODES = ("structured", "string")
 _GLOBAL_USER_ID = "__global__"
 _QUERY_TYPES = ("vector", "hybrid")
 
@@ -305,8 +305,8 @@ class MemoryStore(list):
         use_reconciler: Use LLM reconciliation during semantic upserts.
             Defaults to ``False`` so ``memory_save`` works without an
             extraction LM; the agent can call ``memory_extract`` explicitly.
-        mode: ``"search"`` (default) returns readable text for ``dspy.ReAct``;
-            ``"code"`` returns JSON-safe dicts for ``dspy.RLM``.
+        mode: ``"structured"`` (default) returns JSON-safe dicts;
+            ``"string"`` returns readable text for ``dspy.ReAct``.
         name_prefix: Prefix for tool names. Defaults to ``"memory"``, producing
             ``memory_search`` and siblings.
         read_only: Omit save, extract, update, and delete tools.
@@ -338,7 +338,7 @@ class MemoryStore(list):
         similarity_threshold: float = 0.85,
         skip_threshold: float = 0.85,
         use_reconciler: bool = False,
-        mode: Literal["search", "code"] = "search",
+        mode: Literal["structured", "string"] = "structured",
         name_prefix: str = "memory",
         read_only: bool = False,
         allow_extract: bool = False,
@@ -516,7 +516,7 @@ class MemoryStore(list):
             )
 
     def _not_found(self, memory_id: str) -> Any:
-        if self.mode == "code":
+        if self.mode == "structured":
             return {"error": "Memory not found", "memory_id": memory_id}
         return not_found_text(memory_id)
 
@@ -529,12 +529,12 @@ class MemoryStore(list):
         heading: str = "Found",
         empty: str = "No memories found.",
     ) -> list[dict[str, Any]] | str:
-        if self.mode == "code":
+        if self.mode == "structured":
             return records_data(records)
         return render_records(records, heading=heading, empty=empty)
 
     def _render_record(self, record: Any) -> dict[str, Any] | str:
-        if self.mode == "code":
+        if self.mode == "structured":
             return record_data(record)
         return render_record(record)
 
@@ -568,7 +568,7 @@ class MemoryStore(list):
         memory_id = self._memory_id(memory_id)
         memory = self._owned_memory(memory_id)
         if memory is None:
-            if self.mode == "code":
+            if self.mode == "structured":
                 return None
             return not_found_text(memory_id)
         return self._render_record(memory)
@@ -749,7 +749,7 @@ class MemoryStore(list):
             if target is not None and self._owns(target)
             else []
         )
-        if self.mode == "code":
+        if self.mode == "structured":
             return records_data(records)
         return render_history(records, memory_id)
 
@@ -761,7 +761,7 @@ class MemoryStore(list):
         if existing is None:
             return self._not_found(memory_id)
         self._backend.delete_memory(memory_id=memory_id)
-        if self.mode == "code":
+        if self.mode == "structured":
             data = record_data(existing)
             data["is_active"] = False
             data["deleted"] = True

@@ -52,7 +52,7 @@ class TestConstruction:
             similarity_threshold=0.7,
             skip_threshold=0.9,
             use_reconciler=False,
-            mode="code",
+            mode="structured",
             name_prefix="user_memory",
         )
 
@@ -89,7 +89,7 @@ class TestConstruction:
         assert store.scope == {"project": "alpha"}
         assert store.uri == "db"
         assert store.table_name == "facts"
-        assert store.mode == "code"
+        assert store.mode == "structured"
         assert store.name_prefix == "user_memory"
         assert store.limit == 8
         assert store.query_type == "vector"
@@ -159,7 +159,7 @@ class TestConstruction:
         assert "api_base" not in lm.kwargs
 
     def test_tool_schemas_have_expected_parameters(self, monkeypatch):
-        store, _, _ = build_memory(monkeypatch, mode="code", allow_extract=True)
+        store, _, _ = build_memory(monkeypatch, mode="structured", allow_extract=True)
         tools = by_name(store)
 
         assert list(tools["memory_search"].args) == [
@@ -254,7 +254,7 @@ class TestConstruction:
         import dspy
 
         with dspy.context(lm=None):
-            store, backend, captured = build_memory(monkeypatch, mode="code")
+            store, backend, captured = build_memory(monkeypatch, mode="structured")
         assert store.extraction_lm is None
         assert captured["extraction_lm"] is None
 
@@ -271,7 +271,7 @@ class TestConstruction:
 
         explicit = object()
         store, backend, _ = build_memory(
-            monkeypatch, mode="code", extraction_lm=explicit
+            monkeypatch, mode="structured", extraction_lm=explicit
         )
 
         with dspy.context(lm=object()):
@@ -328,10 +328,21 @@ class TestConstruction:
 
 
 class TestSearch:
+    def test_default_mode_returns_structured_records(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch)
+        backend.search_results = [FakeRecord(id="a", content="alpha")]
+        backend.records["a"] = backend.search_results[0]
+
+        assert store.mode == "structured"
+        result = cast(Any, store.search("alpha"))
+        assert isinstance(result, list)
+        assert result[0]["id"] == "a"
+        assert isinstance(store.get("a"), dict)
+
     def test_code_mode_returns_records_and_passes_options(self, monkeypatch):
         store, backend, _ = build_memory(
             monkeypatch,
-            mode="code",
+            mode="structured",
             limit=7,
             query_type="hybrid",
             use_reranker=True,
@@ -372,14 +383,14 @@ class TestSearch:
         ]
 
     def test_default_limit_comes_from_constructor(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code", limit=9)
+        store, backend, _ = build_memory(monkeypatch, mode="structured", limit=9)
 
         assert store.search("alpha") == []
         assert backend.bound is not None
         assert backend.bound.calls[0][1]["limit"] == 9
 
-    def test_search_mode_returns_readable_text(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="search")
+    def test_string_mode_returns_readable_text(self, monkeypatch):
+        store, backend, _ = build_memory(monkeypatch, mode="string")
         backend.search_results = [
             FakeRecord(
                 id="a39d",
@@ -403,11 +414,11 @@ class TestSearch:
         assert "[2] preference | relevance: 0.89" in text
 
     def test_empty_results(self, monkeypatch):
-        code_store, _, _ = build_memory(monkeypatch, mode="code")
-        search_store, _, _ = build_memory(monkeypatch, mode="search")
+        structured_store, _, _ = build_memory(monkeypatch, mode="structured")
+        string_store, _, _ = build_memory(monkeypatch, mode="string")
 
-        assert code_store.search("missing") == []
-        assert search_store.search("missing") == "No memories found."
+        assert structured_store.search("missing") == []
+        assert string_store.search("missing") == "No memories found."
 
     def test_validates_query_filter_and_limit(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch)
@@ -422,7 +433,7 @@ class TestSearch:
             store.search("q", limit=True)  # type: ignore[arg-type]
 
     async def test_tool_works_from_event_loop(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         backend.search_results = [FakeRecord(id="a", content="alpha")]
         tool = by_name(store)["memory_search"]
 
@@ -431,7 +442,7 @@ class TestSearch:
         assert result[0]["id"] == "a"
 
     def test_tool_works_from_sync_code(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         backend.search_results = [FakeRecord(id="a", content="alpha")]
 
         result = by_name(store)["memory_search"](query="alpha")
@@ -442,7 +453,7 @@ class TestSearch:
 class TestToolInvocation:
     def test_every_tool_wrapper_delegates(self, monkeypatch):
         store, backend, _ = build_memory(
-            monkeypatch, mode="code", allow_extract=True, allow_delete=True
+            monkeypatch, mode="structured", allow_extract=True, allow_delete=True
         )
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
         backend.list_results = [FakeRecord(id="m1", content="alpha")]
@@ -464,8 +475,8 @@ class TestToolInvocation:
 
 class TestGet:
     def test_returns_owned_record_in_both_modes(self, monkeypatch):
-        code_store, backend, _ = build_memory(monkeypatch, mode="code")
-        search_store, _, _ = build_memory(monkeypatch, mode="search", backend=backend)
+        structured_store, backend, _ = build_memory(monkeypatch, mode="structured")
+        string_store, _, _ = build_memory(monkeypatch, mode="string", backend=backend)
         record = FakeRecord(
             id="m1",
             content="alpha",
@@ -474,8 +485,8 @@ class TestGet:
         )
         backend.records["m1"] = record
 
-        code_result = cast(Any, code_store.get("m1"))
-        search_result = search_store.get("m1")
+        code_result = cast(Any, structured_store.get("m1"))
+        search_result = string_store.get("m1")
 
         assert code_result["id"] == "m1"
         assert isinstance(search_result, str)
@@ -484,11 +495,11 @@ class TestGet:
         assert 'Scope: {"project": "alpha"}' in search_result
 
     def test_missing_and_not_owned_records(self, monkeypatch):
-        code_store, backend, _ = build_memory(
-            monkeypatch, mode="code", scope={"project": "alpha"}
+        structured_store, backend, _ = build_memory(
+            monkeypatch, mode="structured", scope={"project": "alpha"}
         )
-        search_store, _, _ = build_memory(
-            monkeypatch, mode="search", scope={"project": "alpha"}, backend=backend
+        string_store, _, _ = build_memory(
+            monkeypatch, mode="string", scope={"project": "alpha"}, backend=backend
         )
         backend.records["other"] = FakeRecord(
             id="other",
@@ -496,10 +507,10 @@ class TestGet:
             scope={"project": "beta"},
         )
 
-        assert code_store.get("missing") is None
-        assert code_store.get("other") is None
-        assert search_store.get("missing") == "Memory not found: missing"
-        assert search_store.get("other") == "Memory not found: other"
+        assert structured_store.get("missing") is None
+        assert structured_store.get("other") is None
+        assert string_store.get("missing") == "Memory not found: missing"
+        assert string_store.get("other") == "Memory not found: other"
 
     def test_invalid_id(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch)
@@ -512,23 +523,23 @@ class TestGet:
 
 class TestList:
     def test_code_and_search_modes(self, monkeypatch):
-        code_store, backend, _ = build_memory(monkeypatch, mode="code")
-        search_store, _, _ = build_memory(monkeypatch, mode="search", backend=backend)
+        structured_store, backend, _ = build_memory(monkeypatch, mode="structured")
+        string_store, _, _ = build_memory(monkeypatch, mode="string", backend=backend)
         backend.list_results = [FakeRecord(id="a", content="alpha")]
 
         records = cast(
             Any,
-            code_store.list_memories(
+            structured_store.list_memories(
                 memory_type="semantic", limit=5, metadata_filter={"tag": "x"}
             ),
         )
-        text = search_store.list_memories()
+        text = string_store.list_memories()
 
         assert records[0]["id"] == "a"
         assert isinstance(text, str)
         assert "Found 1 memory" in text
         assert "ID: a" in text
-        assert code_store.store.calls[0] == (
+        assert structured_store.store.calls[0] == (
             "list_memories",
             {
                 "memory_type": "semantic",
@@ -538,7 +549,7 @@ class TestList:
         )
 
     def test_default_limit_and_validation(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
 
         assert store.list_memories() == []
         assert backend.bound is not None
@@ -555,7 +566,7 @@ class TestSaveAndExtract:
     def test_save_code_mode_passes_reconciliation_options(self, monkeypatch):
         store, backend, _ = build_memory(
             monkeypatch,
-            mode="code",
+            mode="structured",
             similarity_threshold=0.7,
             skip_threshold=0.9,
             use_reconciler=False,
@@ -587,7 +598,7 @@ class TestSaveAndExtract:
         ]
 
     def test_save_search_mode_defaults(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="search")
+        store, backend, _ = build_memory(monkeypatch, mode="string")
 
         result = store.save("Remember this")
 
@@ -599,33 +610,33 @@ class TestSaveAndExtract:
         assert backend.bound.calls[0][1]["use_reconciler"] is False
 
     def test_extract_code_and_search_mode(self, monkeypatch):
-        code_store, backend, _ = build_memory(
+        structured_store, backend, _ = build_memory(
             monkeypatch,
-            mode="code",
+            mode="structured",
             similarity_threshold=0.7,
             skip_threshold=0.9,
             use_reconciler=False,
         )
-        search_store, _, _ = build_memory(monkeypatch, mode="search", backend=backend)
+        string_store, _, _ = build_memory(monkeypatch, mode="string", backend=backend)
         backend.extract_results = [
             FakeRecord(id="e1", content="one", memory_type="lesson")
         ]
 
         records = cast(
             Any,
-            code_store.extract(
+            structured_store.extract(
                 "long text",
                 memory_type="lesson",
                 metadata={"source": "turn"},
             ),
         )
-        text = search_store.extract("long text")
+        text = string_store.extract("long text")
 
         assert records[0]["id"] == "e1"
         assert isinstance(text, str)
         assert text.startswith("Extracted 1 memory\n\n")
         assert "ID: e1" in text
-        assert code_store.store.calls[0] == (
+        assert structured_store.store.calls[0] == (
             "upsert_memories",
             {
                 "contents": [{"role": "user", "content": "long text"}],
@@ -639,7 +650,7 @@ class TestSaveAndExtract:
         )
 
     def test_extract_empty_results_text(self, monkeypatch):
-        store, _, _ = build_memory(monkeypatch, mode="search")
+        store, _, _ = build_memory(monkeypatch, mode="string")
 
         assert store.extract("nothing useful") == "No memories extracted."
 
@@ -691,7 +702,7 @@ class TestRememberRun:
     def test_formats_signature_fields_as_user_and_assistant_turns(self, monkeypatch):
         store, backend, _ = build_memory(
             monkeypatch,
-            mode="code",
+            mode="structured",
             use_reconciler=False,
         )
         program = _FakeProgram(
@@ -742,7 +753,7 @@ class TestRememberRun:
         )
 
     def test_accepts_inputs_mapping_and_signature_directly(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         signature = _FakeSignature()
 
         assert (
@@ -759,7 +770,7 @@ class TestRememberRun:
         ]
 
     def test_result_shapes(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         signature = _FakeSignature()
 
         store.remember_run(
@@ -789,7 +800,7 @@ class TestRememberRun:
         ]
 
     def test_empty_and_partial_signature_fields(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
 
         store.remember_run(
             _FakeSignature({}, {"answer": None}),
@@ -812,7 +823,7 @@ class TestRememberRun:
         ]
 
     def test_search_mode_rendering(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="search")
+        store, backend, _ = build_memory(monkeypatch, mode="string")
         backend.extract_results = [FakeRecord(id="r1", content="lesson")]
 
         result = store.remember_run(_FakeSignature(), {"answer": "yes"}, question="ok")
@@ -822,7 +833,7 @@ class TestRememberRun:
         assert "ID: r1" in result
 
     def test_validation_and_read_only(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         readonly, _, _ = build_memory(monkeypatch, read_only=True)
 
         with pytest.raises(TypeError, match="DSPy program or signature"):
@@ -852,7 +863,7 @@ class TestRememberRun:
         assert backend.bound.calls == []
 
     def test_inputs_mapping_overrides_keyword_values(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
 
         store.remember_run(
             _FakeSignature({"a": None, "b": None}, {"out": None}),
@@ -870,7 +881,7 @@ class TestRememberRun:
     def test_infers_missing_inputs_from_dspy_trace(self, monkeypatch):
         import dspy
 
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         signature = _FakeSignature(
             {"question": None, "context": None},
             {"answer": None},
@@ -905,7 +916,7 @@ class TestRememberRun:
     ):
         import dspy
 
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         signature = _FakeSignature(
             {"question": None, "context": None},
             {"answer": None},
@@ -939,7 +950,7 @@ class TestRememberRun:
     def test_trace_inference_is_skipped_when_trace_is_missing(self, monkeypatch):
         import dspy
 
-        store, _, _ = build_memory(monkeypatch, mode="code")
+        store, _, _ = build_memory(monkeypatch, mode="structured")
         signature = _FakeSignature()
 
         with (
@@ -970,7 +981,7 @@ class TestUpdate:
     def test_code_mode_updates_and_returns_replacement(self, monkeypatch):
         store, backend, _ = build_memory(
             monkeypatch,
-            mode="code",
+            mode="structured",
             scope={"project": "alpha"},
         )
         backend.records["m1"] = FakeRecord(
@@ -987,7 +998,7 @@ class TestUpdate:
         assert result["replaces_id"] == "m1"
 
     def test_search_mode_update(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="search")
+        store, backend, _ = build_memory(monkeypatch, mode="string")
         backend.records["m1"] = FakeRecord(id="m1", content="old")
 
         result = store.update("m1", "new")
@@ -997,11 +1008,11 @@ class TestUpdate:
         assert "Replaces: m1" in result
 
     def test_missing_or_unowned_returns_error_without_writing(self, monkeypatch):
-        code_store, backend, _ = build_memory(
-            monkeypatch, mode="code", scope={"project": "alpha"}
+        structured_store, backend, _ = build_memory(
+            monkeypatch, mode="structured", scope={"project": "alpha"}
         )
-        search_store, _, _ = build_memory(
-            monkeypatch, mode="search", scope={"project": "alpha"}, backend=backend
+        string_store, _, _ = build_memory(
+            monkeypatch, mode="string", scope={"project": "alpha"}, backend=backend
         )
         backend.records["other"] = FakeRecord(
             id="other",
@@ -1009,8 +1020,8 @@ class TestUpdate:
             scope={"project": "beta"},
         )
 
-        code_result = code_store.update("other", "changed")
-        search_result = search_store.update("missing", "changed")
+        code_result = structured_store.update("other", "changed")
+        search_result = string_store.update("missing", "changed")
 
         assert code_result == {"error": "Memory not found", "memory_id": "other"}
         assert search_result == "Memory not found: missing"
@@ -1018,7 +1029,7 @@ class TestUpdate:
         assert backend.records["other"].content == "secret"
 
     def test_falls_back_when_replacement_history_is_unavailable(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code")
+        store, backend, _ = build_memory(monkeypatch, mode="structured")
         existing = FakeRecord(id="m1", content="old")
         backend.records["m1"] = existing
         backend.update_creates_replacement = False
@@ -1045,7 +1056,7 @@ class TestUpdate:
 class TestHistory:
     def test_returns_owned_versions_only(self, monkeypatch):
         store, backend, _ = build_memory(
-            monkeypatch, mode="code", scope={"project": "alpha"}
+            monkeypatch, mode="structured", scope={"project": "alpha"}
         )
         target = FakeRecord(
             id="m1",
@@ -1072,7 +1083,7 @@ class TestHistory:
         assert [record["id"] for record in result] == ["m2", "m1"]
 
     def test_search_mode_formats_history(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="search")
+        store, backend, _ = build_memory(monkeypatch, mode="string")
         backend.records["m1"] = FakeRecord(id="m1", content="old", is_active=False)
         backend.history_override = [
             FakeRecord(id="m2", content="new", replaces_id="m1"),
@@ -1088,11 +1099,11 @@ class TestHistory:
         assert "Replaces: m1" in text
 
     def test_missing_or_unowned_returns_empty(self, monkeypatch):
-        code_store, backend, _ = build_memory(
-            monkeypatch, mode="code", scope={"project": "alpha"}
+        structured_store, backend, _ = build_memory(
+            monkeypatch, mode="structured", scope={"project": "alpha"}
         )
-        search_store, _, _ = build_memory(
-            monkeypatch, mode="search", scope={"project": "alpha"}, backend=backend
+        string_store, _, _ = build_memory(
+            monkeypatch, mode="string", scope={"project": "alpha"}, backend=backend
         )
         backend.records["other"] = FakeRecord(
             id="other",
@@ -1100,9 +1111,9 @@ class TestHistory:
             scope={"project": "beta"},
         )
 
-        assert code_store.history("missing") == []
-        assert code_store.history("other") == []
-        assert search_store.history("missing") == "No memory history found for missing."
+        assert structured_store.history("missing") == []
+        assert structured_store.history("other") == []
+        assert string_store.history("missing") == "No memory history found for missing."
 
     def test_validation(self, monkeypatch):
         store, _, _ = build_memory(monkeypatch)
@@ -1113,7 +1124,7 @@ class TestHistory:
 
 class TestDelete:
     def test_code_mode_deactivates_and_returns_status(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code", allow_delete=True)
+        store, backend, _ = build_memory(monkeypatch, mode="structured", allow_delete=True)
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
 
         result = cast(Any, store.delete("m1"))
@@ -1124,21 +1135,21 @@ class TestDelete:
         assert result["deleted"] is True
 
     def test_search_mode_returns_message(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="search", allow_delete=True)
+        store, backend, _ = build_memory(monkeypatch, mode="string", allow_delete=True)
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
 
         assert store.delete("m1") == "Deleted memory m1"
 
     def test_missing_or_unowned_returns_error(self, monkeypatch):
-        code_store, backend, _ = build_memory(
+        structured_store, backend, _ = build_memory(
             monkeypatch,
-            mode="code",
+            mode="structured",
             allow_delete=True,
             scope={"project": "alpha"},
         )
-        search_store, _, _ = build_memory(
+        string_store, _, _ = build_memory(
             monkeypatch,
-            mode="search",
+            mode="string",
             allow_delete=True,
             scope={"project": "alpha"},
             backend=backend,
@@ -1149,11 +1160,11 @@ class TestDelete:
             scope={"project": "beta"},
         )
 
-        assert code_store.delete("other") == {
+        assert structured_store.delete("other") == {
             "error": "Memory not found",
             "memory_id": "other",
         }
-        assert search_store.delete("missing") == "Memory not found: missing"
+        assert string_store.delete("missing") == "Memory not found: missing"
         assert backend.deleted == []
         assert backend.records["other"].is_active is True
 
@@ -1170,7 +1181,7 @@ class TestDelete:
             allowed.delete("")
 
     def test_tool_delete_callable(self, monkeypatch):
-        store, backend, _ = build_memory(monkeypatch, mode="code", allow_delete=True)
+        store, backend, _ = build_memory(monkeypatch, mode="structured", allow_delete=True)
         backend.records["m1"] = FakeRecord(id="m1", content="alpha")
 
         result = by_name(store)["memory_delete"](memory_id="m1")

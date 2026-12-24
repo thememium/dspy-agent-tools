@@ -1065,6 +1065,10 @@ def test_tool_helpers(monkeypatch):
     assert tool_module.summarize("x" * 600).endswith("...")
     assert tool_module.summarize([1, "x"]) == [1, "x"]
     assert tool_module.summarize({"a": 1}) == {"a": 1}
+    assert (
+        tool_module.summarize(datetime(2026, 12, 23, 23, 51, tzinfo=UTC))
+        == "2026-12-23T23:51:00+00:00"
+    )
     assert tool_module.summarize(object()).startswith("<object>")
 
     def add(a: int, b: int) -> int:
@@ -2249,6 +2253,7 @@ def test_jsonable_renders_diagnostic_data():
             "number": 1,
             "float": 1.5,
             "string": "x",
+            "datetime": datetime(2026, 12, 23, 23, 51, tzinfo=UTC),
             "bytes": b"abc",
             "sequence": (1, 2),
             "set": {1},
@@ -2264,6 +2269,7 @@ def test_jsonable_renders_diagnostic_data():
     )
     json.dumps(rendered)
     assert rendered["bytes"] == "<bytes:3>"
+    assert rendered["datetime"] == "2026-12-23T23:51:00+00:00"
     assert rendered["point"] == {"x": 1}
     assert rendered["todict"] == {"ok": True}
     assert rendered["model"] == {"model": True}

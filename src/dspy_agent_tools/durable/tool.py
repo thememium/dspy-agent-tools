@@ -10,6 +10,7 @@ import inspect
 import threading
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
 from .context import (
@@ -57,6 +58,8 @@ def summarize(value: Any, *, limit: int = 500) -> Any:
     """Reduce a value to JSON-ish data for event streams."""
     if value is None or isinstance(value, (bool, int, float)):
         return value
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
     if isinstance(value, str):
         return value if len(value) <= limit else value[:limit] + "..."
     if isinstance(value, (list, tuple)):
@@ -151,6 +154,8 @@ def jsonable(value: Any) -> Any:
     """
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
     if isinstance(value, bytes):
         return f"<bytes:{len(value)}>"
     if isinstance(value, (list, tuple, set)):

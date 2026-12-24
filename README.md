@@ -451,7 +451,7 @@ worker = dspy.RLM(
     tools=MemoryStore(
         user_id="edward",
         embedding_lm="openrouter/openai/text-embedding-3-small",
-        mode="code",
+        mode="structured",
     ),
 )
 ```
@@ -466,7 +466,7 @@ configured.
 Default tools are `memory_search`, `memory_get`, `memory_list`, `memory_save`,
 `memory_update`, and `memory_history`; `allow_extract=True` adds
 `memory_extract`, `allow_delete=True` adds `memory_delete`, and `read_only=True`
-omits every write tool. `mode="search"` returns text for ReAct; `mode="code"`
+omits every write tool. `mode="string"` returns text for ReAct; `mode="structured"`
 returns JSON-safe dictionaries for RLM.
 
 Multiple stores can share one LanceDB table while isolating layers with scopes
@@ -477,14 +477,14 @@ user_memory = MemoryStore(
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
     name_prefix="user_memory",
-    mode="code",
+    mode="structured",
 )
 project_memory = MemoryStore(
     user_id="edward",
     embedding_lm="openrouter/openai/text-embedding-3-small",
     scope={"project": "dspy-agent-tools"},
     name_prefix="project_memory",
-    mode="code",
+    mode="structured",
 )
 agent = dspy.RLM("task -> report", tools=[*user_memory, *project_memory])
 ```
@@ -881,7 +881,7 @@ and [Patching an existing agent](#patching-an-existing-agent).
 | **`memory_history`** | Return the version chain for a memory ID. |
 | **`memory_delete`** | Optional (`allow_delete=True`): deactivate a memory; omitted in read-only stores. |
 
-`mode="search"` returns text; `mode="code"` returns JSON-safe dictionaries.
+`mode="string"` returns text; `mode="structured"` returns JSON-safe dictionaries.
 `Patch` injects a `## Persistent Memory` section for the family, and `Sandbox`
 keeps memory tools on the host by default. See [docs/memory.md](docs/memory.md).
 
