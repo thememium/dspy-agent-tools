@@ -21,6 +21,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ..spec import spec_of
+
 #: Names listed in a heading before the rest are summarised as "+N more".
 _MAX_LISTED = 8
 
@@ -183,6 +185,10 @@ def family_of(tool: Any) -> Family | None:
     func = getattr(tool, "func", None)
     module = getattr(func, "__module__", "") or ""
     name = _name(tool)
+
+    declared = spec_of(tool).family
+    if declared:
+        return next((family for family in _FAMILIES if family.key == declared), None)
     for family in _FAMILIES:
         # A family is a package now: `dspy_agent_tools.bash.exec` belongs to
         # `dspy_agent_tools.bash`.
