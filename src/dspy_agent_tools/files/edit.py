@@ -10,6 +10,8 @@ from .io import _checked, _hash, _unnumber
 
 
 @tool(
+    when="You have a current snapshot and want a targeted change.",
+    avoid="Editing without a fresh snapshot. Call read_file first.",
     family="files",
     aliases=["replace text", "modify lines", "patch source"],
     effects=["write"],

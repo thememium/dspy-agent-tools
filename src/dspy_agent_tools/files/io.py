@@ -62,6 +62,8 @@ def _checked(path: str, snapshot: str) -> tuple[Path, str]:
 
 
 @tool(
+    when="The file path is known or you need a fresh snapshot.",
+    examples=[{"path": "pyproject.toml"}],
     family="files",
     aliases=["open local file", "display lines"],
     effects=["read"],
@@ -89,6 +91,9 @@ def read_file(path: str) -> tuple[str, str]:
 
 
 @tool(
+    when="Create a file or replace its entire contents.",
+    avoid="Targeted changes. Use edit_file instead.",
+    examples=[{"path": "notes.txt", "content": "Draft"}],
     family="files",
     aliases=["create file", "save content"],
     effects=["write"],
@@ -129,6 +134,7 @@ def write_file(path: str, content: str, snapshot: str | None = None) -> str:
 
 
 @tool(
+    when="The user requested removal of a specific file.",
     family="files",
     aliases=["remove file", "unlink"],
     effects=["write"],

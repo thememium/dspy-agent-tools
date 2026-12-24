@@ -294,6 +294,9 @@ class Execution:
             vars(dispatch)["__durable_recover__"] = entry.tool.func.__durable_recover__
         vars(dispatch)["__managed_tool__"] = True
         vars(dispatch)["__tool_spec__"] = entry.spec
+        vars(dispatch)["__tool_original_doc__"] = getattr(
+            entry.tool.func, "__tool_original_doc__", entry.description
+        )
         wrapped = copy.copy(entry.tool)
         wrapped.func = dispatch
         return CatalogEntry(entry.name, entry.description, entry.schema, wrapped)

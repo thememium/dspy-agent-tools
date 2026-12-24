@@ -8,7 +8,7 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from ..spec import spec_of
+from ..spec import original_doc, spec_of
 
 if TYPE_CHECKING:
     from dspy import Tool
@@ -40,6 +40,7 @@ class CatalogEntry:
         "name_tokens",
         "required",
         "schema",
+        "search_description",
         "spec",
         "tool",
     )
@@ -54,6 +55,9 @@ class CatalogEntry:
         self.spec = spec_of(tool)
         self.name = name
         self.description = description
+        self.search_description = (
+            self.spec.summary or original_doc(tool, description) or description
+        )
         self.schema = schema
         self.required = [key for key in schema.get("required") or ()]
         self.tool = tool
@@ -61,9 +65,7 @@ class CatalogEntry:
         self.name_tokens = _tokenize(name.replace("_", " ").replace("-", " "))
         self.name_tokens.extend(_tokenize(" ".join(self.spec.aliases)))
         self.body_tokens = _tokenize(
-            " ".join(
-                [self.spec.summary or description, *self.spec.examples, *properties]
-            )
+            " ".join([self.search_description, *self.spec.example_text, *properties])
         )
 
 
@@ -133,7 +135,7 @@ def _search_text(entries: Sequence[CatalogEntry]) -> str:
     for index, entry in enumerate(entries, 1):
         params = f"({', '.join(entry.required)})" if entry.required else ""
         lines.append(
-            f"{index}. {entry.name}{params}: {_shorten(entry.spec.summary or entry.description)}"
+            f"{index}. {entry.name}{params}: {_shorten(entry.search_description)}"
         )
     return "\n".join(lines)
 
@@ -148,7 +150,7 @@ def _search_records(entries: Sequence[CatalogEntry]) -> list[dict[str, Any]]:
     return [
         {
             "name": entry.name,
-            "description": entry.spec.summary or entry.description,
+            "description": entry.search_description,
             "required": entry.required,
         }
         for entry in entries

@@ -18,6 +18,8 @@ from .results import _result_payload
 
 
 @tool(
+    when="You need to find sources about a topic.",
+    examples=[{"query": "Python packaging guide"}],
     family="web",
     aliases=["internet search", "online lookup"],
     effects=["network"],
@@ -64,6 +66,8 @@ def web_search(
 
 
 @tool(
+    when="You need reporting on recent events.",
+    examples=[{"query": "space exploration", "timelimit": "w"}],
     family="web",
     aliases=["latest headlines", "current events", "breaking news"],
     effects=["network"],

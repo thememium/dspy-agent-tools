@@ -34,9 +34,9 @@ class Retrieval:
                 " ".join(
                     [
                         e.name,
-                        e.spec.summary or e.description,
+                        e.search_description,
                         *e.spec.aliases,
-                        *e.spec.examples,
+                        *e.spec.example_text,
                     ]
                 )
                 for e in entries
