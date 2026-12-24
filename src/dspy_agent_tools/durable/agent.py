@@ -731,15 +731,10 @@ class DurableAgent:
             def body() -> Any:
                 import dspy
 
-                from .lm import capture_lm
+                from .lm import capture_responses
 
-                capture = capture_lm(dspy.settings.lm)
-                with operation_scope(operation_id):
-                    if capture is None:
-                        output = function(*args, **kwargs)
-                    else:
-                        with dspy.context(lm=capture):
-                            output = function(*args, **kwargs)
+                with operation_scope(operation_id), capture_responses() as responses:
+                    output = function(*args, **kwargs)
                 if isinstance(output, dspy.Prediction):
                     # A Prediction is a custom class; DBOS's viewer cannot
                     # decode it as plain data. Checkpoint its fields instead
@@ -764,7 +759,7 @@ class DurableAgent:
                     ),
                     "output_type": output_type,
                     "usage": usage,
-                    "llm": jsonable(capture.responses if capture is not None else []),
+                    "llm": jsonable(responses),
                 }
 
             result = DBOS.run_step(
@@ -837,15 +832,10 @@ class DurableAgent:
             async def body() -> Any:
                 import dspy
 
-                from .lm import capture_lm
+                from .lm import capture_responses
 
-                capture = capture_lm(dspy.settings.lm)
-                with operation_scope(operation_id):
-                    if capture is None:
-                        output = await call_function()
-                    else:
-                        with dspy.context(lm=capture):
-                            output = await call_function()
+                with operation_scope(operation_id), capture_responses() as responses:
+                    output = await call_function()
                 if isinstance(output, dspy.Prediction):
                     rendered = jsonable(output.toDict())
                     output_type = "prediction"
@@ -867,7 +857,7 @@ class DurableAgent:
                     ),
                     "output_type": output_type,
                     "usage": usage,
-                    "llm": jsonable(capture.responses if capture is not None else []),
+                    "llm": jsonable(responses),
                 }
 
             result = await DBOS.run_step_async(

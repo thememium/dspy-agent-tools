@@ -2,16 +2,17 @@
 
 DBOS checkpoints the predictor's return value, but the parsed
 :class:`dspy.Prediction` is not always enough to see what the model actually
-returned. This proxy stays inside the predictor step (it is not itself a DBOS
-step, so replay semantics are unchanged) and records each provider response
-for inclusion in the step checkpoint.
+returned. A scoped callback records responses within the existing predictor
+step. Custom models without callback support use a delegating proxy.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Any
 
 from dspy.clients.base_lm import BaseLM
+from dspy.utils.callback import BaseCallback
 
 
 class CapturingLM(BaseLM):
@@ -83,3 +84,46 @@ def capture_lm(lm: Any) -> CapturingLM | None:
     if lm is None or isinstance(lm, CapturingLM) or not isinstance(lm, BaseLM):
         return None
     return CapturingLM(lm)
+
+
+class _Responses(BaseCallback):
+    """Observe the original LM so DSPy retains its adapter and request semantics."""
+
+    def __init__(self, lm: BaseLM) -> None:
+        self.lm = lm
+        self.pending: set[str] = set()
+        self.responses: list[Any] = []
+
+    def on_lm_start(self, call_id, instance, inputs):
+        if instance is self.lm:
+            self.pending.add(call_id)
+
+    def on_lm_end(self, call_id, outputs, exception=None):
+        if call_id in self.pending:
+            self.pending.remove(call_id)
+            if exception is None:
+                self.responses.append(outputs)
+
+
+@contextmanager
+def capture_responses():
+    import dspy
+    from dspy.utils.dummies import DummyLM
+
+    lm = dspy.settings.lm
+    if isinstance(lm, (dspy.LM, DummyLM)) or (
+        isinstance(lm, BaseLM)
+        and type(lm).__call__ is BaseLM.__call__
+        and type(lm).acall is BaseLM.acall
+    ):
+        capture = _Responses(lm)
+        with dspy.context(callbacks=[*(dspy.settings.callbacks or []), capture]):
+            yield capture.responses
+    else:
+        # Custom LMs that override __call__ may not emit DSPy callbacks.
+        proxy = capture_lm(lm)
+        if proxy is None:
+            yield []
+        else:
+            with dspy.context(lm=proxy):
+                yield proxy.responses
