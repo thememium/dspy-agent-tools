@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from plumbum import CommandNotFound, local
 
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.dspy import load_tool
 from ..utils.process import DEFAULT_TIMEOUT, resolve_cwd
@@ -60,8 +61,7 @@ _RUN_DESC = (
 )
 
 _LOAD_TOOL_MESSAGE = (
-    "dspy_agent_tools.CLI requires DSPy. "
-    "Install it with: uv add 'dspy-agent-tools[mcp]'"
+    "dspy_agent_tools.CLI requires DSPy. Run this in your DSPy environment."
 )
 
 
@@ -92,6 +92,7 @@ def _build_command_tools(
         seen.add(key)
         signature = _command_signature(command)
 
+        @tool(family="commands", effects=["process"])
         @dual
         def run(**kwargs: Any) -> str:
             return _run_argv(
@@ -151,6 +152,7 @@ def _build_tools(
             return _details_record(node, max_help_chars)
         return _details_text(node, max_help_chars)
 
+    @tool(family="commands", effects=["process"])
     @dual
     def run_command(command: str = "", args: list[str] | None = None) -> str:
         """Run a command path with argv strings; no shell is used."""
