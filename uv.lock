@@ -859,8 +859,8 @@ requires-dist = [
     { name = "dspy", marker = "extra == 'dbos'", specifier = ">=3.4.1" },
     { name = "dspy", marker = "extra == 'mcp'", specifier = ">=3.4.1" },
     { name = "dspy", marker = "extra == 'memory'", specifier = ">=3.4.1" },
-    { name = "dspy-lancedb-memory", marker = "extra == 'all'", editable = "../dspy-lancedb-memory" },
-    { name = "dspy-lancedb-memory", marker = "extra == 'memory'", editable = "../dspy-lancedb-memory" },
+    { name = "dspy-lancedb-memory", marker = "extra == 'all'", specifier = ">=0.1.14" },
+    { name = "dspy-lancedb-memory", marker = "extra == 'memory'", specifier = ">=0.1.15" },
     { name = "httpx2", marker = "extra == 'all'", specifier = ">=2.10" },
     { name = "httpx2", marker = "extra == 'mcp'", specifier = ">=2.10" },
     { name = "imageio-ffmpeg", marker = "extra == 'all'", specifier = ">=0.8.1" },
@@ -888,7 +888,7 @@ dev = [
     { name = "dbos", specifier = ">=3.6.0,<3.9" },
     { name = "deptry", specifier = ">=0.25.1" },
     { name = "dspy", specifier = ">=3.4.1" },
-    { name = "dspy-lancedb-memory", editable = "../dspy-lancedb-memory" },
+    { name = "dspy-lancedb-memory", specifier = ">=0.1.14" },
     { name = "httpx2", specifier = ">=2.10" },
     { name = "isort", specifier = ">=9.0.2" },
     { name = "mcp", specifier = ">=2" },
@@ -906,8 +906,8 @@ dev = [
 
 [[package]]
 name = "dspy-lancedb-memory"
-version = "0.1.14"
-source = { editable = "../dspy-lancedb-memory" }
+version = "0.1.15"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dspy" },
     { name = "httpx" },
@@ -916,28 +916,9 @@ dependencies = [
     { name = "pyarrow" },
     { name = "pydantic" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "dspy", specifier = ">=3.2.0" },
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "lancedb", specifier = "<=0.25.3" },
-    { name = "litellm", specifier = ">=1.82.6" },
-    { name = "pyarrow", specifier = ">=24.0.0" },
-    { name = "pydantic", specifier = ">=2.13.3" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "deptry", specifier = ">=0.25.1" },
-    { name = "isort", specifier = ">=8.0.1" },
-    { name = "poethepoet", specifier = ">=0.45.0" },
-    { name = "pytest", specifier = ">=9.0.3" },
-    { name = "pytest-cov", specifier = ">=7.1.0" },
-    { name = "pytest-xdist", extras = ["psutil"], specifier = ">=3.8.0" },
-    { name = "ruff", specifier = ">=0.15.12" },
-    { name = "ty", specifier = ">=0.0.34" },
-    { name = "usechange", specifier = ">=0.1.53" },
+sdist = { url = "https://files.pythonhosted.org/packages/1d/df/d0e396799827e13cf7303a6696a6dea54daf20aa5385b99bf47120c49411/dspy_lancedb_memory-0.1.15.tar.gz", hash = "sha256:fffd7328de2172dea988be5c6472a020a98aa6b59e0ab8f873d6db042af48e06", size = 27994, upload-time = "2026-12-24T04:41:20.958Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7d/18/3474c17c263a9f685561df23b81ceba7d2e7eb941ac4587de9cd88e1469e/dspy_lancedb_memory-0.1.15-py3-none-any.whl", hash = "sha256:8f05e5efb771d9bb29d0f436f281ef6e9353d7c6ff69633fd46b2b9fc470fdbd", size = 31031, upload-time = "2026-12-24T04:41:20.217Z" },
 ]
 
 [[package]]
