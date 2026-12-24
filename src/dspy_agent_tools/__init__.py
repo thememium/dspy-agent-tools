@@ -64,7 +64,9 @@ from .sandbox import (
 )
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
+from .spec import ToolSpec, tool
 from .toolbox import Toolbox
+from .toolbox.execution import ToolError, ToolResult, Trace
 
 if TYPE_CHECKING:
     from .durable import DurableDSPyModule as DurableDSPyModule
@@ -103,7 +105,11 @@ __all__ = [
     "Skill",
     "SkillTools",
     "Skills",
+    "ToolError",
+    "ToolResult",
+    "ToolSpec",
     "Toolbox",
+    "Trace",
     "Worker",
     "bash_curl",
     "bash_exec",
@@ -133,6 +139,7 @@ __all__ = [
     "delete_file",
     "edit_file",
     "read_file",
+    "tool",
     "web_news",
     "web_search",
     "write_file",
