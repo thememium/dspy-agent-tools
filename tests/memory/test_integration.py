@@ -50,7 +50,7 @@ def _make(
     }
     options.update(kwargs)
     store = MemoryStore(**options)
-    monkeypatch.setattr(store._backend, "_embed", _embed)
+    monkeypatch.setattr(type(store._backend), "_embed", staticmethod(_embed))
     return store
 
 

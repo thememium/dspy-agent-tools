@@ -11,8 +11,13 @@ import pytest
 from dspy_agent_tools.memory import store as memory_store
 from dspy_agent_tools.memory.store import (
     _build_reranker,
+    _embedding_key,
+    _extraction_key,
     _field,
+    _freeze,
     _load_sdk,
+    _reranker_key,
+    _uri_key,
     create_backend,
     memory_owns,
     normalize_scope,
@@ -158,6 +163,161 @@ def test_create_backend_uses_per_instance_configuration(monkeypatch):
     assert calls["reranker_kwargs"] == {"model": "cohere/rerank", "column": "content"}
 
 
+@pytest.fixture(autouse=True)
+def _clear_backend_cache():
+    memory_store._clear_backend_cache()
+    yield
+    memory_store._clear_backend_cache()
+
+
+def test_create_backend_reuses_per_storage_and_model_config(monkeypatch):
+    calls: list[dict[str, Any]] = []
+
+    class Store:
+        def __init__(self, **kwargs: Any) -> None:
+            calls.append(kwargs)
+
+    class Reranker:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    monkeypatch.setattr(memory_store, "_load_sdk", lambda: (Store, Reranker))
+    embedding = SimpleNamespace(
+        model="embed", kwargs={"api_base": "http://base", "api_key": "secret"}
+    )
+
+    first = create_backend(
+        uri="db",
+        table_name="mem",
+        extraction_lm="extract",
+        embedding_lm=embedding,
+        embedding_dim=3,
+        reranker_lm=None,
+        rerank_limit_multiplier=10,
+    )
+    second = create_backend(
+        uri="db",
+        table_name="mem",
+        extraction_lm="extract",
+        embedding_lm=SimpleNamespace(
+            model="embed", kwargs={"api_base": "http://base", "api_key": "secret"}
+        ),
+        embedding_dim=3,
+        reranker_lm=None,
+        rerank_limit_multiplier=10,
+    )
+    assert first[0] is second[0]
+    assert len(calls) == 1
+
+    other = create_backend(
+        uri="db",
+        table_name="mem",
+        extraction_lm="extract",
+        embedding_lm=SimpleNamespace(model="other-embed"),
+        embedding_dim=3,
+        reranker_lm=None,
+        rerank_limit_multiplier=10,
+    )
+    assert other[0] is not first[0]
+    assert len(calls) == 2
+
+
+def test_memory_stores_share_backend_but_keep_dynamic_scope(monkeypatch):
+    from dspy_agent_tools import MemoryStore
+
+    class Backend:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+        def with_scope(self, **kwargs: Any) -> Any:
+            return SimpleNamespace(backend=self, **kwargs)
+
+    class Reranker:
+        pass
+
+    monkeypatch.setattr(memory_store, "_load_sdk", lambda: (Backend, Reranker))
+    alpha = MemoryStore(
+        user_id="alpha",
+        uri="db",
+        table_name="mem",
+        embedding_lm=SimpleNamespace(model="embed"),
+        embedding_dim=3,
+        scope={"project": "alpha"},
+        session_id="s1",
+        limit=5,
+    )
+    beta = MemoryStore(
+        user_id="beta",
+        uri="db",
+        table_name="mem",
+        embedding_lm=SimpleNamespace(model="embed"),
+        embedding_dim=3,
+        scope={"project": "beta"},
+        session_id="s2",
+        limit=10,
+    )
+
+    assert alpha._backend is beta._backend
+    assert alpha.store is not beta.store
+    assert alpha.store.user_id == "alpha"
+    assert beta.store.user_id == "beta"
+    assert alpha.store.session_id == "s1"
+    assert beta.store.session_id == "s2"
+    assert alpha.store.scope == {"project": "alpha"}
+    assert beta.store.scope == {"project": "beta"}
+    assert alpha.limit == 5
+    assert beta.limit == 10
+
+
+def test_late_extraction_lm_rebinds_without_mutating_shared_backend(monkeypatch):
+    import dspy
+
+    from dspy_agent_tools import MemoryStore
+
+    created: list[Any] = []
+
+    class Backend:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+            self._extraction_lm = kwargs["extraction_lm"]
+            created.append(self)
+
+        def with_scope(self, **kwargs: Any) -> Any:
+            return SimpleNamespace(backend=self, **kwargs)
+
+    class Reranker:
+        pass
+
+    monkeypatch.setattr(memory_store, "_load_sdk", lambda: (Backend, Reranker))
+    with dspy.context(lm=None):
+        alpha = MemoryStore(
+            user_id="alpha",
+            uri="db",
+            table_name="mem",
+            embedding_lm=SimpleNamespace(model="embed"),
+            embedding_dim=3,
+        )
+        beta = MemoryStore(
+            user_id="beta",
+            uri="db",
+            table_name="mem",
+            embedding_lm=SimpleNamespace(model="embed"),
+            embedding_dim=3,
+        )
+    assert alpha._backend is beta._backend
+    original = alpha._backend
+
+    lm = object()
+    with dspy.context(lm=lm):
+        alpha._refresh_extraction_lm()
+
+    assert original._extraction_lm is None
+    assert beta._backend is original
+    assert alpha._backend is not original
+    assert alpha._backend._extraction_lm is lm
+    assert len(created) == 2
+
+
 def test_scope_matches_nested_lists_and_scalars():
     assert scope_matches({}, {})
     assert scope_matches({"tenant": "a"}, {"tenant": "a"})
@@ -240,3 +400,123 @@ def test_memory_owns_checks_every_bound_dimension():
         conversation_id="",
         scope={},
     )
+
+
+def test_freeze_handles_containers_and_unhashable_values():
+    class Unhashable:
+        __hash__ = None  # type: ignore[assignment]
+
+    obj = Unhashable()
+    assert _freeze([1, (2, 3)]) == (1, (2, 3))
+    assert _freeze({2, 1}) == ("1", "2")
+    assert _freeze({"a": [1]}) == (("a", (1,)),)
+    assert _freeze(obj) == repr(obj)
+    assert _freeze(5) == 5
+
+
+def test_model_keys_handle_objects_and_callbacks():
+    assert _embedding_key(None) is None
+    bad_embedding = SimpleNamespace(model=123)
+    assert _embedding_key(bad_embedding) == ("object", id(bad_embedding))
+
+    callbacks = SimpleNamespace(model="m", callbacks=["cb"])
+    assert _extraction_key(callbacks) == ("object", id(callbacks))
+    with_kwargs = SimpleNamespace(model="m", kwargs={"api_base": "base"})
+    assert _extraction_key(with_kwargs) == ("lm", "m", (("api_base", "base"),))
+    plain_extract = SimpleNamespace(model="m", kwargs="bad")
+    assert _extraction_key(plain_extract) == ("lm", "m", None)
+    assert _extraction_key(SimpleNamespace(model="m")) == ("lm", "m", None)
+
+    existing = SimpleNamespace(rerank_vector=lambda: None)
+    assert _reranker_key(existing) == ("object", id(existing))
+    bad_reranker = SimpleNamespace(model=123)
+    assert _reranker_key(bad_reranker) == ("object", id(bad_reranker))
+    lm = SimpleNamespace(model="m", kwargs={"api_base": "base", "api_key": "key"})
+    assert _reranker_key(lm) == ("lm", "m", "base", "key")
+    assert _reranker_key(SimpleNamespace(model="m")) == ("lm", "m", None, None)
+    assert _reranker_key(SimpleNamespace(model="m", kwargs="bad")) == (
+        "lm",
+        "m",
+        None,
+        None,
+    )
+
+
+def test_uri_key_normalizes_paths_and_passes_uris():
+    from pathlib import Path
+
+    assert _uri_key("s3://bucket/table") == "s3://bucket/table"
+    assert _uri_key("relative-db") == str(Path("relative-db").resolve())
+    assert _uri_key(Path("relative-db")) == str(Path("relative-db").resolve())
+    assert _uri_key(42) == repr(42)
+
+
+def test_create_backend_returns_entry_inserted_concurrently(monkeypatch):
+    existing_backend = object()
+    existing = (existing_backend, None)
+
+    class RacingCache(dict):
+        def __init__(self) -> None:
+            super().__init__()
+            self.lookups = 0
+
+        def get(self, key: Any, default: Any = None) -> Any:
+            self.lookups += 1
+            return None if self.lookups == 1 else existing
+
+        def move_to_end(self, key: Any) -> None:
+            pass
+
+    class Store:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+    class Reranker:
+        pass
+
+    monkeypatch.setattr(memory_store, "_load_sdk", lambda: (Store, Reranker))
+    monkeypatch.setattr(memory_store, "_BACKEND_CACHE", RacingCache())
+
+    result = create_backend(
+        uri="db",
+        table_name="mem",
+        extraction_lm=None,
+        embedding_lm=None,
+        embedding_dim=None,
+        reranker_lm=None,
+        rerank_limit_multiplier=10,
+    )
+    assert result is existing
+
+
+def test_create_backend_evicts_oldest_past_cache_limit(monkeypatch):
+    class Store:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+    class Reranker:
+        pass
+
+    monkeypatch.setattr(memory_store, "_load_sdk", lambda: (Store, Reranker))
+    monkeypatch.setattr(memory_store, "_BACKEND_CACHE_MAX", 1)
+
+    first = create_backend(
+        uri="db",
+        table_name="one",
+        extraction_lm=None,
+        embedding_lm=None,
+        embedding_dim=None,
+        reranker_lm=None,
+        rerank_limit_multiplier=10,
+    )
+    second = create_backend(
+        uri="db",
+        table_name="two",
+        extraction_lm=None,
+        embedding_lm=None,
+        embedding_dim=None,
+        reranker_lm=None,
+        rerank_limit_multiplier=10,
+    )
+    assert first[0] is not second[0]
+    assert len(memory_store._BACKEND_CACHE) == 1

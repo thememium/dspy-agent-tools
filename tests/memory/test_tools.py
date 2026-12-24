@@ -224,15 +224,17 @@ class TestConstruction:
         import dspy
 
         with dspy.context(lm=None):
-            store, backend, _ = build_memory(monkeypatch, mode="code")
+            store, backend, captured = build_memory(monkeypatch, mode="code")
         assert store.extraction_lm is None
+        assert captured["extraction_lm"] is None
 
         lm = object()
         with dspy.context(lm=lm):
             store.extract("remember this")
 
         assert store.extraction_lm is lm
-        assert cast(Any, backend)._extraction_lm is lm
+        assert captured["extraction_lm"] is lm
+        assert not hasattr(backend, "_extraction_lm")
 
     def test_explicit_extraction_lm_is_not_overridden(self, monkeypatch):
         import dspy
