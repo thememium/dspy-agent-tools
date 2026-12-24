@@ -6,18 +6,20 @@ import copy
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
+from ..utils.call import dual
 from ..utils.dspy import load_tool, sync_tool_class
 from .catalog import (
     CatalogEntry,
     _details_record,
     _details_text,
-    _search,
     _search_records,
     _search_text,
 )
 
 if TYPE_CHECKING:
     from dspy import Tool
+
+    from .retrieval import Retrieval
 
 _SEARCH_DESC = (
     "Search this tool catalog by name, description, and parameter names. "
@@ -74,12 +76,12 @@ def build_facade(
     entries: Sequence[CatalogEntry],
     *,
     mode: Literal["search", "code"],
+    retrieval: Retrieval,
     name_prefix: str = "",
 ) -> list[Tool]:
     """Build the three-tool discovery facade over ``entries``."""
     Tool = load_tool(
-        "dspy_agent_tools.Toolbox requires DSPy. "
-        "Install it with: uv add 'dspy-agent-tools[mcp]'"
+        "dspy_agent_tools.Toolbox requires DSPy. Run this in your DSPy environment."
     )
     by_name = {entry.name: entry for entry in entries}
     folded = {entry.name.casefold(): entry for entry in entries}
@@ -97,8 +99,9 @@ def build_facade(
 
     if mode == "search":
 
+        @dual
         def search(query: str, limit: int = 5) -> str:
-            return _search_text(_search(entries, query, limit))
+            return _search_text(retrieval.search(query, limit))
 
         def details(name: str) -> str:
             return _details_text(resolve(name))
@@ -113,8 +116,9 @@ def build_facade(
             _facade_tool(Tool, call, "call_tool", _CALL_DESC, name_prefix),
         ]
 
+    @dual
     def search_records(query: str, limit: int = 5) -> list[dict[str, Any]]:
-        return _search_records(_search(entries, query, limit))
+        return _search_records(retrieval.search(query, limit))
 
     def details_record(name: str) -> dict[str, Any]:
         return _details_record(resolve(name))
