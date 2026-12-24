@@ -25,6 +25,7 @@ dependencies = [
 ]
 
 [project.scripts]
+dat = "dspy_agent_tools.developer:main"
 dspy-durable = "dspy_agent_tools.durable.cli:main"
 
 [project.optional-dependencies]
@@ -48,7 +49,7 @@ all = [
   "cloudpickle>=3.0.0",
   "dbos>=3.6.0,<3.9",
   "dspy>=3.4.1",
-  "dspy-lancedb-memory>=0.1.14",
+  "dspy-lancedb-memory>=0.1.15",
   "httpx2>=2.10",
   "imageio-ffmpeg>=0.8.1",
   "mcp>=2",
@@ -73,7 +74,7 @@ dev = [
   "dbos>=3.6.0,<3.9",
   "deptry>=0.25.1",
   "dspy>=3.4.1",
-  "dspy-lancedb-memory>=0.1.14",
+  "dspy-lancedb-memory>=0.1.15",
   "httpx2>=2.10",
   "isort>=9.0.2",
   "mcp>=2",
@@ -120,7 +121,7 @@ Changelog = "https://github.com/thememium/dspy-agent-tools/blob/master/CHANGELOG
 [tool.ty]
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = ["src", "tests", "examples"]
 exclude = ["**/__pycache__", "**/.venv"]
 
 [tool.ty.rules]
