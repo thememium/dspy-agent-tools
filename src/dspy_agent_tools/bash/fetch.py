@@ -3,6 +3,7 @@
 import re
 import shlex
 
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.process import execute, render, resolve_existing
 
@@ -67,6 +68,12 @@ def _is_junk(element) -> bool:
     return not tokens.isdisjoint(_JUNK_TOKENS)
 
 
+@tool(
+    family="shell",
+    aliases=["HTTP request", "JSON API", "raw response", "headers"],
+    effects=["network"],
+    read_only=False,
+)
 @dual
 def bash_curl(url: str, options: str = "-sSL") -> str:
     """
@@ -94,6 +101,12 @@ def bash_curl(url: str, options: str = "-sSL") -> str:
     return render(output, notices, elapsed)
 
 
+@tool(
+    family="shell",
+    aliases=["read webpage", "extract article", "download URL", "markdown"],
+    effects=["network"],
+    read_only=False,
+)
 @dual
 def bash_fetch(url: str, options: str = "-sSL") -> str:
     """
@@ -178,6 +191,12 @@ def bash_fetch(url: str, options: str = "-sSL") -> str:
         return render(f"[Error] HTML processing failed: {exc}", notices, elapsed)
 
 
+@tool(
+    family="shell",
+    aliases=["list directory", "folder contents"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_ls(path: str = ".", options: str = "-la") -> str:
     """

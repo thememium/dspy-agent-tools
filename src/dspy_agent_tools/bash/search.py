@@ -2,6 +2,7 @@
 
 import time
 
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.process import DEFAULT_TIMEOUT, render, resolve_existing
 from .engine import _engine, _fd_kwargs, _rg_kwargs
@@ -57,6 +58,18 @@ def _run_search(
     return _search_text(result, no_match)
 
 
+@tool(
+    family="shell",
+    aliases=[
+        "grep",
+        "search file contents",
+        "find references",
+        "codebase string",
+        "regex",
+    ],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
     """
@@ -100,6 +113,12 @@ def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
     return render(_search_text(result, "No matches."), [], time.monotonic() - started)
 
 
+@tool(
+    family="shell",
+    aliases=["multiple regex searches"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
     """
@@ -149,6 +168,12 @@ def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
     return "\n\n".join(sections) + f"\n({elapsed:.1f}s)"
 
 
+@tool(
+    family="shell",
+    aliases=["locate files by name", "recursive filenames"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_find(pattern: str | None = None, path: str = ".", options: str = "") -> str:
     """
@@ -189,6 +214,12 @@ def bash_find(pattern: str | None = None, path: str = ".", options: str = "") ->
     return render(_search_text(result, no_match=None), [], time.monotonic() - started)
 
 
+@tool(
+    family="shell",
+    aliases=["multiple filename searches"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_find_batch(searches: list[dict[str, str]]) -> str:
     """
@@ -233,6 +264,12 @@ def bash_find_batch(searches: list[dict[str, str]]) -> str:
     return "\n\n".join(sections) + f"\n({elapsed:.1f}s)"
 
 
+@tool(
+    family="shell",
+    aliases=["wildcard", "match path pattern"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
     """
@@ -277,6 +314,12 @@ def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
     return render(_search_text(result, no_match=None), [], time.monotonic() - started)
 
 
+@tool(
+    family="shell",
+    aliases=["multiple wildcard patterns"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def bash_glob_batch(searches: list[dict[str, str]]) -> str:
     """
