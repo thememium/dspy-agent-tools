@@ -396,7 +396,7 @@ def test_rlm_accepts_durable_object_workflow_method_tool():
     assert "bump" not in names
 
 
-def test_durable_dspy_module_public_api_and_signature_pickle():
+def test_durable_object_module_public_api_and_signature_pickle():
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
     from dbos import DurableObject
@@ -404,14 +404,14 @@ def test_durable_dspy_module_public_api_and_signature_pickle():
 
     import dspy_agent_tools
     import dspy_agent_tools.durable as durable_package
-    from dspy_agent_tools import DurableDSPyModule
-    from dspy_agent_tools.durable import DurableDSPyModule as PackageModule
+    from dspy_agent_tools import DurableObjectModule
+    from dspy_agent_tools.durable import DurableObjectModule as PackageModule
 
-    assert DurableDSPyModule is PackageModule
-    assert "DurableDSPyModule" in dspy_agent_tools.__all__
-    assert "DurableDSPyModule" in durable_package.__all__
-    assert issubclass(DurableDSPyModule, DurableObject)
-    assert issubclass(DurableDSPyModule, dspy.Module)
+    assert DurableObjectModule is PackageModule
+    assert "DurableObjectModule" in dspy_agent_tools.__all__
+    assert "DurableObjectModule" in durable_package.__all__
+    assert issubclass(DurableObjectModule, DurableObject)
+    assert issubclass(DurableObjectModule, dspy.Module)
 
     assert pickle.loads(pickle.dumps(dspy.Signature)) is dspy.Signature
     dynamic = make_signature(
@@ -427,6 +427,66 @@ def test_durable_dspy_module_public_api_and_signature_pickle():
     assert list(restored.model_fields) == ["question", "answer"]
 
 
+def test_durable_class_module_public_api_and_configured_instance():
+    from dbos import DBOSConfiguredInstance
+
+    import dspy_agent_tools
+    import dspy_agent_tools.durable as durable_package
+    from dspy_agent_tools import DurableClassModule
+    from dspy_agent_tools.durable import DurableClassModule as PackageModule
+
+    assert DurableClassModule is PackageModule
+    assert "DurableClassModule" in dspy_agent_tools.__all__
+    assert "DurableClassModule" in durable_package.__all__
+    assert issubclass(DurableClassModule, DBOSConfiguredInstance)
+    assert issubclass(DurableClassModule, dspy.Module)
+
+    class Configured(DurableClassModule):
+        pass
+
+    class Defaulted(DurableClassModule):
+        pass
+
+    configured = Configured(config_name=unique_name("configured-module"))
+    assert isinstance(configured, DBOSConfiguredInstance)
+    assert isinstance(configured, dspy.Module)
+    assert configured.config_name.startswith("configured-module-")
+    assert Defaulted().config_name == "default"
+
+
+async def test_durable_class_module_runs_configured_instance_workflow(launched_runtime):
+    from dspy_agent_tools import DurableClassModule
+
+    dspy.configure(
+        lm=KeyedLM(
+            {
+                "[[ ## answer ## ]]": {
+                    "reasoning": "direct",
+                    "answer": "42",
+                }
+            }
+        )
+    )
+
+    @DBOS.dbos_class(unique_name("class-module"))
+    class QuestionModule(DurableClassModule):
+        def __init__(self, config_name: str = "QuestionModule") -> None:
+            super().__init__(config_name)
+            self.program = dspy.ChainOfThought("question -> answer")
+
+        @DBOS.workflow()
+        async def aforward(self, question: str) -> dspy.Prediction:
+            return await self.generate_answer(question)
+
+        @DBOS.step()
+        async def generate_answer(self, question: str) -> dspy.Prediction:
+            return await self.program.acall(question=question)
+
+    module = QuestionModule(config_name=unique_name("class-module-instance"))
+    result = await module.aforward(question="?")
+    assert result.answer == "42"
+
+
 def test_optional_exports_raise_attribute_error_for_unknown_names():
     import dspy_agent_tools
     import dspy_agent_tools.durable as durable_package
@@ -437,13 +497,13 @@ def test_optional_exports_raise_attribute_error_for_unknown_names():
         _ = durable_package.not_a_real_export
 
 
-def test_durable_dspy_module_ref_forwards_constructor_args():
+def test_durable_object_module_ref_forwards_constructor_args():
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("ref-args"))
-    class Configured(DurableDSPyModule):
+    class Configured(DurableObjectModule):
         def __init__(self, label: str, count: int = 0) -> None:
             super().__init__()
             self.label = label
@@ -463,13 +523,13 @@ def test_durable_dspy_module_ref_forwards_constructor_args():
         Configured.ref("missing")  # ty: ignore[missing-argument]
 
 
-def test_durable_dspy_module_ref_handles_nested_and_inherited_inits():
+def test_durable_object_module_ref_handles_nested_and_inherited_inits():
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("ref-argless-super"))
-    class Base(DurableDSPyModule):
+    class Base(DurableObjectModule):
         def __init__(self, base_label: str = "base") -> None:
             super().__init__()
             self.base_label = base_label
@@ -501,16 +561,16 @@ def test_durable_dspy_module_ref_handles_nested_and_inherited_inits():
     assert InheritedChild.ref("inherited").base_label == "from-ref"
 
 
-def test_durable_dspy_module_runs_workflow_with_durable_state(launched_runtime):
+def test_durable_object_module_runs_workflow_with_durable_state(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
     object_name = unique_name("question-agent")
 
     @DBOS.durable_object(object_name)
-    class QuestionAgent(DurableDSPyModule):
+    class QuestionAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.Predict("question -> answer")
@@ -539,10 +599,10 @@ def test_durable_dspy_module_runs_workflow_with_durable_state(launched_runtime):
     ]
 
 
-def test_durable_wraps_durable_dspy_module_with_nested_react_tools(launched_runtime):
+def test_durable_wraps_durable_object_module_with_nested_react_tools(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
 
@@ -552,7 +612,7 @@ def test_durable_wraps_durable_dspy_module_with_nested_react_tools(launched_runt
         return "sunny"
 
     @Durable.durable_object(unique_name("combined-agent"))
-    class QuestionAgent(DurableDSPyModule):
+    class QuestionAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = _react("question -> answer", [get_weather])
@@ -586,10 +646,10 @@ def test_durable_wraps_durable_dspy_module_with_nested_react_tools(launched_runt
     shutil.which("deno") is None,
     reason="Deno is required to run the real dspy.RLM test",
 )
-def test_durable_wraps_durable_dspy_module_with_rlm(launched_runtime):
+def test_durable_wraps_durable_object_module_with_rlm(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
 
@@ -599,7 +659,7 @@ def test_durable_wraps_durable_dspy_module_with_rlm(launched_runtime):
         return "sunny"
 
     @Durable.durable_object(unique_name("combined-rlm-agent"))
-    class WeatherAgent(DurableDSPyModule):
+    class WeatherAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.RLM(
@@ -664,7 +724,7 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
 ):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
 
@@ -674,7 +734,7 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
         return "sunny"
 
     @Durable.durable_object(unique_name("combined-rlm-aforward"))
-    class WeatherAgent(DurableDSPyModule):
+    class WeatherAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.RLM(
@@ -713,12 +773,12 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
 def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
 
     @Durable.durable_object(unique_name("dbos-wf-forward"))
-    class QuestionAgent(DurableDSPyModule):
+    class QuestionAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.Predict("question -> answer")
@@ -746,12 +806,12 @@ def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
 def test_durable_wraps_module_with_durable_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
 
     @Durable.durable_object(unique_name("durable-wf-forward"))
-    class QuestionAgent(DurableDSPyModule):
+    class QuestionAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.Predict("question -> answer")
@@ -781,10 +841,10 @@ async def test_durable_wraps_module_with_dbos_workflow_aforward(
 ):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("dbos-wf-aforward"))
-    class QuestionAgent(DurableDSPyModule):
+    class QuestionAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.Predict("question -> answer")
@@ -816,10 +876,10 @@ async def test_durable_wraps_module_with_durable_workflow_aforward(
 ):
     if not hasattr(DBOS, "durable_object"):
         pytest.skip("DBOS durable objects require DBOS 3.8+")
-    from dspy_agent_tools import DurableDSPyModule
+    from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("durable-wf-aforward"))
-    class QuestionAgent(DurableDSPyModule):
+    class QuestionAgent(DurableObjectModule):
         def __init__(self) -> None:
             super().__init__()
             self.program = dspy.Predict("question -> answer")
