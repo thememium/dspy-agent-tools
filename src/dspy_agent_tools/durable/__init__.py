@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ._dbos import has_dbos_extra
+from ._dbos import has_dbos_extra, has_dbos_with_dspy
 from .agent import Durable, DurableAgent
 from .events import ApprovalRequest, Event, EventType, QuestionRequest
 from .exceptions import (
@@ -36,7 +36,8 @@ from .serializer import CloudpickleSerializer
 from .worker import Worker
 
 if TYPE_CHECKING:
-    from .dspy_module import DurableDSPyModule as DurableDSPyModule
+    from .class_module import DurableClassModule as DurableClassModule
+    from .dspy_module import DurableObjectModule as DurableObjectModule
 
 __all__ = [
     "ApprovalRequest",
@@ -60,12 +61,18 @@ __all__ = [
 ]
 
 if has_dbos_extra():
-    __all__.append("DurableDSPyModule")
+    __all__.append("DurableObjectModule")
+if has_dbos_with_dspy():
+    __all__.append("DurableClassModule")
 
 
 def __getattr__(name: str) -> Any:
-    if name == "DurableDSPyModule":
-        from .dspy_module import DurableDSPyModule
+    if name == "DurableObjectModule":
+        from .dspy_module import DurableObjectModule
 
-        return DurableDSPyModule
+        return DurableObjectModule
+    if name == "DurableClassModule":
+        from .class_module import DurableClassModule
+
+        return DurableClassModule
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -1,6 +1,6 @@
 """DSPy module base class for DBOS durable objects.
 
-``DurableDSPyModule`` combines DBOS's durable object state and workflow model
+``DurableObjectModule`` combines DBOS's durable object state and workflow model
 with DSPy's module interface. A concrete subclass is decorated with
 ``@DBOS.durable_object(name)``, builds its DSPy program in ``__init__``, and
 implements ``forward`` as a DBOS workflow. Steps isolate LM and tool calls.
@@ -13,18 +13,17 @@ completions embed dynamically generated signatures.
 from __future__ import annotations
 
 import asyncio
-import copyreg
 import functools
-import importlib
 from collections.abc import Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, ClassVar, Never, ParamSpec, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, TypeVar, cast
 
 try:
     import dspy
-    from dspy.signatures.signature import SignatureMeta, make_signature
+
+    from ._dspy import _DurableModuleMeta
 except ImportError as exc:  # pragma: no cover - depends on the environment
     raise ImportError(
-        "DurableDSPyModule requires DSPy. Install it with "
+        "DurableObjectModule requires DSPy. Install it with "
         '`uv add "dspy-agent-tools[dbos]"`.'
     ) from exc
 
@@ -32,71 +31,12 @@ try:
     from dbos import DurableObject, DurableObjectState, WorkflowSerializationFormat
 except ImportError as exc:  # pragma: no cover - depends on the environment
     raise ImportError(
-        "DurableDSPyModule requires DBOS 3.8 or newer. Install it with "
+        "DurableObjectModule requires DBOS 3.8 or newer. Install it with "
         '`uv add "dspy-agent-tools[dbos]"`.'
     ) from exc
 
 _P = ParamSpec("_P")
-_T = TypeVar("_T", bound="DurableDSPyModule")
-
-if TYPE_CHECKING:
-    from dspy.primitives.module import ProgramMeta
-
-    class _DurableModuleMeta(ProgramMeta):
-        # ProgramMeta.__call__(*args, **kwargs) hides subclass __init__
-        # signatures from constructors and from ref()'s ParamSpec inference.
-        __call__: Never  # type: ignore[override]
-
-else:
-    _DurableModuleMeta = type(dspy.Module)
-
-
-def _resolve_importable_signature(
-    module_name: str, qualname: str
-) -> type[dspy.Signature]:
-    obj: Any = importlib.import_module(module_name)
-    for part in qualname.split("."):
-        obj = getattr(obj, part)
-    return obj
-
-
-def _rebuild_dynamic_signature(
-    fields: dict[str, Any],
-    instructions: str | None,
-    name: str,
-) -> type[dspy.Signature]:
-    return make_signature(fields, instructions, signature_name=name)
-
-
-def _reduce_dspy_signature(
-    cls: SignatureMeta,
-) -> tuple[Any, tuple[Any, ...]]:
-    """Pickle a Signature class by reference, rebuilding dynamically built ones.
-
-    DSPy builds predictor signatures dynamically (e.g. ``StringSignature``), so a
-    dynamic Signature class cannot be pickled by reference. DBOS checkpoints
-    workflow/step values (including Predictions, whose ``Completions`` embed the
-    predictor's Signature) with pickle. Importable signatures keep their class
-    identity; dynamic ones are rebuilt from their fields and instructions.
-    """
-    try:
-        resolved = _resolve_importable_signature(cls.__module__, cls.__qualname__)
-    except (ImportError, AttributeError):
-        resolved = None
-    if resolved is cls:
-        return (_resolve_importable_signature, (cls.__module__, cls.__qualname__))
-    signature_cls: Any = cls
-    return (
-        _rebuild_dynamic_signature,
-        (
-            dict(signature_cls.model_fields),
-            signature_cls.instructions,
-            signature_cls.__name__,
-        ),
-    )
-
-
-copyreg.pickle(SignatureMeta, _reduce_dspy_signature)
+_T = TypeVar("_T", bound="DurableObjectModule")
 
 
 class _AsyncSafeState:
@@ -204,7 +144,7 @@ class _AsyncSafeState:
         return getattr(self._state, name)
 
 
-class DurableDSPyModule(DurableObject, dspy.Module, metaclass=_DurableModuleMeta):
+class DurableObjectModule(DurableObject, dspy.Module, metaclass=_DurableModuleMeta):
     """Base for a class that is both a DBOS durable object and a DSPy module.
 
     Decorate the concrete subclass with ``@Durable.durable_object(name)`` and
@@ -248,7 +188,7 @@ class DurableDSPyModule(DurableObject, dspy.Module, metaclass=_DurableModuleMeta
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         original_init = cls.__init__
-        if original_init is DurableDSPyModule.__init__ or getattr(
+        if original_init is DurableObjectModule.__init__ or getattr(
             original_init, "__durable_ref_wrapped__", False
         ):
             return
@@ -292,10 +232,10 @@ class DurableDSPyModule(DurableObject, dspy.Module, metaclass=_DurableModuleMeta
         Static type checkers treat the remaining arguments exactly like the
         subclass ``__init__`` parameters.
         """
-        owner = cast("type[DurableDSPyModule]", cls)
+        owner = cast("type[DurableObjectModule]", cls)
         if args or kwargs:
             owner._ref_init_args[(owner, object_id)] = (args, kwargs)
-        return cast(_T, super(DurableDSPyModule, owner).ref(object_id))
+        return cast(_T, super(DurableObjectModule, owner).ref(object_id))
 
     @property
     def state(self) -> DurableObjectState:
@@ -303,4 +243,4 @@ class DurableDSPyModule(DurableObject, dspy.Module, metaclass=_DurableModuleMeta
         return cast(DurableObjectState, _AsyncSafeState(self._dbos_state))
 
 
-__all__ = ["DurableDSPyModule"]
+__all__ = ["DurableObjectModule"]

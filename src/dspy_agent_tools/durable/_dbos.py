@@ -34,6 +34,11 @@ def has_dbos_extra() -> bool:
         return False
 
 
+def has_dbos_with_dspy() -> bool:
+    """Return whether DBOS and DSPy are installed for DSPy module bases."""
+    return find_spec("dbos") is not None and find_spec("dspy") is not None
+
+
 def load_dbos() -> ModuleType:
     """Import :mod:`dbos`, or raise an error naming the extra to install."""
     try:
