@@ -135,10 +135,10 @@ The public surface is typed for type checkers: `Durable(module)` returns
 `DurableAgent`, `Durable(fn)` and `@Durable.workflow` return
 `DurableFunction`, `Durable.tool(fn)`, `Durable.step(fn)`, and
 `@Durable.workflow_tool` preserve the callable's signature, `Durable.durable_object(name)`
-registers a `DurableDSPyModule` subclass without importing DBOS directly,
+registers a `DurableObjectModule` subclass without importing DBOS directly,
 `Human(fn)` preserves its name/signature, and `Worker(...)` returns a
-`WorkerHandle` with `start`/`enqueue`/`result`. `DurableDSPyModule` is exported
-when the `[dbos]` extra is installed.
+`WorkerHandle` with `start`/`enqueue`/`result`. `DurableObjectModule` (DBOS 3.8+)
+and `DurableClassModule` are exported when the `[dbos]` extra is installed.
 
 ## Workflows and steps
 
@@ -350,17 +350,24 @@ require DBOS 3.8+; on DBOS 3.6.x there are no durable objects.
 
 ## Durable DSPy modules
 
-`DurableDSPyModule` is a public base class available when the `[dbos]` extra is
-installed (and lazily exported only then):
+Two public base classes are available when the `[dbos]` extra is installed (and
+lazily exported only then):
+
+- `DurableObjectModule` combines `dbos.DurableObject` with `dspy.Module` for
+  DBOS durable objects. It requires DBOS 3.8+.
+- `DurableClassModule` combines `dbos.DBOSConfiguredInstance` with `dspy.Module`
+  for DBOS class workflows (`@DBOS.dbos_class()`).
+
+### Durable objects
 
 ```python
-from dspy_agent_tools import DurableDSPyModule
-# or: from dspy_agent_tools.durable import DurableDSPyModule
+from dspy_agent_tools import DurableObjectModule
+# or: from dspy_agent_tools.durable import DurableObjectModule
 ```
 
-It combines `dbos.DurableObject` with `dspy.Module`, so one addressable object
-is both a durable entity and a DSPy module. Decorate the subclass with
-`@Durable.durable_object(name)` (the `Durable` spelling of
+`DurableObjectModule` combines `dbos.DurableObject` with `dspy.Module`, so one
+addressable object is both a durable entity and a DSPy module. Decorate the
+subclass with `@Durable.durable_object(name)` (the `Durable` spelling of
 `@DBOS.durable_object(name)`), build the DSPy program in `__init__` after
 `super().__init__()`, and implement `forward` as a `@DBOS.workflow()` method.
 Put LM/tool work in `@DBOS.step()` methods so each step is checkpointed.
@@ -368,7 +375,7 @@ Put LM/tool work in `@DBOS.step()` methods so each step is checkpointed.
 ```python
 import dspy
 from dbos import DBOS
-from dspy_agent_tools import DurableDSPyModule, web_search
+from dspy_agent_tools import DurableObjectModule, web_search
 
 
 class QuestionAnswer(dspy.Signature):
@@ -378,7 +385,7 @@ class QuestionAnswer(dspy.Signature):
 
 
 @DBOS.durable_object("QuestionAgent")
-class QuestionAgent(DurableDSPyModule):
+class QuestionAgent(DurableObjectModule):
     def __init__(self) -> None:
         super().__init__()
         self.program = dspy.ReAct(QuestionAnswer, tools=[web_search])
@@ -409,7 +416,7 @@ prediction = agent(question="What changed today?")
   `@DBOS.workflow()` `forward`, so the call is a durable workflow. Methods
   decorated with `@DBOS.step()` are checkpointed individually; without a step
   boundary, the surrounding workflow is the durable unit.
-- Importing `DurableDSPyModule` registers a `copyreg` reducer for DSPy
+- Importing `DurableObjectModule` registers a `copyreg` reducer for DSPy
   `SignatureMeta` classes so DBOS's pickle serializer can checkpoint
   `Prediction` values whose completions embed dynamically generated signatures.
   Importable signature classes round-trip by reference; dynamic ones are
@@ -421,7 +428,7 @@ Constructor arguments can be passed through `ref`:
 
 ```python
 @DBOS.durable_object("QuestionAgent")
-class QuestionAgent(DurableDSPyModule):
+class QuestionAgent(DurableObjectModule):
     def __init__(self, model: str) -> None:
         super().__init__()
         self.model = model
@@ -431,7 +438,7 @@ agent = QuestionAgent.ref("user-42", model="openrouter/openai/gpt-oss-20b")
 ```
 
 DBOS itself reconstructs objects with `ref(object_id)` and no constructor
-arguments. `DurableDSPyModule` caches arguments supplied to `ref` per class and
+arguments. `DurableObjectModule` caches arguments supplied to `ref` per class and
 object ID and replays them when DBOS rebuilds that object in the same process.
 The cache is process-local: if a new process may recover or dequeue the object,
 supply the same arguments again during startup before DBOS launches, or make
@@ -439,7 +446,7 @@ constructor parameters optional from process-wide configuration.
 
 ### Combining with `Durable`
 
-A `DurableDSPyModule` can also be wrapped with `Durable(...)` so durable-object
+A `DurableObjectModule` can also be wrapped with `Durable(...)` so durable-object
 identity and state combine with Durable's automatic predictor and tool
 checkpointing. For one combined workflow, leave `forward` as a plain method (do
 not decorate it with `@DBOS.workflow()`), obtain the object with `.ref(id)`,
@@ -447,11 +454,11 @@ and wrap it:
 
 ```python
 import dspy
-from dspy_agent_tools import Durable, DurableDSPyModule, web_search
+from dspy_agent_tools import Durable, DurableObjectModule, web_search
 
 
 @Durable.durable_object("QuestionAgent")
-class QuestionAgent(DurableDSPyModule):
+class QuestionAgent(DurableObjectModule):
     def __init__(self) -> None:
         super().__init__()
         self.program = dspy.ReAct("question -> answer", tools=[web_search])
@@ -491,6 +498,50 @@ an async `aforward`, both async calls (`await self.state.get_async(...)`,
 `self.program(...)`, tools) work; sync state operations are routed through the
 async state API when an event loop is active. This includes RLM sandbox host
 tools and predictors in both sync and awaited async calls.
+
+### DBOS class workflows
+
+`DurableClassModule` fits DBOS's configured-instance class workflow model. It
+combines `dbos.DBOSConfiguredInstance` with `dspy.Module`, so instance methods of
+a `@DBOS.dbos_class()` subclass can be `@DBOS.workflow()` and `@DBOS.step()`
+methods while the class is still a DSPy module.
+
+```python
+import dspy
+from dbos import DBOS
+from dspy_agent_tools import DurableClassModule
+
+
+@DBOS.dbos_class()
+class QuestionModule(DurableClassModule):
+    def __init__(self, config_name: str = "QuestionModule") -> None:
+        super().__init__(config_name=config_name)
+        self.program = dspy.ChainOfThought("question -> answer")
+
+    @DBOS.workflow()
+    async def aforward(self, question: str) -> dspy.Prediction:
+        return await self.generate_answer(question)
+
+    @DBOS.step()
+    async def generate_answer(self, question: str) -> dspy.Prediction:
+        return await self.program.acall(question=question)
+
+
+# Create every configured instance before DBOS.launch().
+question_module = QuestionModule(config_name="QuestionModule")
+```
+
+- Each instance needs a unique `config_name`. DBOS records it so workflow
+  recovery finds the right instance.
+- Construct all instances before `DBOS.launch()`. Configured instance state is
+  ordinary Python state, not the durable-object key/value store; methods on
+  configured instances cannot be scheduled.
+- Importing `DurableClassModule` registers the same `SignatureMeta` pickle
+  reducer as `DurableObjectModule`, so `dspy.Prediction` values can be
+  checkpointed.
+- DBOS does not allow mixing configured instances with durable objects:
+  `DurableClassModule` subclasses cannot be decorated with
+  `@DBOS.durable_object`/`@Durable.durable_object`.
 
 ## Workers, queues, and schedules
 
