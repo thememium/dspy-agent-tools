@@ -296,6 +296,24 @@ def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     assert not dbos_module.has_dbos_extra()
 
 
+def test_has_dbos_with_dspy_requires_both_packages(monkeypatch):
+    import dspy_agent_tools.durable._dbos as dbos_module
+
+    installed = {"dbos", "dspy"}
+    monkeypatch.setattr(
+        dbos_module,
+        "find_spec",
+        lambda name: object() if name in installed else None,
+    )
+    assert dbos_module.has_dbos_with_dspy()
+
+    installed.remove("dspy")
+    assert not dbos_module.has_dbos_with_dspy()
+
+    installed.clear()
+    assert not dbos_module.has_dbos_with_dspy()
+
+
 class _FakeRun:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []

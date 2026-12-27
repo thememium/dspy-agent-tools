@@ -32,7 +32,7 @@ This project and everyone participating in it is governed by a code of conduct. 
 
 - **New tools** that address a clearly explained and widely applicable use case. **"Widely applicable"** means the new tool should provide non-trivial improvements to the majority of the user base. We are cautious about adding new tools - if the use case is niche and can be addressed by composing the existing tools (e.g. `bash_exec` as a fallback), it likely isn't suitable to go into core.
 
-  A new tool must fit one of the existing families (`bash`, `files`, `search`) and be a plain, type-hinted Python function with a tool-optimized docstring — see [Tool Docstring Conventions](#tool-docstring-conventions).
+  Use a plain, type-hinted function with a [tool docstring](#tool-docstring-conventions). Add discovery examples, accurate effects, and regression tests for the relevant family. For domain-specific tools, run `uv run dat init plugin my-tools` and follow the [plugin guide](../docs/platform.md#publish-a-plugin). Plugins can define new families independently.
 
 - **Chore**: typos, comment improvements, build config, CI config, etc. For typos and comment changes, try to combine multiple of them into a single PR.
 

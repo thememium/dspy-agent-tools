@@ -1,7 +1,9 @@
 # MCP servers
 
 `dspy_agent_tools.mcp` connects to an MCP server, converts every tool it
-advertises into a `dspy.Tool`, and returns them as an `MCPTools` list. The
+advertises into a `dspy.Tool`, and returns them as an `MCPTools` list. Static
+resources, resource templates, and prompts are listed and converted into tools
+too, and their metadata and fetch methods stay available on the list. The
 session stays live on a background event loop while the tools or the list are
 referenced, so repeated calls reuse one connection.
 
@@ -112,10 +114,10 @@ Validation is strict:
 | `cwd` | `None` | Working directory for the stdio server. |
 | `url` | `None` | Remote MCP endpoint. |
 | `transport` | `"auto"` | `"auto"`, `"stdio"`, `"http"`, `"sse"`, or a custom factory. |
-| `startup_timeout` | `60` | Shared deadline in seconds for initialization and all tool-listing pages. |
-| `name_prefix` | `""` | Prepended to every tool name. |
+| `startup_timeout` | `60` | Shared deadline in seconds for initialization and all tool, prompt, and resource listing pages. |
+| `name_prefix` | `""` | Prepended to every tool name, including tools generated for resources and prompts. |
 | `result_mode` | `"text"` | `"text"` flattens MCP text content to strings; `"structured"` returns the server's `structuredContent` when it provides it. |
-| `retry_timeout` | `30` | Seconds to replay a read-only tool while it answers with an error payload; `0` disables the replay. |
+| `retry_timeout` | `30` | Seconds to replay a read-only tool, resource read, or prompt fetch while it answers with an error payload; `0` disables the replay. |
 
 ### Remote transports
 
@@ -206,7 +208,9 @@ HTTP client that carries the auth handler.
 
 Every advertised tool becomes its own `dspy.Tool`. The tool's real signature
 is rebuilt from its MCP input schema, so `dspy.RLM` sees the actual parameter
-names instead of a generic `(*args, **kwargs)` wrapper.
+names instead of a generic `(*args, **kwargs)` wrapper. Advertised resources,
+resource templates, and prompts also become tools; see
+[Prompts and resources](#prompts-and-resources).
 
 `result_mode` controls the value the tool returns:
 
@@ -224,8 +228,8 @@ files = MCP(
 github = MCP(url="https://api.githubcopilot.com/mcp/", name_prefix="gh_")
 ```
 
-`MCP` returns every tool eagerly. For progressive discovery, wrap the result
-in `Toolbox`:
+`MCP` returns every advertised primitive eagerly. For progressive discovery,
+wrap the result in `Toolbox`:
 
 ```python
 from dspy_agent_tools import MCP, Toolbox
@@ -236,6 +240,67 @@ catalog = Toolbox(MCP(url="https://example.com/mcp"), mode="search")
 `MCPTools.entries` keeps the exact `CatalogEntry` metadata, including the
 server's JSON input schema, for `Toolbox`.
 
+## Prompts and resources
+
+`MCP()` checks the server's advertised capabilities at startup. When it
+advertises prompts or resources, every page of `prompts/list`, `resources/list`,
+and `resources/templates/list` is collected under the same `startup_timeout`
+deadline as tool listing. Servers without those capabilities are left alone.
+
+Every advertised primitive becomes an agent-facing `dspy.Tool` in the returned
+list:
+
+- A static resource becomes a no-argument tool that reads its URI.
+- A resource template becomes a tool with one string argument per template
+  variable, expanded with RFC 6570 (`{item}`, `{+path}`, `{/seg}`, `{?limit}`,
+  and the other operators). Query variables (`{?limit}`, `{&x}`) are optional.
+- A prompt becomes a tool with arguments taken from the prompt definition.
+  Omitted optional arguments are not sent to the server. The tool returns the
+  rendered text for a single text message, or a list of
+  `{"role": ..., "content": ...}` messages when the prompt returns several
+  messages or non-text content.
+
+Generated tools are read-only, follow `name_prefix`, and get the same retry,
+sandbox, and durable-recovery wiring as server tools. If a generated name
+collides with an existing tool, it gets a `_resource` or `_prompt` suffix (and a
+numeric suffix if needed).
+
+The server metadata and direct fetch methods stay on the `MCPTools` list:
+
+```python
+from dspy_agent_tools import MCP
+
+tools = MCP(url="http://127.0.0.1:8000/mcp")
+
+print(tools.prompts)  # tuple[MCPPrompt, ...]
+print(tools.resources)  # tuple[MCPResource, ...]
+print(tools.resource_templates)  # tuple[MCPResourceTemplate, ...]
+
+result = tools.read_resource("stock://inventory")
+print(result.contents[0].text)
+
+prompt = tools.get_prompt("analyze_stock", {"item": "plumbus"})
+print(prompt.messages[0].content)
+```
+
+`read_resource(uri)` accepts static URIs and URIs matching a resource template.
+`get_prompt(name, arguments)` takes string argument values. Both methods work
+synchronously and, when called inside a running event loop, return an awaitable
+(`await tools.read_resource(...)`). They return normalized dataclasses
+(`MCPResourceResult` and `MCPPromptResult`) defined in
+`dspy_agent_tools.mcp`:
+
+- `MCPResourceResult.contents` holds `MCPResourceContent` items with `uri`,
+  `mime_type`, `text`, or decoded `blob` bytes; `.text` returns the single text
+  content when there is exactly one.
+- `MCPPromptResult.messages` holds `MCPPromptMessage` items with `role` and
+  `content` (a string for text blocks, a JSON-compatible mapping for other
+  content); `.text` returns the single text message when there is exactly one.
+
+Unknown prompt names and unmatched resource URIs raise `ValueError`. When lists
+from several servers are concatenated (`first + second`), calls route by prompt
+name or resource URI/template; ambiguous matches raise `ValueError`.
+
 ## Startup retries
 
 MCP servers often finish startup work after the handshake — an index
@@ -244,9 +309,10 @@ calls with an error payload (`{"error": ...}` or `{"ok": false}`) until it
 ends.
 
 A tool annotated `readOnlyHint` is replayed while it answers with such a
-payload. `retry_timeout` (default 30 s) bounds the replay and `0` disables it.
-The retry backs off from 0.5 s to 2 s. The last payload is returned unchanged
-when the budget runs out.
+payload; resource reads and prompt fetches are always read-only and use the
+same replay. `retry_timeout` (default 30 s) bounds the replay and `0` disables
+it. The retry backs off from 0.5 s to 2 s. The last payload is returned
+unchanged when the budget runs out.
 
 Tools without the annotation are never replayed, so a side effect cannot be
 duplicated.
@@ -303,8 +369,10 @@ any caller loop.
 - Calling `MCP()` without the `[mcp]` extra raises `ImportError` with the
   install hint.
 - `MCP()` raises `ValueError` for invalid transport combinations and
-  `TimeoutError` when initialization or tool discovery does not finish within
-  `startup_timeout`.
+  `TimeoutError` when initialization or tool, prompt, or resource discovery
+  does not finish within `startup_timeout`.
+- Direct `read_resource()` and `get_prompt()` calls raise `ValueError` for an
+  unmatched URI or unknown prompt, and `RuntimeError` after `close()`.
 - Remote HTTP failures report the server's HTTP status and a short hint in the
   raised error.
 

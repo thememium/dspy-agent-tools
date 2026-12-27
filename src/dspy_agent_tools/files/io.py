@@ -5,6 +5,7 @@ import re
 from hashlib import sha256
 from pathlib import Path
 
+from ..spec import tool
 from ..utils.call import dual
 
 # read_file's display prefix: a 1-based line number, right-aligned, then " | ".
@@ -60,6 +61,14 @@ def _checked(path: str, snapshot: str) -> tuple[Path, str]:
     return edit_path, content
 
 
+@tool(
+    when="The file path is known or you need a fresh snapshot.",
+    examples=[{"path": "pyproject.toml"}],
+    family="files",
+    aliases=["open local file", "display lines"],
+    effects=["read"],
+    read_only=True,
+)
 @dual
 def read_file(path: str) -> tuple[str, str]:
     """
@@ -81,6 +90,15 @@ def read_file(path: str) -> tuple[str, str]:
     return numbered, snapshot
 
 
+@tool(
+    when="Create a file or replace its entire contents.",
+    avoid="Targeted changes. Use edit_file instead.",
+    examples=[{"path": "notes.txt", "content": "Draft"}],
+    family="files",
+    aliases=["create file", "save content"],
+    effects=["write"],
+    read_only=False,
+)
 @dual
 def write_file(path: str, content: str, snapshot: str | None = None) -> str:
     """
@@ -115,6 +133,13 @@ def write_file(path: str, content: str, snapshot: str | None = None) -> str:
     return _hash(content)
 
 
+@tool(
+    when="The user requested removal of a specific file.",
+    family="files",
+    aliases=["remove file", "unlink"],
+    effects=["write"],
+    read_only=False,
+)
 @dual
 def delete_file(path: str, snapshot: str | None = None) -> str:
     """

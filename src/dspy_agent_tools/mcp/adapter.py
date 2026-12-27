@@ -9,6 +9,7 @@ import keyword
 import re
 from collections.abc import Callable
 from copy import copy
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from ..utils.dspy import sync_tool_class
@@ -204,6 +205,37 @@ def _as_sync_capable(
         arg_types=arg_types,
         arg_desc=arg_desc,
     )
+
+
+def _schema_tool(
+    tool_cls: type[Any],
+    *,
+    name: str,
+    description: str,
+    schema: dict[str, Any],
+    func: Callable[..., Any],
+) -> Any:
+    """Build a sync/async-capable DSPy tool from a JSON schema and async callable."""
+    properties = copy(schema.get("properties") or {})
+    advertised = SimpleNamespace(
+        name=name, description=description, input_schema=schema
+    )
+    arg_types = dict.fromkeys(properties, str)
+    arg_desc = {
+        key: str(prop.get("description", ""))
+        for key, prop in properties.items()
+        if isinstance(prop, dict) and prop.get("description")
+    }
+    tool = tool_cls(
+        func=func,
+        name=name,
+        desc=description,
+        args=properties,
+        arg_types=arg_types,
+        arg_desc=arg_desc,
+    )
+    signature, renames = _mcp_signature(advertised, properties, arg_types)
+    return _as_sync_capable(tool, signature, func=func, renames=renames)
 
 
 def _error_payload(value: Any) -> bool:

@@ -47,7 +47,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Files** — read, write, and edit with snapshot guards and tree-sitter addressing
 - **Search** — web and news search with engine failover and explicit status
 - **CLI** — shell-free typed facade over any executable; discovery or explicit `Command` tools. See [docs/cli.md](docs/cli.md).
-- **MCP** (optional) — local stdio or remote HTTP/SSE servers as `dspy.Tool`s. See [docs/mcp.md](docs/mcp.md).
+- **MCP** (optional) — local stdio or remote HTTP/SSE servers as `dspy.Tool`s, including prompts and resources. See [docs/mcp.md](docs/mcp.md).
 - **Memory** (optional) — persistent agent memory over LanceDB with search, reconciliation, scopes, and version history. See [docs/memory.md](docs/memory.md).
 - **Skills** — Agent Skills folders as progressive-disclosure tools. See [docs/skills.md](docs/skills.md).
 - **Patch** — add tools to a built agent and inject one guidance section per tool family. See [docs/patch.md](docs/patch.md).
@@ -314,9 +314,12 @@ from dspy_agent_tools import (
 ### With MCP servers
 
 `MCP` starts a server, converts every tool it advertises into a `dspy.Tool`,
-and returns them as an `MCPTools` list. Use `command=` for a local stdio server
-or `url=` for Streamable HTTP; `transport="sse"` selects legacy HTTP+SSE, and
-`transport=<factory>` takes any custom async transport.
+and returns them as an `MCPTools` list. Static resources, resource templates,
+and prompts are exposed as read-only tools too, with their metadata and
+`read_resource()` / `get_prompt()` methods available on the list. Use
+`command=` for a local stdio server or `url=` for Streamable HTTP;
+`transport="sse"` selects legacy HTTP+SSE, and `transport=<factory>` takes any
+custom async transport.
 
 ```python
 import dspy
@@ -343,6 +346,23 @@ hosted = MCP(
     url="https://example.com/mcp",
     headers={"Authorization": "Bearer <token>"},
 )
+```
+
+Prompt and resource metadata is available directly, alongside the generated
+tools:
+
+```python
+tools = MCP(url="http://127.0.0.1:8000/mcp")
+
+print([prompt.name for prompt in tools.prompts])
+print([resource.uri for resource in tools.resources])
+print([template.uri_template for template in tools.resource_templates])
+
+inventory = tools.read_resource("stock://inventory")
+print(inventory.contents[0].text)
+
+prompt = tools.get_prompt("analyze_stock", {"item": "plumbus"})
+print(prompt.messages[0].content)
 ```
 
 For servers that use OAuth, `auth="oauth"` runs the browser login and caches
@@ -380,7 +400,7 @@ Interactive login happens during `MCP()` startup, so raise `startup_timeout`
 context manager with `.close()`. `agent(...)` works synchronously and
 `await agent.acall(...)` runs fully asynchronously. See
 [docs/mcp.md](docs/mcp.md) for transport selection, OAuth, result modes,
-startup retries, HTTP options, and lifecycle.
+prompts and resources, startup retries, HTTP options, and lifecycle.
 
 ### With any CLI
 
@@ -843,8 +863,8 @@ raw help is authoritative. See [docs/cli.md](docs/cli.md).
 
 | Tool | Use it for |
 | --- | --- |
-| **`MCP`** | Connect to an MCP server and return its tools. `command=` runs a local stdio server; `url=` connects over Streamable HTTP; `transport="sse"` selects legacy HTTP+SSE; `transport=<factory>` takes a custom async transport. |
-| **`MCPTools`** | `list` subclass of `dspy.Tool` objects backed by one live session; supports `+`, unpacking, `with`, `async with`, and `.close()`. |
+| **`MCP`** | Connect to an MCP server and return its tools, including tools generated for prompts, resources, and resource templates. `command=` runs a local stdio server; `url=` connects over Streamable HTTP; `transport="sse"` selects legacy HTTP+SSE; `transport=<factory>` takes a custom async transport. |
+| **`MCPTools`** | `list` subclass of `dspy.Tool` objects backed by one live session; supports `+`, unpacking, `with`, `async with`, `.close()`, and exposes `.prompts`, `.resources`, `.resource_templates`, `.get_prompt()`, and `.read_resource()`. |
 | **`MCPOAuth`** | OAuth 2.1 configuration for remote servers (`auth="oauth"` is shorthand). Options: `client_name` (name shown on the authorization page), `token_path`, `storage`, `scope`, `open_browser`, `redirect_host`, `redirect_port`, `redirect_path`, and `client_metadata_url`. Tokens are persisted under `$XDG_CONFIG_HOME/dspy-agent-tools/oauth/`. |
 
 `name_prefix`, `result_mode`, `startup_timeout`, and `retry_timeout` tune the

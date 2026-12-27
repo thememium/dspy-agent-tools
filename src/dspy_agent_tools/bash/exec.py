@@ -2,6 +2,7 @@
 
 import re
 
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.process import DEFAULT_TIMEOUT, execute, render, resolve_cwd
 
@@ -10,6 +11,22 @@ from ..utils.process import DEFAULT_TIMEOUT, execute, render, resolve_cwd
 _CD_PATTERN = re.compile(r"^\s*cd\s+(\S+)\s*&&\s*")
 
 
+@tool(
+    when="A build, test or version-control command is required.",
+    avoid="Reading a known text file. Use read_file instead.",
+    examples=[{"command": "git status --short"}],
+    family="shell",
+    aliases=[
+        "git status",
+        "shell command",
+        "terminal",
+        "run tests",
+        "install package",
+        "build project",
+    ],
+    effects=["shell"],
+    read_only=False,
+)
 @dual
 def bash_exec(
     command: str, cwd: str | None = None, timeout: int = DEFAULT_TIMEOUT

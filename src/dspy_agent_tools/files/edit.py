@@ -3,11 +3,20 @@
 import difflib
 import textwrap
 
+from ..spec import tool
 from ..utils.call import dual
 from ._tree_sitter import get_parser
 from .io import _checked, _hash, _unnumber
 
 
+@tool(
+    when="You have a current snapshot and want a targeted change.",
+    avoid="Editing without a fresh snapshot. Call read_file first.",
+    family="files",
+    aliases=["replace text", "modify lines", "patch source"],
+    effects=["write"],
+    read_only=False,
+)
 @dual
 def edit_file(
     path: str,

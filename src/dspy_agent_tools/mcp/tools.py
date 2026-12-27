@@ -9,7 +9,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal, Self, cast
 
+from ..spec import ToolSpec
 from ..toolbox.catalog import CatalogEntry
+from ..utils.call import dual
 from ..utils.dspy import _mark_sandbox_extras
 from .adapter import (
     _accepted_kwargs,
@@ -17,6 +19,7 @@ from .adapter import (
     _dspy_compatible,
     _mcp_signature,
     _read_only,
+    _schema_tool,
     _zero_arg_factory,
 )
 from .connection import (
@@ -27,9 +30,34 @@ from .connection import (
     _SessionProxy,
 )
 from .oauth import MCPOAuth
+from .primitives import (
+    MCPPrompt,
+    MCPPromptResult,
+    MCPResource,
+    MCPResourceResult,
+    MCPResourceTemplate,
+    _field,
+    expand_uri_template,
+    prompt_from_mcp,
+    prompt_result_from_mcp,
+    prompt_schema,
+    prompt_value,
+    resource_from_mcp,
+    resource_result_from_mcp,
+    resource_template_from_mcp,
+    resource_value,
+    template_schema,
+    uri_matches_template,
+)
 from .retry import _HTTPFailures, _retrying, _watch_http_failures
 
 DEFAULT_TOOL_RETRY_TIMEOUT = 30.0  # seconds
+_EMPTY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": False,
+}
 
 
 class MCPTools(list):
@@ -43,6 +71,11 @@ class MCPTools(list):
     automatically once neither this list nor any of its tools is referenced any
     more (and at interpreter exit); call :meth:`close` (or use it as a context
     manager) only to stop it early.
+
+    ``prompts``, ``resources``, and ``resource_templates`` retain the server's
+    MCP metadata. :meth:`get_prompt` and :meth:`read_resource` fetch them by
+    prompt name or resource URI; they work synchronously and, from a running
+    event loop, return an awaitable.
     """
 
     def __init__(
@@ -56,6 +89,102 @@ class MCPTools(list):
         # Exact MCP schemas for Toolbox; empty after concatenation with tools
         # that this list did not catalogue.
         self.entries: tuple[CatalogEntry, ...] = tuple(entries)
+
+    @property
+    def prompts(self) -> tuple[MCPPrompt, ...]:
+        """Prompt definitions advertised by the owned servers."""
+        return tuple(
+            prompt
+            for connection in self._connections
+            for prompt in getattr(connection, "prompts", ())
+        )
+
+    @property
+    def resources(self) -> tuple[MCPResource, ...]:
+        """Static resource definitions advertised by the owned servers."""
+        return tuple(
+            resource
+            for connection in self._connections
+            for resource in getattr(connection, "resources", ())
+        )
+
+    @property
+    def resource_templates(self) -> tuple[MCPResourceTemplate, ...]:
+        """Resource template definitions advertised by the owned servers."""
+        return tuple(
+            template
+            for connection in self._connections
+            for template in getattr(connection, "resource_templates", ())
+        )
+
+    def _prompt_connection(self, name: str) -> _Connection:
+        if not self._connections:
+            raise RuntimeError("MCP server is closed")
+        matches = [
+            connection
+            for connection in self._connections
+            if any(prompt.name == name for prompt in getattr(connection, "prompts", ()))
+        ]
+        if len(matches) > 1:
+            raise ValueError(f"Multiple MCP servers advertise prompt {name!r}")
+        if matches:
+            return matches[0]
+        raise ValueError(f"No MCP server advertises prompt {name!r}")
+
+    def _resource_connection(self, uri: str) -> _Connection:
+        if not self._connections:
+            raise RuntimeError("MCP server is closed")
+        exact = [
+            connection
+            for connection in self._connections
+            if any(
+                resource.uri == uri for resource in getattr(connection, "resources", ())
+            )
+        ]
+        if len(exact) > 1:
+            raise ValueError(f"Multiple MCP servers advertise resource {uri!r}")
+        if exact:
+            return exact[0]
+        matched = [
+            connection
+            for connection in self._connections
+            if any(
+                uri_matches_template(template.uri_template, uri)
+                for template in getattr(connection, "resource_templates", ())
+            )
+        ]
+        if len(matched) > 1:
+            raise ValueError(f"Multiple MCP servers match resource URI {uri!r}")
+        if matched:
+            return matched[0]
+        raise ValueError(f"No MCP server advertises resource {uri!r}")
+
+    @dual
+    def get_prompt(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> MCPPromptResult:
+        """Fetch and render an MCP prompt by name.
+
+        Prompt argument values are strings. When called inside a running
+        event loop this method returns an awaitable running off that loop.
+        """
+        connection = self._prompt_connection(name)
+        return prompt_result_from_mcp(
+            _session_call(connection, "get_prompt", name, arguments)
+        )
+
+    @dual
+    def read_resource(self, uri: str) -> MCPResourceResult:
+        """Read an MCP resource by URI.
+
+        Static resource URIs and resource-template URIs both work. When called
+        inside a running event loop this method returns an awaitable running
+        off that loop.
+        """
+        connection = self._resource_connection(uri)
+        return resource_result_from_mcp(_session_call(connection, "read_resource", uri))
 
     def recover(self) -> None:
         """Reconnect every closed server owned by this list."""
@@ -89,6 +218,19 @@ class MCPTools(list):
         return MCPTools(list(other) + list(self), dict.fromkeys(connections))
 
 
+def _session_call(
+    connection: _Connection,
+    method: str,
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    """Call a client-session coroutine on the connection's loop and wait."""
+    session = None if connection.closed else connection.session
+    if session is None:
+        raise RuntimeError("MCP server is closed")
+    return connection.run(getattr(session, method)(*args, **kwargs))
+
+
 def _stdio_transport(
     command: str,
     *,
@@ -115,6 +257,91 @@ def _stdio_transport(
     return transport
 
 
+def _list_pages(
+    connection: _Connection,
+    session: Any,
+    deadline: float,
+    startup_timeout: float,
+    *,
+    method: str,
+    items: str,
+    camel_items: str,
+    label: str,
+) -> list[Any]:
+    """Collect every page of one MCP listing within the shared deadline."""
+    from mcp.types import PaginatedRequestParams
+
+    collected: list[Any] = []
+    cursor = None
+    seen_cursors: set[str] = set()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"MCP {label} listing exceeded {startup_timeout}s")
+        request = (
+            getattr(session, method)()
+            if cursor is None
+            else getattr(session, method)(params=PaginatedRequestParams(cursor=cursor))
+        )
+        listed = connection.run(request, timeout=remaining)
+        collected.extend(_field(listed, items, camel_items, default=None) or ())
+        cursor = _field(listed, "next_cursor", "nextCursor")
+        if cursor is None:
+            break
+        if cursor in seen_cursors:
+            raise RuntimeError(
+                f"MCP {label} listing repeated pagination cursor {cursor!r}"
+            )
+        seen_cursors.add(cursor)
+    return collected
+
+
+def _unique_name(base: str, used: set[str], suffix: str) -> str:
+    """Return a unique tool name, suffixing on a collision."""
+    candidate = base
+    if candidate.casefold() in used:
+        candidate = f"{base}_{suffix}"
+    index = 2
+    while candidate.casefold() in used:
+        candidate = f"{base}_{suffix}_{index}"
+        index += 1
+    used.add(candidate.casefold())
+    return candidate
+
+
+def _resource_reader(proxy: _SessionProxy, uri: str) -> Callable[..., Any]:
+    async def read(**_kwargs: Any) -> Any:
+        return resource_value(resource_result_from_mcp(await proxy.read_resource(uri)))
+
+    return read
+
+
+def _template_reader(proxy: _SessionProxy, template: str) -> Callable[..., Any]:
+    async def read(**kwargs: Any) -> Any:
+        uri = expand_uri_template(template, kwargs)
+        return resource_value(resource_result_from_mcp(await proxy.read_resource(uri)))
+
+    return read
+
+
+def _prompt_reader(proxy: _SessionProxy, name: str) -> Callable[..., Any]:
+    async def read(**kwargs: Any) -> Any:
+        arguments = {
+            key: str(value) for key, value in kwargs.items() if value is not None
+        }
+        result = prompt_result_from_mcp(await proxy.get_prompt(name, arguments or None))
+        return prompt_value(result)
+
+    return read
+
+
+def _mark_primitive(tool: Any, recover: Callable[[], Any] | None) -> None:
+    vars(tool.func)["__tool_spec__"] = ToolSpec(family="mcp", read_only=True)
+    _mark_sandbox_extras(tool.func, "mcp")
+    if recover is not None:
+        vars(tool.func)["__durable_recover__"] = recover
+
+
 def _build_tools(
     transport: Callable[[], Any],
     *,
@@ -125,9 +352,8 @@ def _build_tools(
     retry_timeout: float = DEFAULT_TOOL_RETRY_TIMEOUT,
     failures: _HTTPFailures | None = None,
 ) -> MCPTools:
-    """Connect a transport, list its tools, and build the owning list."""
+    """Connect a transport, list its primitives, and build the owning list."""
     Tool, ClientSession = _load()
-    from mcp.types import PaginatedRequestParams
 
     deadline = time.monotonic() + startup_timeout
     connection = _Connection(transport, ClientSession, label, startup_timeout, failures)
@@ -135,33 +361,71 @@ def _build_tools(
         session = connection.session
         if session is None:
             raise RuntimeError("MCP server failed to initialize")
-        advertised_tools = []
-        cursor = None
-        seen_cursors: set[str] = set()
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"MCP tool listing exceeded {startup_timeout}s")
-            request = (
-                session.list_tools()
-                if cursor is None
-                else session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+        advertised_tools = _list_pages(
+            connection,
+            session,
+            deadline,
+            startup_timeout,
+            method="list_tools",
+            items="tools",
+            camel_items="tools",
+            label="tool",
+        )
+        capabilities = getattr(session, "server_capabilities", None)
+        supports_prompts = getattr(capabilities, "prompts", None) is not None
+        supports_resources = getattr(capabilities, "resources", None) is not None
+        raw_prompts = (
+            _list_pages(
+                connection,
+                session,
+                deadline,
+                startup_timeout,
+                method="list_prompts",
+                items="prompts",
+                camel_items="prompts",
+                label="prompt",
             )
-            listed = connection.run(request, timeout=remaining)
-            advertised_tools.extend(listed.tools)
-            cursor = getattr(listed, "next_cursor", None)
-            if cursor is None:
-                cursor = getattr(listed, "nextCursor", None)
-            if cursor is None:
-                break
-            if cursor in seen_cursors:
-                raise RuntimeError(
-                    f"MCP tool listing repeated pagination cursor {cursor!r}"
-                )
-            seen_cursors.add(cursor)
+            if supports_prompts
+            else []
+        )
+        raw_resources = (
+            _list_pages(
+                connection,
+                session,
+                deadline,
+                startup_timeout,
+                method="list_resources",
+                items="resources",
+                camel_items="resources",
+                label="resource",
+            )
+            if supports_resources
+            else []
+        )
+        raw_templates = (
+            _list_pages(
+                connection,
+                session,
+                deadline,
+                startup_timeout,
+                method="list_resource_templates",
+                items="resource_templates",
+                camel_items="resourceTemplates",
+                label="resource template",
+            )
+            if supports_resources
+            else []
+        )
+        connection.prompts = tuple(prompt_from_mcp(item) for item in raw_prompts)
+        connection.resources = tuple(resource_from_mcp(item) for item in raw_resources)
+        connection.resource_templates = tuple(
+            resource_template_from_mcp(item) for item in raw_templates
+        )
+
         proxy = _SessionProxy(connection)
         recover = getattr(connection, "recover", None)
         entries: list[CatalogEntry] = []
+        used_names: set[str] = set()
         for advertised in advertised_tools:
             tool = Tool.from_mcp_tool(
                 proxy, _dspy_compatible(advertised), result_mode=result_mode
@@ -173,11 +437,16 @@ def _build_tools(
             if _read_only(advertised):
                 func = _retrying(func, timeout=retry_timeout)
             tool = _as_sync_capable(tool, signature, func=func, renames=renames)
+
+            vars(tool.func)["__tool_spec__"] = ToolSpec(
+                family="mcp", read_only=_read_only(advertised)
+            )
             _mark_sandbox_extras(tool.func, "mcp")
             if recover is not None:
                 vars(tool.func)["__durable_recover__"] = recover
             if name_prefix:
                 tool.name = f"{name_prefix}{tool.name}"
+            used_names.add(cast(str, tool.name).casefold())
             schema = getattr(advertised, "input_schema", None) or getattr(
                 advertised, "inputSchema", None
             )
@@ -189,6 +458,87 @@ def _build_tools(
                     tool=tool,
                 )
             )
+
+        for resource in connection.resources:
+            tool_name = _unique_name(
+                f"{name_prefix}{resource.name}", used_names, "resource"
+            )
+            description = (
+                resource.description or f"Read the MCP resource {resource.uri}."
+            )
+            tool = _schema_tool(
+                Tool,
+                name=tool_name,
+                description=description,
+                schema=_EMPTY_SCHEMA,
+                func=_retrying(
+                    _resource_reader(proxy, resource.uri), timeout=retry_timeout
+                ),
+            )
+            _mark_primitive(tool, recover)
+            entries.append(
+                CatalogEntry(
+                    name=tool_name,
+                    description=description,
+                    schema=_EMPTY_SCHEMA,
+                    tool=tool,
+                )
+            )
+
+        for template in connection.resource_templates:
+            tool_name = _unique_name(
+                f"{name_prefix}{template.name}", used_names, "resource"
+            )
+            description = (
+                template.description
+                or f"Read the MCP resource at {template.uri_template}."
+            )
+            schema = template_schema(template.uri_template)
+            tool = _schema_tool(
+                Tool,
+                name=tool_name,
+                description=description,
+                schema=schema,
+                func=_retrying(
+                    _template_reader(proxy, template.uri_template),
+                    timeout=retry_timeout,
+                ),
+            )
+            _mark_primitive(tool, recover)
+            entries.append(
+                CatalogEntry(
+                    name=tool_name,
+                    description=description,
+                    schema=schema,
+                    tool=tool,
+                )
+            )
+
+        for prompt in connection.prompts:
+            tool_name = _unique_name(
+                f"{name_prefix}{prompt.name}", used_names, "prompt"
+            )
+            description = prompt.description or f"Render the MCP prompt {prompt.name}."
+            schema = prompt_schema(prompt)
+            tool = _schema_tool(
+                Tool,
+                name=tool_name,
+                description=description,
+                schema=schema,
+                func=_retrying(
+                    _prompt_reader(proxy, prompt.name), timeout=retry_timeout
+                ),
+            )
+            _mark_primitive(tool, recover)
+            entries.append(
+                CatalogEntry(
+                    name=tool_name,
+                    description=description,
+                    schema=schema,
+                    tool=tool,
+                )
+            )
+
         tools = [entry.tool for entry in entries]
     except BaseException:
         connection.close()
@@ -346,7 +696,7 @@ def MCP(
     result_mode: Literal["text", "structured"] = "text",
     retry_timeout: float = DEFAULT_TOOL_RETRY_TIMEOUT,
 ) -> MCPTools:
-    """Connect to an MCP server and return its tools as DSPy tools.
+    """Connect to an MCP server and return its primitives as DSPy tools.
 
     One entry point for every transport. With the default ``transport="auto"``
     the transport is inferred from the arguments:
@@ -370,7 +720,14 @@ def MCP(
     ``agent(question=...)`` and ``await agent.acall(question=...)`` work
     without extra configuration.
 
-    Every advertised tool becomes its own ``dspy.Tool``. For progressive
+    When the server advertises resources, resource templates, or prompts, each
+    becomes a read-only ``dspy.Tool`` as well: static resources read their URI,
+    templates expand their variables into the URI, and prompts render their
+    messages. Their metadata and raw fetch methods stay on the returned
+    :class:`MCPTools` list as ``prompts``, ``resources``, ``resource_templates``,
+    ``get_prompt()``, and ``read_resource()``.
+
+    Every advertised primitive becomes its own ``dspy.Tool``. For progressive
     discovery, wrap the result in ``Toolbox``::
 
         catalog = Toolbox(MCP(url="https://example.com/mcp"), mode="search")
@@ -401,24 +758,29 @@ def MCP(
             ``httpx_client_factory`` alongside those options.
         terminate_on_close: Ask the server to terminate the HTTP session on
             close.
-        startup_timeout: Seconds to wait for initialization and tool listing.
-        name_prefix: Prepended to every tool name, useful when combining
-            servers that expose identically named tools.
+        startup_timeout: Seconds to wait for initialization and all tool,
+            prompt, and resource listing pages.
+        name_prefix: Prepended to every tool name, including generated
+            resource and prompt tools, useful when combining servers that
+            expose identically named tools.
         result_mode: ``"text"`` (default) flattens MCP text content to a
             string/list; ``"structured"`` returns ``structuredContent`` when
             the server provides it.
-        retry_timeout: Seconds to replay a tool annotated ``readOnlyHint``
-            while it answers with an error payload (``{"error": ...}`` or
-            ``{"ok": false}``), the usual way a server reports that startup
-            work such as an index reconcile is still running. The last payload
-            is returned unchanged once the budget runs out; ``0`` disables the
-            replay. Tools without the annotation are never replayed.
+        retry_timeout: Seconds to replay a tool annotated ``readOnlyHint``,
+            resource read, or prompt fetch while it answers with an error
+            payload (``{"error": ...}`` or ``{"ok": false}``), the usual way a
+            server reports that startup work such as an index reconcile is
+            still running. The last payload is returned unchanged once the
+            budget runs out; ``0`` disables the replay. Tools without the
+            annotation are never replayed.
 
     Returns:
-        An :class:`MCPTools` list of ``dspy.Tool`` owning the live session.
-        The server stops automatically when the tools (or the list) are no
-        longer referenced, and at interpreter exit; call ``close()`` only to
-        stop it earlier.
+        An :class:`MCPTools` list of ``dspy.Tool`` owning the live session,
+        with ``prompts``, ``resources``, ``resource_templates``,
+        ``get_prompt()``, and ``read_resource()`` for direct access. The server
+        stops automatically when the tools (or the list) are no longer
+        referenced, and at interpreter exit; call ``close()`` only to stop it
+        earlier.
 
     Example:
         >>> import dspy

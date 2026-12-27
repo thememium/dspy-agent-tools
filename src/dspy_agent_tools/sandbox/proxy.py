@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ..spec import spec_of
 from ..utils.dspy import sync_tool_class
 
 if TYPE_CHECKING:
@@ -16,6 +17,7 @@ def _proxied(tool: Tool, name: str, invoke: Any, original: Any) -> Tool:
     async def call(**kwargs: Any) -> Any:
         return await invoke(original, kwargs, name)
 
+    vars(call)["__tool_spec__"] = spec_of(tool)
     Tool = sync_tool_class()
     args = tool.args if isinstance(tool.args, dict) else {}
     arg_types = tool.arg_types if isinstance(tool.arg_types, dict) else {}

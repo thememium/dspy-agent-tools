@@ -8,6 +8,8 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
+from ..spec import original_doc, spec_of
+
 if TYPE_CHECKING:
     from dspy import Tool
 
@@ -38,6 +40,8 @@ class CatalogEntry:
         "name_tokens",
         "required",
         "schema",
+        "search_description",
+        "spec",
         "tool",
     )
 
@@ -48,14 +52,21 @@ class CatalogEntry:
         schema: dict[str, Any],
         tool: Tool,
     ) -> None:
+        self.spec = spec_of(tool)
         self.name = name
         self.description = description
+        self.search_description = (
+            self.spec.summary or original_doc(tool, description) or description
+        )
         self.schema = schema
         self.required = [key for key in schema.get("required") or ()]
         self.tool = tool
         properties = schema.get("properties") or {}
         self.name_tokens = _tokenize(name.replace("_", " ").replace("-", " "))
-        self.body_tokens = _tokenize(description) + _tokenize(" ".join(properties))
+        self.name_tokens.extend(_tokenize(" ".join(self.spec.aliases)))
+        self.body_tokens = _tokenize(
+            " ".join([self.search_description, *self.spec.example_text, *properties])
+        )
 
 
 def _bm25(documents: Sequence[Sequence[str]], terms: set[str]) -> list[float]:
@@ -123,7 +134,9 @@ def _search_text(entries: Sequence[CatalogEntry]) -> str:
     lines = []
     for index, entry in enumerate(entries, 1):
         params = f"({', '.join(entry.required)})" if entry.required else ""
-        lines.append(f"{index}. {entry.name}{params}: {_shorten(entry.description)}")
+        lines.append(
+            f"{index}. {entry.name}{params}: {_shorten(entry.search_description)}"
+        )
     return "\n".join(lines)
 
 
@@ -137,7 +150,7 @@ def _search_records(entries: Sequence[CatalogEntry]) -> list[dict[str, Any]]:
     return [
         {
             "name": entry.name,
-            "description": entry.description,
+            "description": entry.search_description,
             "required": entry.required,
         }
         for entry in entries

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..spec import tool
 from ..utils.call import dual
 from .config import (
     NEWS_ENGINES,
@@ -16,6 +17,14 @@ from .engine import _search
 from .results import _result_payload
 
 
+@tool(
+    when="You need to find sources about a topic.",
+    examples=[{"query": "Python packaging guide"}],
+    family="web",
+    aliases=["internet search", "online lookup"],
+    effects=["network"],
+    read_only=True,
+)
 @dual
 def web_search(
     query: str,
@@ -56,6 +65,14 @@ def web_search(
     return _result_payload("text", query, [], status, error)
 
 
+@tool(
+    when="You need reporting on recent events.",
+    examples=[{"query": "space exploration", "timelimit": "w"}],
+    family="web",
+    aliases=["latest headlines", "current events", "breaking news"],
+    effects=["network"],
+    read_only=True,
+)
 @dual
 def web_news(
     query: str,

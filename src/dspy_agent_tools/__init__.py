@@ -49,7 +49,7 @@ from .durable import (
     Schedule,
     Worker,
 )
-from .durable._dbos import has_dbos_extra
+from .durable._dbos import has_dbos_extra, has_dbos_with_dspy
 from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPOAuth, MCPTools
 from .memory import MemoryStore
@@ -64,10 +64,13 @@ from .sandbox import (
 )
 from .search import web_news, web_search
 from .skills import Skill, Skills, SkillTools
+from .spec import ToolSpec, tool
 from .toolbox import Toolbox
+from .toolbox.execution import ToolError, ToolResult, Trace
 
 if TYPE_CHECKING:
-    from .durable import DurableDSPyModule as DurableDSPyModule
+    from .durable import DurableClassModule as DurableClassModule
+    from .durable import DurableObjectModule as DurableObjectModule
 
 __all__ = [
     "CLI",
@@ -103,7 +106,11 @@ __all__ = [
     "Skill",
     "SkillTools",
     "Skills",
+    "ToolError",
+    "ToolResult",
+    "ToolSpec",
     "Toolbox",
+    "Trace",
     "Worker",
     "bash_curl",
     "bash_exec",
@@ -133,18 +140,25 @@ __all__ = [
     "delete_file",
     "edit_file",
     "read_file",
+    "tool",
     "web_news",
     "web_search",
     "write_file",
 ]
 
 if has_dbos_extra():
-    __all__.append("DurableDSPyModule")
+    __all__.append("DurableObjectModule")
+if has_dbos_with_dspy():
+    __all__.append("DurableClassModule")
 
 
 def __getattr__(name: str) -> Any:
-    if name == "DurableDSPyModule":
-        from .durable import DurableDSPyModule
+    if name == "DurableObjectModule":
+        from .durable import DurableObjectModule
 
-        return DurableDSPyModule
+        return DurableObjectModule
+    if name == "DurableClassModule":
+        from .durable import DurableClassModule
+
+        return DurableClassModule
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

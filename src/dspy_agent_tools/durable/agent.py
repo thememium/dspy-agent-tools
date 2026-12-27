@@ -154,7 +154,7 @@ def _submodules(module: Any) -> list[Any]:
 def _module_call_target(module: Any) -> Any | None:
     """Resolve a callable that bypasses an outer workflow wrapper on forward.
 
-    A ``DurableDSPyModule`` can decorate ``forward``/``aforward`` with a DBOS
+    A ``DurableObjectModule`` can decorate ``forward``/``aforward`` with a DBOS
     workflow or a ``Durable.workflow`` wrapper for standalone durable-object
     use. When wrapped with ``Durable(...)``, call the plain underlying method so
     the Durable workflow owns the run instead of starting a nested workflow.
@@ -731,15 +731,10 @@ class DurableAgent:
             def body() -> Any:
                 import dspy
 
-                from .lm import capture_lm
+                from .lm import capture_responses
 
-                capture = capture_lm(dspy.settings.lm)
-                with operation_scope(operation_id):
-                    if capture is None:
-                        output = function(*args, **kwargs)
-                    else:
-                        with dspy.context(lm=capture):
-                            output = function(*args, **kwargs)
+                with operation_scope(operation_id), capture_responses() as responses:
+                    output = function(*args, **kwargs)
                 if isinstance(output, dspy.Prediction):
                     # A Prediction is a custom class; DBOS's viewer cannot
                     # decode it as plain data. Checkpoint its fields instead
@@ -764,7 +759,7 @@ class DurableAgent:
                     ),
                     "output_type": output_type,
                     "usage": usage,
-                    "llm": jsonable(capture.responses if capture is not None else []),
+                    "llm": jsonable(responses),
                 }
 
             result = DBOS.run_step(
@@ -837,15 +832,10 @@ class DurableAgent:
             async def body() -> Any:
                 import dspy
 
-                from .lm import capture_lm
+                from .lm import capture_responses
 
-                capture = capture_lm(dspy.settings.lm)
-                with operation_scope(operation_id):
-                    if capture is None:
-                        output = await call_function()
-                    else:
-                        with dspy.context(lm=capture):
-                            output = await call_function()
+                with operation_scope(operation_id), capture_responses() as responses:
+                    output = await call_function()
                 if isinstance(output, dspy.Prediction):
                     rendered = jsonable(output.toDict())
                     output_type = "prediction"
@@ -867,7 +857,7 @@ class DurableAgent:
                     ),
                     "output_type": output_type,
                     "usage": usage,
-                    "llm": jsonable(capture.responses if capture is not None else []),
+                    "llm": jsonable(responses),
                 }
 
             result = await DBOS.run_step_async(
@@ -1666,16 +1656,16 @@ class Durable(metaclass=_DurableMeta):
         serialization_type: WorkflowSerializationFormat | None = None,
         **options: Any,
     ) -> Callable[[type[_DO]], type[_DO]]:
-        """Register a ``DurableDSPyModule`` subclass as a DBOS durable object.
+        """Register a ``DurableObjectModule`` subclass as a DBOS durable object.
 
         This is the ``Durable`` spelling of ``@DBOS.durable_object(name)`` so
         applications do not need to import DBOS directly. Requires DBOS 3.8+.
 
         Example:
             >>> import dspy
-            >>> from dspy_agent_tools import Durable, DurableDSPyModule
+            >>> from dspy_agent_tools import Durable, DurableObjectModule
             >>> @Durable.durable_object("QuestionAgent")
-            ... class QuestionAgent(DurableDSPyModule):
+            ... class QuestionAgent(DurableObjectModule):
             ...     def __init__(self) -> None:
             ...         super().__init__()
             ...         self.program = dspy.Predict("question -> answer")

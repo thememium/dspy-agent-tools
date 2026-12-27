@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
+from ..spec import spec_of
 from .guide import present_keys as _present_keys
 from .guide import sections as _sections
 from .region import _with_region, _without_region
@@ -45,7 +46,7 @@ def _flatten(source: Any) -> list[Tool]:
             f"got {type(source).__name__}"
         )
     if callable(source):
-        return [dspy.Tool(source)]
+        return [dspy.Tool(source, name=spec_of(source).name)]
     try:
         items = list(source)
     except TypeError as exc:
