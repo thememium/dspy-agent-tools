@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.33 (2026-12-27)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.32...v0.1.33)
+
+### 🚀 Enhancements
+
+- **tooling**: add async wrappers and richer tool metadata (#28) ([e82971b](https://github.com/thememium/dspy-agent-tools/commit/e82971bf4ab2851201436192ebe7fb8f4aba267e))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.1.32 (2026-12-24)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.31...v0.1.32)
