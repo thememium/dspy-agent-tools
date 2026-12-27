@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from dspy import Tool
     from mcp import ClientSession
 
+    from .primitives import MCPPrompt, MCPResource, MCPResourceTemplate
+
 T = TypeVar("T")
 
 DEFAULT_STARTUP_TIMEOUT = 60.0  # seconds
@@ -144,6 +146,9 @@ class _Connection:
         self._serve_future: concurrent.futures.Future[None] | None = None
         self._session: ClientSession | None = None
         self._closed = False
+        self.prompts: tuple[MCPPrompt, ...] = ()
+        self.resources: tuple[MCPResource, ...] = ()
+        self.resource_templates: tuple[MCPResourceTemplate, ...] = ()
         self._thread.start()
         self._start(startup_timeout=startup_timeout)
 
@@ -281,28 +286,24 @@ class _Connection:
 
 
 class _SessionProxy:
-    """Async ``call_tool`` facade for a session owned by another loop/thread.
+    """Async facade for session calls owned by another loop/thread.
 
-    ``dspy.Tool.from_mcp_tool`` only needs an object with an async
-    ``call_tool``; this forwards each call to the server's loop so the tool
-    works from any caller loop (including ``asyncio.run``).
+    ``dspy.Tool.from_mcp_tool`` needs an object with an async ``call_tool``;
+    prompts and resources need ``get_prompt`` and ``read_resource``. Each
+    forwards to the server's loop so calls work from any caller loop
+    (including ``asyncio.run``).
     """
 
     def __init__(self, connection: _Connection) -> None:
         self._connection = connection
 
-    async def call_tool(
-        self,
-        name: str,
-        arguments: dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> Any:
+    async def _forward(self, method: str, *args: Any, **kwargs: Any) -> Any:
         session = None if self._connection.closed else self._connection.session
         if session is None:
             raise RuntimeError("MCP server is closed")
 
         future = asyncio.run_coroutine_threadsafe(
-            session.call_tool(name, arguments=arguments, **kwargs),
+            getattr(session, method)(*args, **kwargs),
             self._connection.loop,
         )
         try:
@@ -310,6 +311,24 @@ class _SessionProxy:
         except asyncio.CancelledError:
             future.cancel()
             raise
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        return await self._forward("call_tool", name, arguments=arguments, **kwargs)
+
+    async def get_prompt(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> Any:
+        return await self._forward("get_prompt", name, arguments=arguments)
+
+    async def read_resource(self, uri: str) -> Any:
+        return await self._forward("read_resource", uri)
 
 
 _CONNECTIONS: weakref.WeakSet[_Connection] = weakref.WeakSet()
