@@ -24,6 +24,7 @@ from typing import (
 from ..spec import spec_of
 from ._dbos import dbos_version as installed_dbos_version
 from ._dbos import load_dbos
+from ._tracing import set_span_attributes
 from .context import (
     check_pause,
     check_pause_async,
@@ -910,7 +911,7 @@ class DurableAgent:
                     rendered = checkpoint_value(output)
                     output_type = "value"
                     usage = None
-                return {
+                payload = {
                     _LLM_CHECKPOINT: True,
                     "predictor": path,
                     "input": {
@@ -925,6 +926,12 @@ class DurableAgent:
                     "usage": usage,
                     "llm": jsonable(responses),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=payload["output"],
+                    llm=payload["llm"],
+                )
+                return payload
 
             result = DBOS.run_step(
                 _step_options(step_name, self.retries, getattr(self, "retry_on", None)),
@@ -1008,7 +1015,7 @@ class DurableAgent:
                     rendered = checkpoint_value(output)
                     output_type = "value"
                     usage = None
-                return {
+                payload = {
                     _LLM_CHECKPOINT: True,
                     "predictor": path,
                     "input": {
@@ -1023,6 +1030,12 @@ class DurableAgent:
                     "usage": usage,
                     "llm": jsonable(responses),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=payload["output"],
+                    llm=payload["llm"],
+                )
+                return payload
 
             result = await DBOS.run_step_async(
                 _step_options(step_name, self.retries, getattr(self, "retry_on", None)),
@@ -1078,6 +1091,7 @@ class DurableAgent:
             input_data = jsonable(inputs)
             emit(EventType.RUN_STARTED, agent=self.name, input=input_data)
             set_workflow_event("agent.input", input_data)
+            set_span_attributes(input=input_data)
             try:
                 module = self._module_for_run(factory_positional, factory_keywords)
                 for recovery in vars(module)["__durable_recovery_callbacks__"]:
@@ -1107,6 +1121,7 @@ class DurableAgent:
                 output=output_data,
             )
             set_workflow_event("agent.output", output_data)
+            set_span_attributes(output=output_data)
             return result
 
     def _call_module(self, module: Module, inputs: dict[str, Any]) -> Any:

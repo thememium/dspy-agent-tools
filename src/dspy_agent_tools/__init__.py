@@ -68,6 +68,7 @@ from .skills import Skill, Skills, SkillTools
 from .spec import ToolSpec, tool
 from .toolbox import Toolbox
 from .toolbox.execution import ToolError, ToolResult, Trace
+from .tracing import install_tracing as _install_dspy_tracing
 
 if TYPE_CHECKING:
     from .durable import DurableClassModule as DurableClassModule
@@ -211,5 +212,7 @@ def __getattr__(name: str) -> Any:
 # Importing dspy-agent-tools makes newly constructed dspy.RLM agents inherit
 # RLM hooks and speculative tool calling automatically, and newly constructed
 # dspy.ReAct / dspy.ReActV2 agents inherit speculative tool calling.
+# It also enables OpenTelemetry spans for plain DSPy calls when a provider is set.
 _install_rlm_defaults()
 _install_react_defaults()
+_install_dspy_tracing()

@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from ._dbos import load_dbos
+from ._tracing import set_span_attributes
 from .context import (
     check_pause,
     emit,
@@ -149,6 +150,7 @@ class DurableFunction:
             input_data = jsonable(event_inputs)
             emit(EventType.RUN_STARTED, agent=self.name, input=input_data)
             set_workflow_event("function.input", input_data)
+            set_span_attributes(input=input_data)
             try:
                 result = call()
             except Exception as exc:
@@ -173,6 +175,7 @@ class DurableFunction:
                 output=output_data,
             )
             set_workflow_event("function.output", output_data)
+            set_span_attributes(output=output_data)
             return result
 
     def _call(self, inputs: dict[str, Any]) -> Any:
