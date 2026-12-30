@@ -755,31 +755,28 @@ class DurableAgent:
             tools = getattr(module, "_user_tools", None)
             if not isinstance(tools, dict):
                 tools = getattr(module, "tools", {})
-            eligible = {
-                name
-                for name in vars(module).get("__durable_speculative_tools__", ())
-                if name in tools
-            }
-            for name in spec.registry.names():
-                entry = spec.registry.get(name)
-                if entry is None or name in eligible:
-                    continue
-                entry.speculatable = False
-                entry.pure = False
-            for name in eligible:
-                if name in ("llm_query", "llm_query_batched"):
-                    continue
+            eligible: dict[str, Any] = {}
+            for name in vars(module).get("__durable_speculative_tools__", ()):
                 tool = tools.get(name)
                 if tool is None:
                     continue
                 spec_obj = spec_of(tool)
                 if not (spec_obj.speculative and spec_obj.read_only):
                     continue
-                func = getattr(tool, "func", tool)
+                eligible[name] = (tool, spec_obj)
+            for name in spec.registry.names():
+                entry = spec.registry.get(name)
+                if entry is None or name in eligible:
+                    continue
+                entry.speculatable = False
+                entry.pure = False
+            for name, (tool, spec_obj) in eligible.items():
+                func = inspect.unwrap(getattr(tool, "func", tool))
+                is_async = inspect.iscoroutinefunction(func)
                 entry = spec.registry.get(name)
                 latency = float(spec_obj.latency_hint_ms or 1000.0)
                 if entry is None:
-                    spec.registry.register(
+                    entry = spec.registry.register(
                         name,
                         func,
                         speculatable=True,
@@ -787,11 +784,12 @@ class DurableAgent:
                         deterministic=bool(spec_obj.deterministic),
                         latency_hint_ms=latency,
                     )
-                else:
-                    entry.speculatable = True
-                    entry.pure = True
-                    entry.deterministic = bool(spec_obj.deterministic)
-                    entry.latency_hint_ms = latency
+                entry.fn = func
+                entry.is_async = is_async
+                entry.speculatable = True
+                entry.pure = True
+                entry.deterministic = bool(spec_obj.deterministic)
+                entry.latency_hint_ms = latency
             self._install_durable_claim_hooks(module, spec)
         except Exception:
             logger.debug("could not configure durable RLM speculation", exc_info=True)
