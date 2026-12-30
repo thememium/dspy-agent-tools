@@ -530,21 +530,32 @@ def test_runtime_helpers(monkeypatch):
 
 def test_runtime_otel_config(monkeypatch):
     monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
-    rt = runtime_module._Runtime()
-    rt.configure(
+    configured = runtime_module._Runtime()
+    configured.configure(
         enable_otlp=True,
         otlp_traces_endpoints=["http://localhost:4318/v1/traces"],
     )
-    assert rt.config.enable_otlp is True
-    assert rt.config.otlp_traces_endpoints == ("http://localhost:4318/v1/traces",)
-
-    rt.configure(name="renamed")
-    assert rt.config.enable_otlp is True
-    assert rt.config.otlp_traces_endpoints == ("http://localhost:4318/v1/traces",)
+    assert configured.config.enable_otlp is True
+    assert configured.config.otlp_traces_endpoints == (
+        "http://localhost:4318/v1/traces",
+    )
+    configured.configure(name="renamed")
+    assert configured.config.enable_otlp is True
+    assert configured.config.otlp_traces_endpoints == (
+        "http://localhost:4318/v1/traces",
+    )
 
     created: dict[str, Any] = {}
+    tracer_configs: list[dict[str, Any]] = []
+
+    class FakeTracer:
+        @staticmethod
+        def config(config: dict[str, Any]) -> None:
+            tracer_configs.append(config)
 
     class FakeDBOS:
+        tracer = FakeTracer()
+
         def __init__(self, *, config: dict[str, Any]) -> None:
             created["config"] = config
 
@@ -555,11 +566,86 @@ def test_runtime_otel_config(monkeypatch):
     import dbos
 
     monkeypatch.setattr(dbos, "DBOS", FakeDBOS)
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(
+            name="explicit-otel",
+            enable_otlp=True,
+            otlp_traces_endpoints=("http://localhost:4318/v1/traces",),
+        )
+    )
     rt.launch()
-    assert created["config"]["enable_otlp"] is True
-    assert created["config"]["otlp_traces_endpoints"] == [
-        "http://localhost:4318/v1/traces"
+    assert "enable_otlp" not in created["config"]
+    assert tracer_configs == [
+        {
+            "name": "explicit-otel",
+            "telemetry": {
+                "disable_otlp": False,
+                "OTLPExporter": {"tracesEndpoint": ["http://localhost:4318/v1/traces"]},
+            },
+        }
     ]
+
+    tracer_configs.clear()
+    monkeypatch.setattr(
+        runtime_module, "_otel_tracer_provider_configured", lambda: True
+    )
+    auto = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(name="auto-otel")
+    )
+    auto.launch()
+    assert tracer_configs == [
+        {
+            "name": "auto-otel",
+            "telemetry": {
+                "disable_otlp": False,
+                "OTLPExporter": {"tracesEndpoint": []},
+            },
+        }
+    ]
+
+    tracer_configs.clear()
+    disabled = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(name="disabled-otel", enable_otlp=False)
+    )
+    disabled.launch()
+    assert tracer_configs == []
+
+    tracer_configs.clear()
+    monkeypatch.setattr(
+        runtime_module, "_otel_tracer_provider_configured", lambda: False
+    )
+    endpoints_only = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(
+            name="endpoints-otel",
+            otlp_traces_endpoints=("http://localhost:4318/v1/traces",),
+        )
+    )
+    endpoints_only.launch()
+    assert tracer_configs == [
+        {
+            "name": "endpoints-otel",
+            "telemetry": {
+                "disable_otlp": False,
+                "OTLPExporter": {"tracesEndpoint": ["http://localhost:4318/v1/traces"]},
+            },
+        }
+    ]
+
+
+def test_otel_tracer_provider_detection(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    monkeypatch.setattr(runtime_module, "find_spec", lambda name: None)
+    assert runtime_module._otel_tracer_provider_configured() is False
+
+    monkeypatch.setattr(runtime_module, "find_spec", lambda name: object())
+    monkeypatch.setattr(
+        otel_trace, "get_tracer_provider", lambda: otel_trace.ProxyTracerProvider()
+    )
+    assert runtime_module._otel_tracer_provider_configured() is False
+
+    monkeypatch.setattr(otel_trace, "get_tracer_provider", lambda: object())
+    assert runtime_module._otel_tracer_provider_configured() is True
 
 
 def test_durable_configure_forwards_otel(monkeypatch):
