@@ -520,7 +520,7 @@ class TestSpeculation:
         agent = dspy.RLM(QA, tools=[])
 
         with pytest.raises(TypeError, match="speculation must be"):
-            Patch(agent, speculation="invalid")
+            Patch(agent, speculation=cast(Any, "invalid"))
 
     def test_patch_restores_default_hook_settings_when_state_is_missing(self):
         agent = dspy.RLM(QA, tools=[])

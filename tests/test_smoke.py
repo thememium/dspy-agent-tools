@@ -16,6 +16,8 @@ import dspy_agent_tools
 
 DATA_EXPORTS = {"DEFAULT_DOCKERFILE"}
 
+TYPE_EXPORTS = {"RLMHook"}
+
 EXPECTED_EXPORTS = {
     "ApprovalRequest",
     "Durable",
@@ -97,6 +99,7 @@ EXPECTED_EXPORTS = {
     "PreExecutionOutput",
     "PreIterationHook",
     "PreIterationOutput",
+    "RLMHook",
     "Spec",
     "SpecSession",
     "SpecTool",
@@ -128,6 +131,8 @@ def test_public_api_imports():
         value = getattr(dspy_agent_tools, name)
         if name in DATA_EXPORTS:
             assert Path(value).is_file(), name
+        elif name in TYPE_EXPORTS:
+            assert value is not None, name
         else:
             assert callable(value), name
 

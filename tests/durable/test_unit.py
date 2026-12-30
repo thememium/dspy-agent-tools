@@ -1831,7 +1831,7 @@ def test_durable_speculation_configure_fallback_and_error_paths(monkeypatch):
     agent = Durable(FakeRLM(), name=unique_name("spec-fallback"))
     fake = FakeRLM()
     settings = patch_module._SpeculationSettings(
-        config=SimpleNamespace(streaming=True),
+        config=cast(Any, SimpleNamespace(streaming=True)),
         enabled=True,
     )
     calls: list[tuple[str, Any]] = []
@@ -1894,7 +1894,7 @@ def test_durable_speculation_tools_fallback_and_installed_hooks(monkeypatch):
         name=unique_name("spec-fallback-tools"),
     )
     settings = patch_module._SpeculationSettings(
-        config=SimpleNamespace(streaming=False),
+        config=cast(Any, SimpleNamespace(streaming=False)),
         enabled=True,
     )
     monkeypatch.setattr(patch_module, "_speculation_settings", lambda module: settings)
