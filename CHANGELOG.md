@@ -25,8 +25,9 @@
   `llm_query`/`llm_query_batched`, approvals/`Human` gates, workflow tools,
   toolbox dispatch, durable-object calls, and unmarked tools stay non-speculative
   on their normal durable paths.
-- **ReAct speculative tool calling**: `Patch` now enables speculative tool
-  calling for `dspy.ReAct` and `dspy.ReActV2` by default. Completed calls are
+- **ReAct speculative tool calling**: newly constructed `dspy.ReAct` and
+  `dspy.ReActV2` agents get speculative tool calling automatically on import,
+  and `Patch` applies the same defaults to existing agents/rebuilds. Completed calls are
   dispatched while the model streams — native provider tool-call deltas,
   text/JSON `tool_calls`, and legacy `next_tool_name`/`next_tool_args` — and
   real execution claims the prefetched result through the shared
@@ -74,9 +75,10 @@
 
 - The base install now includes `dspy-rlm-hooks` (and therefore DSPy 3.1+).
 - Importing `dspy_agent_tools` enables hooks and speculative execution on newly
-  constructed `dspy.RLM` agents by default; `Patch` applies them to existing
-  agents. Use `hooks=False` and/or `speculation=False` to restore the previous
-  behavior.
+  constructed `dspy.RLM` agents by default, and speculative tool calling on
+  newly constructed `dspy.ReAct` / `dspy.ReActV2` agents by default; `Patch`
+  applies them to existing agents. Use `hooks=False` and/or `speculation=False`
+  to restore the previous behavior.
 
 ## v0.1.33 (2026-12-27)
 

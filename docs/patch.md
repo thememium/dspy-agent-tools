@@ -61,9 +61,10 @@ feature.
 
 ## Speculative tool calling
 
-Speculative tool calling works automatically on `dspy.RLM` agents (importing
-`dspy_agent_tools` applies it on construction) and is enabled by `Patch` for
-`dspy.ReAct` / `dspy.ReActV2`. Both use the `dspy-rlm-hooks`
+Speculative tool calling works automatically on `dspy.RLM`, `dspy.ReAct`, and
+`dspy.ReActV2` agents: importing `dspy_agent_tools` applies it on construction,
+and `Patch` applies it to existing agents and preserves it across rebuilds.
+All use the `dspy-rlm-hooks`
 `SpeculationConfig` defaults: latency-aware claims, `max_inflight=8`,
 `max_dispatches_per_turn=2048`, `timeout_s=5.0`, and
 `speculate_user_tools=False`. RLM also uses streaming shadow passes, a
