@@ -7,6 +7,7 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.dspy import load_tool
 from .render import (
@@ -775,6 +776,7 @@ def _build_tools(
     names: Mapping[str, str],
     tool_cls: type[Tool],
 ) -> list[Tool]:
+    @tool(read_only=True, speculative=True)
     @dual
     def search_tool(
         query: str,
@@ -790,11 +792,13 @@ def _build_tools(
             metadata_filter=metadata_filter,
         )
 
+    @tool(read_only=True, speculative=True)
     @dual
     def get_tool(memory_id: str) -> Any:
         """Retrieve a specific memory."""
         return store.get(memory_id)
 
+    @tool(read_only=True, speculative=True)
     @dual
     def list_tool(
         memory_type: str | None = None,
@@ -839,6 +843,7 @@ def _build_tools(
         """Correct an existing memory while preserving history."""
         return store.update(memory_id=memory_id, content=content)
 
+    @tool(read_only=True, speculative=True)
     @dual
     def history_tool(memory_id: str) -> Any:
         """Retrieve previous versions of a memory."""

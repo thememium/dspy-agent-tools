@@ -68,6 +68,7 @@ def _checked(path: str, snapshot: str) -> tuple[Path, str]:
     aliases=["open local file", "display lines"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def read_file(path: str) -> tuple[str, str]:

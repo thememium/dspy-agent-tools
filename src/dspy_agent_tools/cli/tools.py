@@ -136,6 +136,7 @@ def _build_tools(
     """Build the three discovery tools over one executable."""
     Tool = load_tool(_LOAD_TOOL_MESSAGE)
 
+    @tool(read_only=True, speculative=True)
     @dual
     def search_commands(query: str, limit: int = 8) -> str | list[dict[str, Any]]:
         """Search this CLI's command tree by name and description."""
@@ -144,6 +145,7 @@ def _build_tools(
             return _search_records(nodes)
         return _search_text(nodes)
 
+    @tool(read_only=True, speculative=True)
     @dual
     def get_command_help(command: str = "") -> str | dict[str, Any]:
         """Return usage, subcommands, flags, and raw help for one command."""

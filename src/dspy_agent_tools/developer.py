@@ -36,7 +36,7 @@ print(agent(task=input("Task? ")).result)
 _PLUGIN = '''from dspy_agent_tools import tool
 
 
-@tool(family="example", aliases=["say hello"], read_only=True)
+@tool(family="example", aliases=["say hello"], read_only=True, speculative=True)
 def greet(name: str) -> str:
     """Greet one person by name."""
     return f"Hello, {name}!"

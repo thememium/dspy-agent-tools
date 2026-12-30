@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..patch.guide import names_in
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.dspy import load_tool
 from .registry import _Registry
@@ -131,11 +132,13 @@ def _build_tools(
     scripts: bool,
     tool_cls: Any,
 ) -> list[Tool]:
+    @tool(read_only=True, speculative=True)
     @dual
     def list_skills() -> Any:
         """List the skills installed in the configured skill folders."""
         return registry.list_text() if mode == "search" else registry.list_records()
 
+    @tool(read_only=True, speculative=True)
     @dual
     def activate_skill(skill: str) -> Any:
         """Load one skill's full SKILL.md instructions."""
@@ -145,6 +148,7 @@ def _build_tools(
             else registry.activate_record(skill)
         )
 
+    @tool(read_only=True, speculative=True)
     @dual
     def read_skill_resource(skill: str, path: str) -> Any:
         """Read one reference or asset file bundled with a skill."""
