@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### 🚀 Enhancements
+
+- **RLM hooks by default**: `dspy-rlm-hooks` is now a core dependency, and
+  `Patch` enables lifecycle hooks on `dspy.RLM` agents automatically. Hook
+  configuration survives later `Patch` rebuilds, including direct
+  `enable_rlm_hooks(...)` customization.
+- **Speculative tool calling**: `Patch` enables RLM speculation by default with
+  the `dspy-rlm-hooks` `SpeculationConfig` defaults: streaming shadow passes,
+  persistent warm shadow, latency-aware claims, speculative `llm_query` and
+  `llm_query_batched`, `max_inflight=8`, `max_dispatches_per_turn=2048`, and
+  `timeout_s=5.0`. Pass `speculation=SpeculationConfig(...)` to tune it or
+  `speculation=False` to disable it. Durable-wrapped RLM agents keep
+  speculation disabled and warn when it is requested explicitly.
+- **Speculative tool metadata**: `ToolSpec` and `@tool(...)` accept
+  `speculative`, `deterministic`, and `latency_hint_ms`. `speculative=True`
+  requires `read_only=True`; `Patch` classifies those tools for RLM
+  speculation automatically. `speculate_user_tools=True` opts in other RLM
+  tools by name.
+- **Hook and speculation options on Patch**: `hooks=`, `pre_iteration_hook=`,
+  `pre_execution_hook=`, `post_execution_hook=`, `post_iteration_hook=`,
+  `otel=OtelConfig(...)`, and `speculation=` are accepted directly by `Patch`
+  for `dspy.RLM`; hook/speculation settings persist across rebuilds.
+- **Tracing install extras**: `dspy-agent-tools[otel]` and
+  `dspy-agent-tools[mlflow]` build on the matching `dspy-rlm-hooks[otel]` and
+  `dspy-rlm-hooks[mlflow]` extras. `[all]` includes OpenTelemetry tracing while
+  MLflow remains opt-in via `[mlflow]`.
+- **Top-level hook API**: the `dspy-rlm-hooks` public surface — hook output
+  models, protocols, `enable_rlm_hooks`/`disable_rlm_hooks`, `OtelConfig`,
+  `otel()`, `mlflow()`, `SpeculationConfig`, `SpecTool`, and
+  `enable_rlm_speculation`/`disable_rlm_speculation` — is re-exported lazily
+  from `dspy_agent_tools`.
+
+### 💥 Breaking changes
+
+- The base install now includes `dspy-rlm-hooks` (and therefore DSPy 3.1+).
+- `Patch` now enables hooks and speculative execution on `dspy.RLM` agents by
+  default. Use `hooks=False` and/or `speculation=False` to restore the previous
+  behavior.
+
 ## v0.1.33 (2026-12-27)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.32...v0.1.33)
