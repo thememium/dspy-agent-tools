@@ -972,9 +972,10 @@ and settings survive later `Patch` calls and rebuilds:
 import dspy
 from dspy_agent_tools import Patch, SpeculationConfig, tool
 
+
 @tool(speculative=True)
-def lookup_ticket(ticket_id: str) -> dict:
-    ...
+def lookup_ticket(ticket_id: str) -> dict: ...
+
 
 agent = dspy.ReActV2("question -> answer", tools=[lookup_ticket])
 Patch(agent, speculation=SpeculationConfig(max_inflight=4))

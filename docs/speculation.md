@@ -13,10 +13,12 @@ agents, so the common setup is just:
 import dspy
 from dspy_agent_tools import tool
 
+
 @tool(speculative=True)
 def lookup_ticket(ticket_id: str) -> dict:
     """Look up one support ticket by id."""
     ...
+
 
 # Created after importing dspy_agent_tools:
 agent = dspy.ReAct("question -> answer", tools=[lookup_ticket])
@@ -47,10 +49,12 @@ external, or mutable-state reads.
 import dspy
 from dspy_agent_tools import read_file, tool
 
+
 @tool(speculative=True, deterministic=True, latency_hint_ms=200)
 def lookup_ticket(ticket_id: str) -> dict:
     """Look up one support ticket by id."""
     ...
+
 
 agent = dspy.RLM("question -> answer", tools=[read_file, lookup_ticket])
 ```
@@ -81,9 +85,10 @@ one-shot pass over the assembled code.
 import dspy
 from dspy_agent_tools import Patch, SpeculationConfig, read_file, tool
 
+
 @tool(speculative=True, latency_hint_ms=100)
-def lookup_ticket(ticket_id: str) -> dict:
-    ...
+def lookup_ticket(ticket_id: str) -> dict: ...
+
 
 agent = dspy.RLM("question -> answer", tools=[read_file, lookup_ticket])
 agent = Patch(agent, speculation=SpeculationConfig(max_inflight=4))
@@ -140,9 +145,10 @@ end.
 import dspy
 from dspy_agent_tools import Patch, SpeculationConfig, tool
 
+
 @tool(speculative=True)
-def lookup_ticket(ticket_id: str) -> dict:
-    ...
+def lookup_ticket(ticket_id: str) -> dict: ...
+
 
 # Automatic after import:
 agent = dspy.ReActV2("question -> answer", tools=[lookup_ticket])
@@ -189,7 +195,7 @@ Patch(
     ),
 )
 
-Patch(agent, speculation=False)   # disable on this agent
+Patch(agent, speculation=False)  # disable on this agent
 ```
 
 Settings survive later `Patch` calls and rebuilds. `Patch(agent, tools=...)`
