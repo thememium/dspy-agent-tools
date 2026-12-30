@@ -4,22 +4,28 @@
 
 ### 🚀 Enhancements
 
-- **RLM hooks by default**: `dspy-rlm-hooks` is now a core dependency, and
-  `Patch` enables lifecycle hooks on `dspy.RLM` agents automatically. Hook
-  configuration survives later `Patch` rebuilds, including direct
-  `enable_rlm_hooks(...)` customization.
-- **Speculative tool calling**: `Patch` enables RLM speculation by default with
-  the `dspy-rlm-hooks` `SpeculationConfig` defaults: streaming shadow passes,
-  persistent warm shadow, latency-aware claims, speculative `llm_query` and
-  `llm_query_batched`, `max_inflight=8`, `max_dispatches_per_turn=2048`, and
-  `timeout_s=5.0`. Pass `speculation=SpeculationConfig(...)` to tune it or
-  `speculation=False` to disable it. Durable-wrapped RLM agents keep
-  speculation disabled and warn when it is requested explicitly.
-- **Speculative tool metadata**: `ToolSpec` and `@tool(...)` accept
-  `speculative`, `deterministic`, and `latency_hint_ms`. `speculative=True`
-  requires `read_only=True`; `Patch` classifies those tools for RLM
-  speculation automatically. `speculate_user_tools=True` opts in other RLM
-  tools by name.
+- **RLM hooks by default**: `dspy-rlm-hooks` is now a core dependency.
+  Importing `dspy_agent_tools` patches `dspy.RLM` construction so new agents
+  inherit lifecycle hooks automatically; `Patch` applies the same defaults to
+  existing agents. Hook configuration survives later `Patch` rebuilds,
+  including direct `enable_rlm_hooks(...)` customization.
+- **Automatic speculative tool calling**: new and patched `dspy.RLM` agents get
+  RLM speculation by default with the `dspy-rlm-hooks` `SpeculationConfig`
+  defaults: streaming shadow passes, persistent warm shadow, latency-aware
+  claims, speculative `llm_query` and `llm_query_batched`, `max_inflight=8`,
+  `max_dispatches_per_turn=2048`, and `timeout_s=5.0`. Pass
+  `speculation=SpeculationConfig(...)` to tune it or `speculation=False` to
+  disable it. Durable-wrapped RLM agents keep speculation disabled and warn
+  when it is requested explicitly.
+- **Easy custom speculative tools**: `ToolSpec` and `@tool(...)` accept
+  `speculative`, `deterministic`, and `latency_hint_ms`. Marking a pure custom
+  tool with `@tool(speculative=True)` is enough — it implies `read_only=True`
+  and RLM construction/`Patch` classifies it automatically with no extra
+  config or enable call. Read-only alone is not speculative because not all
+  tools can run early or more than once; built-in `llm_query` and
+  `llm_query_batched` remain speculative by default. `deterministic` and
+  `latency_hint_ms` are optional hints, and `speculate_user_tools=True` opts
+  in other RLM tools by name.
 - **Hook and speculation options on Patch**: `hooks=`, `pre_iteration_hook=`,
   `pre_execution_hook=`, `post_execution_hook=`, `post_iteration_hook=`,
   `otel=OtelConfig(...)`, and `speculation=` are accepted directly by `Patch`
@@ -37,8 +43,9 @@
 ### 💥 Breaking changes
 
 - The base install now includes `dspy-rlm-hooks` (and therefore DSPy 3.1+).
-- `Patch` now enables hooks and speculative execution on `dspy.RLM` agents by
-  default. Use `hooks=False` and/or `speculation=False` to restore the previous
+- Importing `dspy_agent_tools` enables hooks and speculative execution on newly
+  constructed `dspy.RLM` agents by default; `Patch` applies them to existing
+  agents. Use `hooks=False` and/or `speculation=False` to restore the previous
   behavior.
 
 ## v0.1.33 (2026-12-27)

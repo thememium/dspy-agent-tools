@@ -65,12 +65,14 @@ that purpose — each one tells the model WHAT the tool does, WHEN to use it
 instead of a sibling tool, and HOW to pass arguments.
 
 Requires **Python 3.13+**. `dspy-rlm-hooks` is a core dependency, so the base
-install includes **DSPy 3.1+** and native RLM lifecycle hooks; `Patch` enables
-those hooks on `dspy.RLM` agents by default. `[mcp]`, `[memory]`, `[otel]`, and
-`[mlflow]` require **DSPy 3.4.1+**; `[memory]` adds `dspy-lancedb-memory`;
-`[sandbox]` adds `microsandbox` and `cloudpickle`; `[otel]` and `[mlflow]` add
-the matching `dspy-rlm-hooks` tracing extra. `[all]` installs every optional
-bridge at once except MLflow, which stays opt-in via `[mlflow]`.
+install includes **DSPy 3.1+** and native RLM lifecycle hooks. Importing
+`dspy_agent_tools` makes newly constructed `dspy.RLM` agents inherit hooks and
+speculative tool calling automatically; `Patch` applies the same defaults to
+existing agents. `[mcp]`, `[memory]`, `[otel]`, and `[mlflow]` require
+**DSPy 3.4.1+**; `[memory]` adds `dspy-lancedb-memory`; `[sandbox]` adds
+`microsandbox` and `cloudpickle`; `[otel]` and `[mlflow]` add the matching
+`dspy-rlm-hooks` tracing extra. `[all]` installs every optional bridge at once
+except MLflow, which stays opt-in via `[mlflow]`.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -557,10 +559,11 @@ rewrites one policy section per tool family in the instructions. It returns the
 same agent, so it chains, and it works for `dspy.ReAct`, `dspy.ReActV2`, and
 `dspy.RLM`. Settings survive the rebuild — iterations, predictor LMs and
 configuration, callbacks, history, the compiled flag, and for `dspy.RLM` its
-call budget, sub-LM, interpreter factory, hooks, and speculation. On
-`dspy.RLM`, `Patch` enables native `dspy-rlm-hooks` instrumentation and
-speculative tool calling by default, and accepts hook and speculation options
-directly.
+call budget, sub-LM, interpreter factory, hooks, and speculation. New
+`dspy.RLM` agents already get native `dspy-rlm-hooks` instrumentation and
+speculative tool calling automatically on construction; `Patch` preserves and
+reapplies them on existing/rebuilt agents and accepts hook and speculation
+options directly.
 
 Any source works — `Skills(...)`, `MemoryStore(...)`, `MCP(...)`, `CLI(...)`,
 `Browser()`, `Toolbox(...)`, `dspy.Tool` objects, or plain functions:
@@ -846,10 +849,14 @@ bash_ripgrep_batch(
 
 ## Speculative Tool Calling
 
-`Patch(agent, ...)` enables `dspy-rlm-hooks` speculative execution on
-`dspy.RLM` agents by default, with the hooks package's `SpeculationConfig`
-defaults already applied. No separate `enable_rlm_speculation(...)` call is
-needed to get the built-in `llm_query` and `llm_query_batched` speculation.
+Speculative tool calling works automatically with `dspy.RLM` agents.
+Importing `dspy_agent_tools` patches `dspy.RLM` construction, so newly created
+RLM agents get `dspy-rlm-hooks` speculative execution with the hooks package's
+`SpeculationConfig` defaults already applied; `Patch(agent, ...)` applies the
+same defaults to agents constructed before import. No separate
+`enable_rlm_speculation(...)` call or config is needed for the built-in
+`llm_query`/`llm_query_batched` tools or for custom tools you mark
+speculative.
 
 Speculation runs a shadow pre-pass over the model's generated code and
 pre-dispatches pure tool calls, so the real run claims their results instead
@@ -866,43 +873,46 @@ to a one-shot pass over the assembled code.
 | `max_dispatches_per_turn` | `2048` | Hard cap on speculative dispatches per RLM turn. |
 | `speculate_llm_query` | `True` | Speculate the built-in `llm_query` tool. |
 | `speculate_llm_query_batched` | `True` | Speculate the built-in `llm_query_batched` tool. |
-| `speculate_user_tools` | `False` | Speculate every user tool; tools marked `speculative=True` are always speculated. |
+| `speculate_user_tools` | `False` | Speculate every RLM tool by name; tools marked `speculative=True` are always speculated. |
 | `timeout_s` | `5.0` | How long to wait on the shadow pre-pass before falling back to real execution. |
 | `streaming` | `True` | Feed streamed `code` deltas into the shadow during generation. |
 | `persistent_shadow` | `True` | Keep one warm shadow subprocess across iterations instead of spawning each time. |
 | `latency_aware` | `True` | Let claims hedge with a real call when waiting would cost more than duplicating. |
 
-### Marking tools speculative
+### Marking custom tools speculative
 
-Annotate a pure read-only tool with
-`@tool(read_only=True, speculative=True, ...)`. `Patch` classifies those tools
-for the RLM automatically; `speculative=True` requires `read_only=True`, and
-the tool must have no observable side effects because speculative calls run
-early and may run more than once:
+Not all tools can be speculative: speculated calls run early during the shadow
+pre-pass and may run more than once, so only pure tools with no observable
+side effects belong here. Read-only alone is not sufficient — workspace reads
+can see mutable files, and network, MCP, or memory reads can change or cost
+money. Built-in `llm_query`/`llm_query_batched` are speculative by default;
+other tools must opt in.
+
+Making a custom tool speculative takes one decorator option. Add
+`speculative=True` to `@tool(...)`; it implies `read_only=True` because
+speculative calls must be side-effect free. `Patch` classifies the tool for the
+RLM automatically, with no extra config or enable call:
 
 ```python
 import dspy
-from dspy_agent_tools import Patch, read_file, tool
+from dspy_agent_tools import read_file, tool
 
 
-@tool(
-    read_only=True,
-    speculative=True,
-    deterministic=True,
-    latency_hint_ms=200,
-)
+@tool(speculative=True, deterministic=True, latency_hint_ms=200)
 def lookup_ticket(ticket_id: str) -> dict:
     """Look up one support ticket by id."""
     ...
 
 
-agent = dspy.RLM("question -> answer", tools=[])
-Patch(agent, tools=[read_file, lookup_ticket])
+agent = dspy.RLM("question -> answer", tools=[read_file, lookup_ticket])
+# lookup_ticket is speculative automatically; read_file stays normal
 ```
 
-Unmarked tools are not speculated by default. Set
-`speculation=SpeculationConfig(speculate_user_tools=True)` to opt in every RLM
-tool by name, or customize any default:
+`deterministic=True` marks stable results for reuse and `latency_hint_ms`
+gives the latency-aware scheduler an expected cost; both are optional tuning
+hints. Timeouts, retries, and approvals still apply to speculative calls.
+
+To speculate every RLM tool by name instead, or customize any default:
 
 ```python
 from dspy_agent_tools import Patch, SpeculationConfig
@@ -920,12 +930,8 @@ Patch(
 Patch(agent, speculation=False)  # disable speculation on this agent
 ```
 
-Tool annotations ride on `@tool(...)`/`ToolSpec`:
-`speculative=True` requires `read_only=True`, `deterministic=True` marks stable
-results for reuse, and `latency_hint_ms` gives the budget scheduler an expected
-latency. Keep writes, shell commands, browser actions, and mutating MCP or
-memory tools out of speculation; read-only is necessary but not sufficient for
-purity.
+Keep writes, shell commands, browser actions, and mutating MCP or memory tools
+out of speculation; read-only is necessary but not sufficient for purity.
 
 Speculation settings survive later `Patch` calls and rebuilds. When `Patch`
 applies both hooks and speculation, it preserves the required order: hooks
