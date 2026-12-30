@@ -436,7 +436,7 @@ class TestSpeculation:
         assert vars(agent)["_speculation_config"] == SpeculationConfig()
         registry = cast(Any, agent._speculator).registry
         assert registry.get("lookup").speculatable is True
-        assert registry.get("read_file").speculatable is False
+        assert registry.get("read_file").speculatable is True
 
     def test_rlm_speculation_is_enabled_by_default_with_hook_defaults(self):
         agent = dspy.RLM(QA, tools=[])
@@ -492,7 +492,7 @@ class TestSpeculation:
         assert spec.deterministic is True
         assert spec.latency_hint_ms == 25
         assert registry.get("read_only_but_unmarked").speculatable is False
-        assert registry.get("read_file").speculatable is False
+        assert registry.get("read_file").speculatable is True
         assert registry.get("write_file").speculatable is False
 
     def test_speculate_user_tools_override_enables_write_tools(self):

@@ -96,6 +96,40 @@ def test_tools_need_explicit_speculative_opt_in():
     assert opted_in.read_only is True
 
 
+def test_builtin_local_read_only_tools_are_marked_speculative():
+    from dspy_agent_tools import (
+        bash_exec,
+        bash_find,
+        bash_find_batch,
+        bash_glob,
+        bash_glob_batch,
+        bash_ls,
+        bash_ripgrep,
+        bash_ripgrep_batch,
+        read_file,
+        web_news,
+        web_search,
+        write_file,
+    )
+    from dspy_agent_tools.spec import spec_of
+
+    for fn in (
+        read_file,
+        bash_ls,
+        bash_ripgrep,
+        bash_ripgrep_batch,
+        bash_find,
+        bash_find_batch,
+        bash_glob,
+        bash_glob_batch,
+    ):
+        spec = spec_of(fn)
+        assert spec.read_only is True
+        assert spec.speculative is True
+    for fn in (web_search, web_news, bash_exec, write_file):
+        assert spec_of(fn).speculative is False
+
+
 @pytest.mark.parametrize("mode", [None, "code", "search"])
 def test_policy_paths(mode):
     seen = []
