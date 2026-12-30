@@ -932,6 +932,7 @@ all = [
     { name = "imageio-ffmpeg" },
     { name = "mcp" },
     { name = "microsandbox" },
+    { name = "opentelemetry-api" },
     { name = "pydoll-python" },
 ]
 browser = [
@@ -962,6 +963,7 @@ mlflow = [
 otel = [
     { name = "dspy" },
     { name = "dspy-rlm-hooks", extra = ["otel"] },
+    { name = "opentelemetry-api" },
 ]
 sandbox = [
     { name = "cloudpickle" },
@@ -1024,6 +1026,8 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2" },
     { name = "microsandbox", marker = "extra == 'all'", specifier = ">=0.8.4" },
     { name = "microsandbox", marker = "extra == 'sandbox'", specifier = ">=0.8.4" },
+    { name = "opentelemetry-api", marker = "extra == 'all'", specifier = ">=1.27.0" },
+    { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.27.0" },
     { name = "plumbum", specifier = ">=2.0.2" },
     { name = "pydoll-python", marker = "extra == 'all'", specifier = ">=3.0.0" },
     { name = "pydoll-python", marker = "extra == 'browser'", specifier = ">=3.0.0" },

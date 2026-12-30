@@ -46,9 +46,14 @@ memory = ["dspy>=3.4.1", "dspy-lancedb-memory>=0.1.15"]
 # MLflow tracing through dspy-rlm-hooks' [mlflow] extra (MLflow plus the
 # shared OpenTelemetry SDK). Agent tools never imports MLflow itself.
 mlflow = ["dspy>=3.4.1", "dspy-rlm-hooks[mlflow]>=0.1.18"]
-# OpenTelemetry tracing through dspy-rlm-hooks' [otel] extra (SDK and
-# OTLP/HTTP exporter). Configure the provider with dspy_rlm_hooks.otel().
-otel = ["dspy>=3.4.1", "dspy-rlm-hooks[otel]>=0.1.18"]
+# OpenTelemetry tracing: the package imports opentelemetry-api directly, and
+# dspy-rlm-hooks' [otel] extra brings the SDK and OTLP/HTTP exporter. Configure
+# the provider with dspy_rlm_hooks.otel().
+otel = [
+  "dspy>=3.4.1",
+  "dspy-rlm-hooks[otel]>=0.1.18",
+  "opentelemetry-api>=1.27.0",
+]
 # Tool calls execute in a microsandbox microVM; cloudpickle ships the call.
 sandbox = ["cloudpickle>=3.0.0", "microsandbox>=0.8.4"]
 # Every optional bridge in one install except MLflow, which stays opt-in via
@@ -64,6 +69,7 @@ all = [
   "imageio-ffmpeg>=0.8.1",
   "mcp>=2",
   "microsandbox>=0.8.4",
+  "opentelemetry-api>=1.27.0",
   "pydoll-python>=3.0.0",
 ]
 
