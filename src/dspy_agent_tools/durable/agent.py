@@ -7,7 +7,7 @@ import functools
 import importlib
 import inspect
 import logging
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import datetime
 from typing import (
@@ -1738,6 +1738,8 @@ class Durable(metaclass=_DurableMeta):
         application_version: str | None = None,
         executor_id: str | None = None,
         log_level: str | None = None,
+        enable_otlp: bool | None = None,
+        otlp_traces_endpoints: Sequence[str] | None = None,
         verbose: bool | None = None,
         authorizer: (
             Callable[[str, str, str | None, dict[str, Any] | None], bool] | None
@@ -1747,6 +1749,12 @@ class Durable(metaclass=_DurableMeta):
 
         ``verbose=False`` (the default) keeps DBOS INFO logs and DSPy's
         direct-``forward`` warning quiet. Set ``verbose=True`` to see them.
+
+        ``enable_otlp=True`` turns on DBOS OpenTelemetry workflow and step
+        spans. When a ``TracerProvider`` is already installed (for example by
+        ``dspy_agent_tools.otel()``), DBOS reuses its exporter;
+        ``otlp_traces_endpoints`` lets DBOS install its own OTLP/HTTP exporter
+        instead.
 
         Example:
             >>> import os
@@ -1765,6 +1773,8 @@ class Durable(metaclass=_DurableMeta):
             application_version=application_version,
             executor_id=executor_id,
             log_level=log_level,
+            enable_otlp=enable_otlp,
+            otlp_traces_endpoints=otlp_traces_endpoints,
             verbose=verbose,
             authorizer=authorizer,
         )

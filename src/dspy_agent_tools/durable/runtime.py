@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +41,8 @@ class RuntimeConfig:
     application_version: str | None = None
     executor_id: str | None = None
     log_level: str | None = None
+    enable_otlp: bool | None = None
+    otlp_traces_endpoints: tuple[str, ...] | None = None
     verbose: bool = False
     authorizer: Callable[[str, str, str | None, dict[str, Any] | None], bool] | None = (
         None
@@ -67,6 +69,8 @@ class _Runtime:
         application_version: str | None = None,
         executor_id: str | None = None,
         log_level: str | None = None,
+        enable_otlp: bool | None = None,
+        otlp_traces_endpoints: Sequence[str] | None = None,
         verbose: bool | None = None,
         authorizer: (
             Callable[[str, str, str | None, dict[str, Any] | None], bool] | None
@@ -92,6 +96,14 @@ class _Runtime:
                 executor_id if executor_id is not None else self.config.executor_id
             ),
             log_level=log_level or self.config.log_level,
+            enable_otlp=(
+                enable_otlp if enable_otlp is not None else self.config.enable_otlp
+            ),
+            otlp_traces_endpoints=(
+                tuple(otlp_traces_endpoints)
+                if otlp_traces_endpoints is not None
+                else self.config.otlp_traces_endpoints
+            ),
             verbose=verbose if verbose is not None else self.config.verbose,
             authorizer=(
                 authorizer if authorizer is not None else self.config.authorizer
@@ -282,6 +294,12 @@ class _Runtime:
             elif not self.config.verbose:
                 config["log_level"] = "WARNING"
                 config["console_log_level"] = "WARNING"
+            if self.config.enable_otlp is not None:
+                config["enable_otlp"] = self.config.enable_otlp
+            if self.config.otlp_traces_endpoints is not None:
+                config["otlp_traces_endpoints"] = list(
+                    self.config.otlp_traces_endpoints
+                )
             config["serializer"] = self.serializer
             self._apply_verbosity(self.config.verbose)
             DBOS(config=config)
