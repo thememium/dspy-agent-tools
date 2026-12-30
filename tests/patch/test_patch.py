@@ -509,11 +509,12 @@ class TestSpeculation:
         registry = cast(Any, agent._speculator).registry
         assert registry.get("write_file").speculatable is True
 
-    def test_react_rejects_speculation_arguments(self):
+    def test_react_accepts_speculation_arguments(self):
         agent = dspy.ReAct(QA, tools=[])
 
-        with pytest.raises(TypeError, match="only supported on dspy.RLM"):
-            Patch(agent, speculation=True)
+        Patch(agent, speculation=True)
+
+        assert vars(agent)["_speculation_config"] == SpeculationConfig()
 
     def test_invalid_speculation_value_is_rejected(self):
         agent = dspy.RLM(QA, tools=[])
