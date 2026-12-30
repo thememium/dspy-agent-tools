@@ -59,19 +59,21 @@ the speculation helpers — is re-exported from `dspy_agent_tools`.
 Passing hook arguments to a ReAct agent raises `TypeError`; hooks are an RLM
 feature.
 
-## RLM speculation
+## Speculative tool calling
 
-Speculative tool calling works automatically on `dspy.RLM` agents: importing
-`dspy_agent_tools` applies it on construction, and `Patch` applies it to
-existing agents, using the `dspy-rlm-hooks` `SpeculationConfig` defaults:
-streaming shadow passes, a persistent warm shadow subprocess, latency-aware
-claims, speculative `llm_query`/`llm_query_batched`, `max_inflight=8`,
+Speculative tool calling works automatically on `dspy.RLM` agents (importing
+`dspy_agent_tools` applies it on construction) and is enabled by `Patch` for
+`dspy.ReAct` / `dspy.ReActV2`. Both use the `dspy-rlm-hooks`
+`SpeculationConfig` defaults: latency-aware claims, `max_inflight=8`,
 `max_dispatches_per_turn=2048`, `timeout_s=5.0`, and
-`speculate_user_tools=False`.
+`speculate_user_tools=False`. RLM also uses streaming shadow passes, a
+persistent warm shadow subprocess, and speculative
+`llm_query`/`llm_query_batched`.
 
 Custom tools opt in with `@tool(speculative=True)`; it implies `read_only=True`
 and `Patch`/RLM construction classifies the tool automatically — no extra
-config or enable call. Only pure, side-effect-free tools belong here because
+config or enable call, for RLM and ReAct alike. Only pure, side-effect-free
+tools belong here because
 speculative calls run early and may run more than once; read-only alone is not
 enough (mutable workspace, network, MCP, or memory reads may not be safe):
 
@@ -102,7 +104,13 @@ with `speculation=SpeculationConfig(...)` or `speculation=False`; settings
 persist across later `Patch` calls and rebuilds. When both are active, `Patch`
 applies hooks first and speculation second so both wrappers stay composed.
 
-Durable RLM agents keep both properties: explicitly marked
+For ReAct/ReActV2, each completed tool call streams into the shared
+speculation store as native provider tool-call deltas or text/JSON
+`tool_calls` (legacy ReAct uses `next_tool_name`/`next_tool_args`). Real
+execution claims the prefetched result or runs the normal tool; internal
+`submit`/`finish` tools are never speculated and unclaimed calls are evicted at
+turn end. With streaming unavailable, completed prediction tool calls are
+dispatched before execution. Durable RLM agents keep both properties: explicitly marked
 `@tool(speculative=True)` read-only tools are prefetched outside DBOS, then the
 chosen result is checkpointed inside a normal DBOS step at the real call point,
 so replay retains the result and step ordering. Durable agents use the lazy
@@ -201,7 +209,7 @@ Patch(
 | `hooks` | `None` | RLM only. Fresh agents enable hooks by default; omitted later preserves the current setting, `False` removes the wrappers, `True` re-enables them. |
 | `pre_iteration_hook` / `pre_execution_hook` / `post_execution_hook` / `post_iteration_hook` | omitted | RLM lifecycle callbacks. Omitted keeps the current callback; `None` clears it. |
 | `otel` | omitted | An `OtelConfig` for hook tracing capture policy. Omitted keeps the current config; `None` resets to the hooks default. |
-| `speculation` | omitted | RLM only. Fresh agents enable speculation with `SpeculationConfig` defaults; omitted later preserves the current setting and config, `False`/`None` disables it, `True` enables it, and a `SpeculationConfig` applies those settings. |
+| `speculation` | omitted | Fresh RLM and ReAct agents enable speculation with `SpeculationConfig` defaults; omitted later preserves the current setting and config, `False`/`None` disables it, `True` enables it, and a `SpeculationConfig` applies those settings. |
 
 Removing a tool removes its section too, since the region is recomputed from
 the tools that remain:
