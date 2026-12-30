@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 from ._dbos import load_dbos
@@ -16,6 +17,15 @@ if TYPE_CHECKING:
     from dbos import DBOS, DBOSClient, Serializer
 
 DEFAULT_APP_NAME = "dspy-agent-tools"
+
+
+def _otel_tracer_provider_configured() -> bool:
+    """Return whether a real OpenTelemetry ``TracerProvider`` is installed."""
+    if find_spec("opentelemetry") is None:
+        return False
+    from opentelemetry import trace
+
+    return not isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider)
 
 
 def _live_instance() -> DBOS | None:
@@ -294,15 +304,28 @@ class _Runtime:
             elif not self.config.verbose:
                 config["log_level"] = "WARNING"
                 config["console_log_level"] = "WARNING"
-            if self.config.enable_otlp is not None:
-                config["enable_otlp"] = self.config.enable_otlp
-            if self.config.otlp_traces_endpoints is not None:
-                config["otlp_traces_endpoints"] = list(
-                    self.config.otlp_traces_endpoints
-                )
             config["serializer"] = self.serializer
             self._apply_verbosity(self.config.verbose)
             DBOS(config=config)
+            enable_otlp = self.config.enable_otlp
+            if enable_otlp is None:
+                enable_otlp = _otel_tracer_provider_configured() or bool(
+                    self.config.otlp_traces_endpoints
+                )
+            if enable_otlp:
+                DBOS.tracer.config(
+                    {
+                        "name": self.config.name,
+                        "telemetry": {
+                            "disable_otlp": False,
+                            "OTLPExporter": {
+                                "tracesEndpoint": list(
+                                    self.config.otlp_traces_endpoints or ()
+                                )
+                            },
+                        },
+                    }
+                )
 
     def _launch(self) -> None:
         live = _live_instance()

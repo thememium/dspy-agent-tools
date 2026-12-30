@@ -1750,11 +1750,13 @@ class Durable(metaclass=_DurableMeta):
         ``verbose=False`` (the default) keeps DBOS INFO logs and DSPy's
         direct-``forward`` warning quiet. Set ``verbose=True`` to see them.
 
-        ``enable_otlp=True`` turns on DBOS OpenTelemetry workflow and step
-        spans. When a ``TracerProvider`` is already installed (for example by
-        ``dspy_agent_tools.otel()``), DBOS reuses its exporter;
-        ``otlp_traces_endpoints`` lets DBOS install its own OTLP/HTTP exporter
-        instead.
+        DBOS OpenTelemetry workflow and step spans turn on automatically when
+        a ``TracerProvider`` is already installed (for example by
+        ``dspy_agent_tools.otel()``) or when ``otlp_traces_endpoints`` is set.
+        Pass ``enable_otlp=False`` to opt out or ``enable_otlp=True`` to force
+        tracing on; with a configured provider DBOS reuses its exporter, while
+        ``otlp_traces_endpoints`` makes DBOS install its own OTLP/HTTP
+        exporter.
 
         Example:
             >>> import os
