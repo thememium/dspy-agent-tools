@@ -514,3 +514,27 @@ class TestSpeculation:
 
         with pytest.raises(TypeError, match="only supported on dspy.RLM"):
             Patch(agent, speculation=True)
+
+    def test_invalid_speculation_value_is_rejected(self):
+        agent = dspy.RLM(QA, tools=[])
+
+        with pytest.raises(TypeError, match="speculation must be"):
+            Patch(agent, speculation="invalid")
+
+    def test_patch_restores_default_hook_settings_when_state_is_missing(self):
+        agent = dspy.RLM(QA, tools=[])
+        for key in ("_dspy_agent_tools_hooks", "_hook_tracing_config"):
+            vars(agent).pop(key, None)
+
+        Patch(agent, tools=read_file)
+
+        assert "_hook_tracing_config" in vars(agent)
+
+
+def test_install_rlm_defaults_is_idempotent(monkeypatch):
+    from dspy_agent_tools.patch import patch as patch_module
+
+    patch_module._install_rlm_defaults()
+    monkeypatch.setattr(patch_module, "_RLM_DEFAULTS_INSTALLED", False)
+    patch_module._install_rlm_defaults()
+    assert patch_module._RLM_DEFAULTS_INSTALLED is True

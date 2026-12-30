@@ -1658,6 +1658,181 @@ def test_patch_keeps_durable_speculation_durable_safe():
     assert getattr(agent.module.generate_action, "__durable_predictor__", False)
 
 
+def test_patch_noop_on_durable_rlm_reinstruments():
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[lookup]),
+        name=unique_name("durable-noop-patch"),
+    )
+    Patch(agent)
+    Patch(agent, hooks=False)
+
+    assert "_hook_tracing_config" not in vars(agent.module)
+    spec = cast(Any, agent.module._speculator)
+    assert spec.registry.get("lookup").speculatable is True
+
+
+def test_durable_speculation_configure_fallback_and_error_paths(monkeypatch):
+    from dspy_agent_tools.patch import patch as patch_module
+
+    class FakeRLM(dspy.Module):
+        def _prepare_execution_tools(self, budget: Any = None) -> dict[str, Any]:
+            return {}
+
+    agent = Durable(FakeRLM(), name=unique_name("spec-fallback"))
+    fake = FakeRLM()
+    settings = patch_module._SpeculationSettings(
+        config=SimpleNamespace(streaming=True),
+        enabled=True,
+    )
+    calls: list[tuple[str, Any]] = []
+    monkeypatch.setattr(patch_module, "_speculation_settings", lambda module: settings)
+    monkeypatch.setattr(
+        patch_module,
+        "_disable_speculation",
+        lambda module: calls.append(("disable", module)),
+    )
+    monkeypatch.setattr(patch_module, "_ensure_rlm_defaults", lambda module: None)
+    monkeypatch.setattr(
+        patch_module, "_enable_speculation", lambda module, _settings: None
+    )
+    monkeypatch.setattr(
+        agent,
+        "_disable_rlm_speculation",
+        lambda module: calls.append(("agent-disable", module)),
+    )
+
+    agent._configure_rlm_speculation(fake)
+    assert calls[0] == ("disable", fake)
+    assert calls[-1] == ("agent-disable", fake)
+
+    monkeypatch.setattr(
+        patch_module,
+        "_speculation_settings",
+        lambda module: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    calls.clear()
+    agent._configure_rlm_speculation(fake)
+    assert calls == [("agent-disable", fake)]
+
+
+def test_durable_speculation_tools_fallback_and_installed_hooks(monkeypatch):
+    from dspy_agent_tools.patch import patch as patch_module
+
+    class Registry:
+        def __init__(self) -> None:
+            self._tools: dict[str, Any] = {}
+
+        def names(self) -> list[str]:
+            return list(self._tools)
+
+        def get(self, name: str) -> Any:
+            return self._tools.get(name)
+
+    class FakeRLM(dspy.Module):
+        def _prepare_execution_tools(self, budget: Any = None) -> dict[str, Any]:
+            return {}
+
+    fake = FakeRLM()
+    vars(fake)["tools"] = {}
+    vars(fake)["_speculator"] = SimpleNamespace(
+        registry=Registry(),
+        _durable_claim_hooks_installed=True,
+    )
+    vars(fake)["__durable_speculative_tools__"] = frozenset({"missing"})
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[]),
+        name=unique_name("spec-fallback-tools"),
+    )
+    settings = patch_module._SpeculationSettings(
+        config=SimpleNamespace(streaming=False),
+        enabled=True,
+    )
+    monkeypatch.setattr(patch_module, "_speculation_settings", lambda module: settings)
+
+    agent._configure_rlm_speculation(fake)
+
+
+def test_durable_speculation_import_and_disabled_paths(monkeypatch):
+    class FakeRLM(dspy.Module):
+        def _prepare_execution_tools(self, budget: Any = None) -> dict[str, Any]:
+            return {}
+
+    agent = Durable(FakeRLM(), name=unique_name("spec-import"))
+    fake = FakeRLM()
+    original_import = agent_module.importlib.import_module
+
+    def raiser(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "dspy_rlm_hooks":
+            raise ImportError("missing")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(agent_module.importlib, "import_module", raiser)
+    agent._configure_rlm_speculation(fake)
+    agent._disable_rlm_speculation(fake)
+    monkeypatch.setattr(agent_module.importlib, "import_module", original_import)
+
+    rlm = dspy.RLM("question -> answer", tools=[])
+    Patch(rlm, speculation=False)
+    Durable(rlm, name=unique_name("spec-disabled"))
+    assert "_speculator" not in vars(rlm)
+
+
+def test_durable_rlm_speculation_revalidates_and_registers_entries():
+    from dspy_agent_tools import ToolSpec
+
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    agent = Durable(rlm, name=unique_name("durable-spec-revalidate"))
+    spec = cast(Any, rlm._speculator)
+    spec.registry._tools.pop("lookup")
+    agent._instrument()
+    assert spec.registry.get("lookup").speculatable is True
+
+    tool_obj = rlm._user_tools["lookup"]
+    func = getattr(tool_obj, "func", tool_obj)
+    vars(func)["__tool_spec__"] = ToolSpec(read_only=True, speculative=False)
+    agent._instrument()
+    assert spec.registry.get("lookup").speculatable is False
+
+
+def test_durable_rlm_async_speculative_hook_uses_async_step(monkeypatch):
+    async_calls: list[Any] = []
+
+    async def fake_call_tool_async(
+        fn: Any,
+        args: Any,
+        kwargs: Any,
+        *,
+        name: Any = None,
+        retries: Any = 0,
+        retry_on: Any = None,
+    ) -> Any:
+        async_calls.append(name)
+        return await fn(*args, **kwargs)
+
+    monkeypatch.setattr(agent_module, "call_tool_async", fake_call_tool_async)
+
+    @tool(speculative=True)
+    async def lookup(query: str) -> str:
+        return f"value:{query}"
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    Durable(rlm, name=unique_name("durable-async-spec"))
+    hook = cast(Any, rlm._speculator.hooks()["lookup"])
+    assert inspect.iscoroutinefunction(hook)
+    import asyncio
+
+    assert asyncio.run(hook("x")) == "value:x"
+    assert async_calls == ["lookup"]
+
+
 def test_tenant_scoped_pending_and_authorizer(monkeypatch):
     from dataclasses import replace
 

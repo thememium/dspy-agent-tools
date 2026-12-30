@@ -132,6 +132,25 @@ def test_public_api_imports():
             assert callable(value), name
 
 
+def test_hook_export_missing_attribute_reports_upgrade():
+    import dspy_rlm_hooks
+
+    cached = dspy_agent_tools.__dict__.pop("otel", None)
+    original = dspy_rlm_hooks.otel
+    delattr(dspy_rlm_hooks, "otel")
+    try:
+        try:
+            dspy_agent_tools.__getattr__("otel")
+        except AttributeError as exc:
+            assert "upgrade dspy-rlm-hooks" in str(exc)
+        else:
+            raise AssertionError("expected AttributeError for missing hook export")
+    finally:
+        dspy_rlm_hooks.otel = original
+        if cached is not None:
+            dspy_agent_tools.__dict__["otel"] = cached
+
+
 def test_distribution_metadata():
     assert importlib.metadata.version("dspy-agent-tools")
     assert importlib.metadata.metadata("dspy-agent-tools")["Summary"]
@@ -139,6 +158,7 @@ def test_distribution_metadata():
 
 if __name__ == "__main__":
     test_public_api_imports()
+    test_hook_export_missing_attribute_reports_upgrade()
     test_distribution_metadata()
     print("smoke test passed")
     sys.exit(0)

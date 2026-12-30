@@ -70,6 +70,12 @@ def test_invalid_spec(kwargs):
         ToolSpec(**kwargs)
 
 
+@pytest.mark.parametrize("hint", [True, "fast"])
+def test_latency_hint_must_be_number(hint):
+    with pytest.raises(TypeError, match="latency_hint_ms must be a number"):
+        ToolSpec(read_only=True, latency_hint_ms=hint)
+
+
 def test_tool_annotation_records_speculation_metadata():
     @tool(
         speculative=True,
