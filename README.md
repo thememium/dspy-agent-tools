@@ -132,12 +132,21 @@ OpenTelemetry tracing adds `dspy-rlm-hooks[otel]` so RLM hooks emit native
 spans to any OTLP/HTTP backend, and exposes `otel()` to configure the provider.
 Iteration, hook, interpreter, and speculation spans parent to the active
 OpenTelemetry context automatically; speculation workers inherit the active
-turn context and claim spans link to the execution span. Durable workflows need
-DBOS OTel tracing and `PropagateOtelContext()` to keep one trace across workflow
-and step boundaries:
+turn context and claim spans link to the execution span. For durable workflows,
+call `otel()` before `Durable.configure(...)`: DBOS workflow and step spans turn
+on automatically and reuse that provider (or pass `otlp_traces_endpoints=[...]`
+without `otel()`); use `Durable.PropagateOtelContext()` to keep one trace across
+workflow and step boundaries:
 
 ```bash
 uv add "dspy-agent-tools[otel]"
+```
+
+```python
+from dspy_agent_tools import Durable, otel
+
+otel(endpoint="http://localhost:4318/v1/traces", service_name="my-agents")
+Durable.configure(name="my-agents")
 ```
 
 MLflow tracing adds `dspy-rlm-hooks[mlflow]` instead, including MLflow and the

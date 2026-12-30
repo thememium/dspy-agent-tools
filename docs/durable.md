@@ -788,6 +788,34 @@ database, not just within an application. Use distinct names in a multi-app
 deployment, and note that the DBOS scheduler only fires schedules owned by the
 application name of the running executor.
 
+## OpenTelemetry tracing
+
+DBOS emits workflow and step spans through the process-wide OpenTelemetry
+`TracerProvider`. Install the tracing extra and configure the provider with
+`otel()` before the runtime launches; DBOS tracing turns on automatically and
+reuses that provider's exporter:
+
+```bash
+uv add "dspy-agent-tools[otel]"
+```
+
+```python
+from dspy_agent_tools import Durable, otel
+
+otel(
+    endpoint="http://localhost:4318/v1/traces",
+    service_name="my-agents",
+)
+Durable.configure(name="my-agents")
+```
+
+Without `otel()`, pass `otlp_traces_endpoints=["http://localhost:4318/v1/traces"]`
+so DBOS builds its own provider and OTLP/HTTP exporter. Pass `enable_otlp=False`
+to keep DBOS spans off even when a provider is configured, or
+`enable_otlp=True` to force them on. Wrap durable workflow launches in
+`Durable.PropagateOtelContext()` to keep one trace across workflow and step
+boundaries.
+
 ## Exposing workers to an LLM
 
 `Durable.worker_tools([...])` returns an allowlisted tool set:

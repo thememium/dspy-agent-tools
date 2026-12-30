@@ -4,6 +4,13 @@
 
 ### 🚀 Enhancements
 
+- **Durable OpenTelemetry configuration**: DBOS workflow and step spans turn
+  on automatically when `Durable` constructs its runtime and a
+  `TracerProvider` is already configured (for example by `otel()`).
+  `Durable.configure(...)` also accepts `enable_otlp=` (to force on or opt out)
+  and `otlp_traces_endpoints=` (to install DBOS's own OTLP/HTTP exporter),
+  enabling tracing directly without constructing `DBOS` manually. Only trace
+  export is configured; the DBOS OTLP logger warning no longer fires.
 - **RLM hooks by default**: `dspy-rlm-hooks` is now a core dependency.
   Importing `dspy_agent_tools` patches `dspy.RLM` construction so new agents
   inherit lifecycle hooks automatically; `Patch` applies the same defaults to
