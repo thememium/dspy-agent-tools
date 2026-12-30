@@ -15,7 +15,83 @@ Patch(agent, tools=[read_file, Skills("./skills"), CLI("gh")], guide="Never comm
 It works for `dspy.ReAct`, `dspy.ReActV2`, and `dspy.RLM`, returns the same
 agent, and keeps its settings (iterations, predictor LMs and configuration,
 callbacks, history, the compiled
-flag, and for `dspy.RLM` its call budget, sub-LM, and interpreter factory).
+flag, and for `dspy.RLM` its call budget, sub-LM, interpreter factory, and
+hooks).
+
+## RLM hooks
+
+`dspy-rlm-hooks` is a core dependency, and `Patch` enables its hooks on every
+`dspy.RLM` agent by default so iterations, hook calls, and REPL execution are
+instrumented without extra setup. Customize them with the same lifecycle
+callbacks the hooks package uses:
+
+```python
+import dspy
+from dspy_agent_tools import Patch, PreIterationOutput, PostIterationOutput, read_file
+
+
+def load_context(iteration, variables, history, input_args):
+    return PreIterationOutput(prompt_context="Repository root: ./repo")
+
+
+def save_context(iteration, pred, code, result, history):
+    return PostIterationOutput(history=history)
+
+
+agent = dspy.RLM("question -> answer", tools=[])
+Patch(
+    agent,
+    tools=read_file,
+    pre_iteration_hook=load_context,
+    post_iteration_hook=save_context,
+)
+```
+
+Hook settings survive later `Patch` calls and rebuilds. Omitted hook arguments
+keep the current callback (including a direct `enable_rlm_hooks(...)` call made
+after `Patch`); passing `None` clears one callback. `hooks=False` removes the
+hooks and their wrappers, `hooks=True` re-enables them, and `otel=OtelConfig(...)`
+controls tracing capture policy. The full hook API — output models, protocols,
+`enable_rlm_hooks`/`disable_rlm_hooks`, `OtelConfig`, `otel()`, `mlflow()`, and
+the speculation helpers — is re-exported from `dspy_agent_tools`.
+
+Passing hook arguments to a ReAct agent raises `TypeError`; hooks are an RLM
+feature.
+
+## RLM speculation
+
+`Patch` also enables speculative tool calling on `dspy.RLM` agents by default,
+using the `dspy-rlm-hooks` `SpeculationConfig` defaults: streaming shadow
+passes, a persistent warm shadow subprocess, latency-aware claims, speculative
+`llm_query`/`llm_query_batched`, `max_inflight=8`,
+`max_dispatches_per_turn=2048`, `timeout_s=5.0`, and
+`speculate_user_tools=False`.
+
+Mark pure read-only tools for automatic classification:
+
+```python
+import dspy
+from dspy_agent_tools import Patch, tool
+
+
+@tool(read_only=True, speculative=True, deterministic=True, latency_hint_ms=200)
+def lookup_ticket(ticket_id: str) -> dict:
+    """Look up one support ticket by id."""
+    ...
+
+
+agent = dspy.RLM("question -> answer", tools=[])
+Patch(agent, tools=[lookup_ticket])
+```
+
+`speculative=True` requires `read_only=True`; speculated calls run early and
+may run more than once, so only pure tools belong here. Unmarked tools stay
+out of speculation unless `SpeculationConfig(speculate_user_tools=True)` is
+set. Customize or disable with `speculation=SpeculationConfig(...)` or
+`speculation=False`; settings persist across later `Patch` calls and rebuilds.
+When both are active, `Patch` applies hooks first and speculation second so
+both wrappers stay composed. Durable-wrapped RLM agents keep speculation
+disabled; requesting it explicitly logs a warning and leaves it off.
 
 ## Why instructions, not input fields
 
@@ -104,6 +180,10 @@ Patch(
 | `drop` | `()` | Tools to remove, by name, tool, or function. Unknown names warn and are ignored, so a conditional drop stays idempotent; a name in both `tools` and `drop`, or an internal tool such as ReAct's `finish`, raises `ValueError`. |
 | `guide` | `None` | Your text, placed before the family sections. Use it for project rules no tool family knows. Omitted, the agent keeps its last guide; `guide=""` clears it. |
 | `describe` | `True` | Inject the family sections. `False` appends tools (and `guide`) only. |
+| `hooks` | `None` | RLM only. Fresh agents enable hooks by default; omitted later preserves the current setting, `False` removes the wrappers, `True` re-enables them. |
+| `pre_iteration_hook` / `pre_execution_hook` / `post_execution_hook` / `post_iteration_hook` | omitted | RLM lifecycle callbacks. Omitted keeps the current callback; `None` clears it. |
+| `otel` | omitted | An `OtelConfig` for hook tracing capture policy. Omitted keeps the current config; `None` resets to the hooks default. |
+| `speculation` | omitted | RLM only. Fresh agents enable speculation with `SpeculationConfig` defaults; omitted later preserves the current setting and config, `False`/`None` disables it, `True` enables it, and a `SpeculationConfig` applies those settings. |
 
 Removing a tool removes its section too, since the region is recomputed from
 the tools that remain:
