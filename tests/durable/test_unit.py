@@ -528,6 +528,66 @@ def test_runtime_helpers(monkeypatch):
     assert "log_level" not in verbose_created["config"]
 
 
+def test_runtime_otel_config(monkeypatch):
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    rt = runtime_module._Runtime()
+    rt.configure(
+        enable_otlp=True,
+        otlp_traces_endpoints=["http://localhost:4318/v1/traces"],
+    )
+    assert rt.config.enable_otlp is True
+    assert rt.config.otlp_traces_endpoints == ("http://localhost:4318/v1/traces",)
+
+    rt.configure(name="renamed")
+    assert rt.config.enable_otlp is True
+    assert rt.config.otlp_traces_endpoints == ("http://localhost:4318/v1/traces",)
+
+    created: dict[str, Any] = {}
+
+    class FakeDBOS:
+        def __init__(self, *, config: dict[str, Any]) -> None:
+            created["config"] = config
+
+        @staticmethod
+        def launch() -> None:
+            return None
+
+    import dbos
+
+    monkeypatch.setattr(dbos, "DBOS", FakeDBOS)
+    rt.launch()
+    assert created["config"]["enable_otlp"] is True
+    assert created["config"]["otlp_traces_endpoints"] == [
+        "http://localhost:4318/v1/traces"
+    ]
+
+
+def test_durable_configure_forwards_otel(monkeypatch):
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        runtime_module.runtime(), "configure", lambda **kwargs: calls.append(kwargs)
+    )
+    Durable.configure(
+        name="my-agents",
+        enable_otlp=True,
+        otlp_traces_endpoints=["http://localhost:4318/v1/traces"],
+    )
+    assert calls == [
+        {
+            "name": "my-agents",
+            "database_url": None,
+            "manage_runtime": None,
+            "application_version": None,
+            "executor_id": None,
+            "log_level": None,
+            "enable_otlp": True,
+            "otlp_traces_endpoints": ["http://localhost:4318/v1/traces"],
+            "verbose": None,
+            "authorizer": None,
+        }
+    ]
+
+
 def test_runtime_adopts_existing_dbos():
     Durable.launch()
     live = runtime_module._live_instance()
