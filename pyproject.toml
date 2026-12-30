@@ -15,6 +15,8 @@ license-files = ["LICEN[CS]E*"]
 dependencies = [
   "beautifulsoup4>=4.15.0",
   "ddgs>=9.16.0",
+  # RLM lifecycle hooks and tracing; pulls DSPy 3.1+ as its own dependency.
+  "dspy-rlm-hooks>=0.1.18",
   "jsonschema>=4.25.0",
   "markdownify>=1.2.3",
   "plumbum>=2.0.2",
@@ -40,16 +42,23 @@ mcp = ["dspy>=3.4.1", "httpx2>=2.10", "mcp>=2"]
 # Persistent agent memory; dspy-lancedb-memory brings LanceDB, LiteLLM, and
 # PyArrow. The adapter imports it lazily.
 memory = ["dspy>=3.4.1", "dspy-lancedb-memory>=0.1.15"]
+# MLflow tracing through dspy-rlm-hooks' [mlflow] extra (MLflow plus the
+# shared OpenTelemetry SDK). Agent tools never imports MLflow itself.
+mlflow = ["dspy>=3.4.1", "dspy-rlm-hooks[mlflow]>=0.1.18"]
+# OpenTelemetry tracing through dspy-rlm-hooks' [otel] extra (SDK and
+# OTLP/HTTP exporter). Configure the provider with dspy_rlm_hooks.otel().
+otel = ["dspy>=3.4.1", "dspy-rlm-hooks[otel]>=0.1.18"]
 # Tool calls execute in a microsandbox microVM; cloudpickle ships the call.
 sandbox = ["cloudpickle>=3.0.0", "microsandbox>=0.8.4"]
-# Every optional bridge in one install. Extras cannot reference each other,
-# so the dependencies are the union of browser, dbos, ffmpeg, mcp, memory, and
-# sandbox.
+# Every optional bridge in one install except MLflow, which stays opt-in via
+# [mlflow]. Extras cannot reference each other, so the dependencies are the
+# union of browser, dbos, ffmpeg, mcp, memory, otel, and sandbox.
 all = [
   "cloudpickle>=3.0.0",
   "dbos>=3.6.0,<3.9",
   "dspy>=3.4.1",
   "dspy-lancedb-memory>=0.1.15",
+  "dspy-rlm-hooks[otel]>=0.1.18",
   "httpx2>=2.10",
   "imageio-ffmpeg>=0.8.1",
   "mcp>=2",
@@ -64,7 +73,8 @@ build-backend = "uv_build"
 # Local development uses the sibling checkout at
 # ~/ghq/github.com/thememium/dspy-lancedb-memory. Published wheels still
 # resolve the version range from project.optional-dependencies.
-# [tool.uv.sources]
+[tool.uv.sources]
+dspy-rlm-hooks = { path = "../dspy-rlm-hooks", editable = true }
 # dspy-lancedb-memory = { path = "../dspy-lancedb-memory", editable = true }
 
 [dependency-groups]
@@ -103,6 +113,7 @@ known_first_party = ["dspy_agent_tools"]
 DEP002 = ["imageio-ffmpeg"]
 
 [tool.deptry.package_module_name_map]
+dspy-rlm-hooks = "dspy_rlm_hooks"
 imageio-ffmpeg = "imageio_ffmpeg"
 
 [tool.isort]
