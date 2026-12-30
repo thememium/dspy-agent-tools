@@ -54,6 +54,7 @@ from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPOAuth, MCPTools
 from .memory import MemoryStore
 from .patch import Patch
+from .patch.patch import _install_rlm_defaults
 from .sandbox import (
     DEFAULT_DOCKERFILE,
     Build,
@@ -205,3 +206,8 @@ def __getattr__(name: str) -> Any:
         globals()[name] = value
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# Importing dspy-agent-tools makes newly constructed dspy.RLM agents inherit
+# RLM hooks and speculative tool calling automatically.
+_install_rlm_defaults()

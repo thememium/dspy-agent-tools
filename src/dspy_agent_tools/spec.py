@@ -82,6 +82,8 @@ class ToolSpec:
         for key in ("read_only", "speculative", "deterministic"):
             if not isinstance(getattr(self, key), bool):
                 raise TypeError(f"{key} must be a boolean")
+        if self.speculative and not self.read_only:
+            object.__setattr__(self, "read_only", True)
         for value in (self.timeout, self.cache_ttl):
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("timeout and cache_ttl must be finite and positive")
@@ -93,8 +95,6 @@ class ToolSpec:
                 raise TypeError("latency_hint_ms must be a number")
             if not math.isfinite(hint) or hint <= 0:
                 raise ValueError("latency_hint_ms must be finite and positive")
-        if self.speculative and not self.read_only:
-            raise ValueError("speculative=True requires read_only=True")
 
 
 def tool[F: Callable[..., Any]](

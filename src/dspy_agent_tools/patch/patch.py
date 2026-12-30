@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import logging
 from collections.abc import Sequence
+from contextvars import ContextVar
 from copy import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -33,6 +34,14 @@ _SPECULATION_ATTR = "_dspy_agent_tools_speculation"
 
 #: Distinguishes an omitted hook argument from an explicit ``None`` (clear).
 _UNSET: Any = object()
+
+#: Suppresses automatic defaults while Patch constructs its temporary rebuild.
+_SUPPRESS_AUTO_DEFAULTS: ContextVar[bool] = ContextVar(
+    "_dspy_agent_tools_suppress_auto_defaults",
+    default=False,
+)
+
+_RLM_DEFAULTS_INSTALLED = False
 
 
 @dataclass(frozen=True)
@@ -157,9 +166,10 @@ def _resolve_speculation(
 def _speculation_tools(agent: Any) -> dict[str, Any]:
     """Tool classifications to hand to ``enable_rlm_speculation``.
 
-    Tools annotated ``@tool(read_only=True, speculative=True)`` become
-    ``SpecTool`` requests (always speculated); other RLM tools are passed
-    unwrapped so ``speculate_user_tools=True`` can opt them in by name.
+    Only tools explicitly marked ``@tool(speculative=True)`` become
+    ``SpecTool`` requests; other tools are passed unwrapped so
+    ``speculate_user_tools=True`` can opt them in by name. Read-only alone is
+    not enough to make a tool speculative.
     """
     from dspy_rlm_hooks import SpecTool
 
@@ -236,6 +246,52 @@ def _update_rlm_extensions(
             _disable_hooks(agent)
     if speculation.enabled and (speculation_needs_reapply or not was_spec_applied):
         _enable_speculation(agent, speculation)
+
+
+def _ensure_rlm_defaults(agent: Any) -> None:
+    """Apply default hooks and speculation to a fresh ``dspy.RLM``."""
+    if _SUPPRESS_AUTO_DEFAULTS.get():
+        return
+    if (
+        _hooks_applied(agent)
+        or _speculation_applied(agent)
+        or _HOOKS_ATTR in vars(agent)
+        or _SPECULATION_ATTR in vars(agent)
+    ):
+        return
+    hooks = _HookSettings()
+    speculation = _SpeculationSettings(
+        config=_default_speculation_config(),
+        enabled=True,
+    )
+    setattr(agent, _HOOKS_ATTR, hooks)
+    setattr(agent, _SPECULATION_ATTR, speculation)
+    _enable_hooks(agent, hooks)
+    _enable_speculation(agent, speculation)
+
+
+def _install_rlm_defaults() -> None:
+    """Make constructed ``dspy.RLM`` agents instrumented by default."""
+    global _RLM_DEFAULTS_INSTALLED
+    if _RLM_DEFAULTS_INSTALLED:
+        return
+    import dspy
+
+    rlm_cls: Any = dspy.RLM
+    original: Any = rlm_cls.__init__
+    if getattr(original, "__dspy_agent_tools_defaults__", False):
+        _RLM_DEFAULTS_INSTALLED = True
+        return
+
+    @functools.wraps(original)
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        _ensure_rlm_defaults(self)
+
+    wrapper: Any = __init__
+    wrapper.__dspy_agent_tools_defaults__ = True
+    rlm_cls.__init__ = wrapper
+    _RLM_DEFAULTS_INSTALLED = True
 
 
 _REPL_NOTE = (
@@ -381,16 +437,20 @@ def _rebuild(agent: Any, kind: str, signature: Any, tools: Sequence[Any]) -> Any
     import dspy
 
     if kind == "RLM":
-        return dspy.RLM(
-            signature,
-            max_iters=agent.max_iters,
-            max_llm_calls=agent.max_llm_calls,
-            max_output_chars=agent.max_output_chars,
-            verbose=agent.verbose,
-            tools=list(tools),
-            sub_lm=agent.sub_lm,
-            interpreter_factory=agent._interpreter_factory,
-        )
+        token = _SUPPRESS_AUTO_DEFAULTS.set(True)
+        try:
+            return dspy.RLM(
+                signature,
+                max_iters=agent.max_iters,
+                max_llm_calls=agent.max_llm_calls,
+                max_output_chars=agent.max_output_chars,
+                verbose=agent.verbose,
+                tools=list(tools),
+                sub_lm=agent.sub_lm,
+                interpreter_factory=agent._interpreter_factory,
+            )
+        finally:
+            _SUPPRESS_AUTO_DEFAULTS.reset(token)
     internal = _internal_tools(kind)
     user_tools = [tool for tool in tools if tool.name not in internal]
     cls = dspy.ReAct if kind == "ReAct" else dspy.ReActV2
@@ -500,10 +560,12 @@ def Patch(
             defaults; omitted later preserves the current setting and config.
             ``True`` enables with the current/default config, ``False`` or
             ``None`` disables it, and a :class:`SpeculationConfig` enables it
-            with those settings (or disables it when ``enabled=False``). Tools
-            annotated with ``@tool(read_only=True, speculative=True)`` are
-            classified automatically. Passing speculation to ReAct raises
-            ``TypeError``.
+            with those settings (or disables it when ``enabled=False``).
+            Tools explicitly marked ``@tool(speculative=True)`` are classified
+            automatically; marking one implies ``read_only=True`` because
+            speculative calls may run early or more than once. Read-only alone
+            is not enough because results may be mutable or external. Passing
+            speculation to ReAct raises ``TypeError``.
 
     Returns:
         The same ``agent``, for chaining: ``agent = Patch(agent, tools=...)``.
