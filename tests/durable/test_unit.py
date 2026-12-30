@@ -2821,3 +2821,103 @@ def test_prediction_checkpoint_preserves_completions_and_field_types(monkeypatch
     )
     assert result.answer == (1, 2)
     assert result.completions.answer == [(1, 2), (3, 4)]
+
+
+class _RecordingSpan:
+    def __init__(self) -> None:
+        self.attributes: dict[str, Any] = {}
+
+    def is_recording(self) -> bool:
+        return True
+
+    def set_attribute(self, key: str, value: Any) -> None:
+        self.attributes[key] = value
+
+
+def test_set_span_attributes_serializes_payloads(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    from dspy_agent_tools.durable._tracing import set_span_attributes
+
+    span = _RecordingSpan()
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: span)
+    circular: dict[str, Any] = {}
+    circular["self"] = circular
+    set_span_attributes(
+        text="hello",
+        number=3,
+        flag=True,
+        data={"items": [1, 2]},
+        raw=b"abc",
+        skipped=None,
+        circular=circular,
+    )
+    assert span.attributes["text"] == "hello"
+    assert span.attributes["number"] == 3
+    assert span.attributes["flag"] is True
+    assert span.attributes["data"] == '{"items":[1,2]}'
+    assert span.attributes["raw"] == "<bytes:3>"
+    assert "skipped" not in span.attributes
+    assert span.attributes["circular"]
+
+
+def test_set_span_attributes_without_active_span_is_noop(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    from dspy_agent_tools.durable._tracing import set_span_attributes
+
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: None)
+    set_span_attributes(input={"question": "?"})
+    monkeypatch.setattr(
+        otel_trace,
+        "get_current_span",
+        lambda: SimpleNamespace(is_recording=lambda: False),
+    )
+    set_span_attributes(input={"question": "?"})
+
+
+def test_llm_step_records_payload_on_span(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    span = _RecordingSpan()
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: span)
+    monkeypatch.setattr(agent_module, "in_workflow_body", lambda: True)
+    monkeypatch.setattr(agent_module, "next_operation_id", lambda: "op")
+    monkeypatch.setattr(
+        "dbos.DBOS.run_step",
+        staticmethod(lambda options, body: body()),
+    )
+    result = agent_module.DurableAgent._llm_call(
+        cast(Any, SimpleNamespace(retries=0)),
+        lambda **kwargs: "answer",
+        "predictor",
+        "step",
+        (),
+        {"question": "q"},
+    )
+    assert result == "answer"
+    assert span.attributes["input"] == '{"args":[],"kwargs":{"question":"q"}}'
+    assert span.attributes["output"] == "answer"
+    assert span.attributes["llm"] == "[]"
+
+
+def test_tool_step_records_payload_on_span(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    span = _RecordingSpan()
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: span)
+    monkeypatch.setattr(tool_module, "in_workflow_body", lambda: True)
+    monkeypatch.setattr(tool_module, "has_workflow_state", lambda: False)
+    monkeypatch.setattr(
+        tool_module,
+        "_run_sync_step",
+        lambda name, body, retries, retry_on: body(),
+    )
+    result = tool_module.call_tool(
+        lambda city: f"sunny in {city}",
+        ("Paris",),
+        {},
+    )
+    assert result == "sunny in Paris"
+    assert span.attributes["input"] == '{"args":["Paris"],"kwargs":{}}'
+    assert span.attributes["output"] == "sunny in Paris"
