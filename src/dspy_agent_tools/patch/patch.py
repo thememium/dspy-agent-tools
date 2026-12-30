@@ -6,6 +6,7 @@ import functools
 import logging
 from collections.abc import Sequence
 from copy import copy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ..spec import spec_of
@@ -23,6 +24,219 @@ _MODULE_STATE = frozenset({"callbacks", "history", "_compiled"})
 
 #: Where the agent keeps the guide from its last ``Patch`` call.
 _GUIDE_ATTR = "_dspy_agent_tools_guide"
+
+#: Where the agent keeps its last hook configuration, including when disabled.
+_HOOKS_ATTR = "_dspy_agent_tools_hooks"
+
+#: Where the agent keeps its last speculation configuration, including when disabled.
+_SPECULATION_ATTR = "_dspy_agent_tools_speculation"
+
+#: Distinguishes an omitted hook argument from an explicit ``None`` (clear).
+_UNSET: Any = object()
+
+
+@dataclass(frozen=True)
+class _HookSettings:
+    """RLM hook configuration that survives Patch rebuilds and re-enables."""
+
+    pre_iteration_hook: Any = None
+    pre_execution_hook: Any = None
+    post_execution_hook: Any = None
+    post_iteration_hook: Any = None
+    otel: Any = None
+    enabled: bool = True
+
+
+def _hooks_applied(agent: Any) -> bool:
+    """Whether dspy-rlm-hooks currently wraps this instance."""
+    return "_hook_tracing_config" in vars(agent)
+
+
+def _hook_settings(agent: Any) -> _HookSettings:
+    """Current hook configuration, preferring live hooks over stored settings.
+
+    Preferring live attributes means a direct ``enable_rlm_hooks`` call after
+    ``Patch`` is customized state that later rebuilds keep instead of clobber.
+    """
+    if _hooks_applied(agent):
+        attrs = vars(agent)
+        return _HookSettings(
+            pre_iteration_hook=attrs.get("_hook_pre_iteration"),
+            pre_execution_hook=attrs.get("_hook_pre_execution"),
+            post_execution_hook=attrs.get("_hook_post_execution"),
+            post_iteration_hook=attrs.get("_hook_post_iteration"),
+            otel=attrs.get("_hook_tracing_config"),
+            enabled=True,
+        )
+    stored = vars(agent).get(_HOOKS_ATTR)
+    if isinstance(stored, _HookSettings):
+        return stored
+    return _HookSettings()
+
+
+def _enable_hooks(agent: Any, settings: _HookSettings) -> None:
+    from dspy_rlm_hooks import enable_rlm_hooks
+
+    enable_rlm_hooks(
+        agent,
+        pre_iteration_hook=settings.pre_iteration_hook,
+        pre_execution_hook=settings.pre_execution_hook,
+        post_execution_hook=settings.post_execution_hook,
+        post_iteration_hook=settings.post_iteration_hook,
+        otel=settings.otel,
+    )
+
+
+def _disable_hooks(agent: Any) -> None:
+    if _hooks_applied(agent):
+        from dspy_rlm_hooks import disable_rlm_hooks
+
+        disable_rlm_hooks(agent)
+
+
+@dataclass(frozen=True)
+class _SpeculationSettings:
+    """RLM speculation configuration that survives Patch rebuilds."""
+
+    config: Any = None
+    enabled: bool = True
+
+
+def _default_speculation_config() -> Any:
+    from dspy_rlm_hooks import SpeculationConfig
+
+    return SpeculationConfig()
+
+
+def _speculation_applied(agent: Any) -> bool:
+    """Whether dspy-rlm-hooks speculation currently wraps this instance."""
+    return "_speculation_config" in vars(agent)
+
+
+def _speculation_settings(agent: Any) -> _SpeculationSettings:
+    """Current speculation configuration, preferring live settings over stored."""
+    if _speculation_applied(agent):
+        config = vars(agent).get("_speculation_config")
+        if config is not None:
+            return _SpeculationSettings(
+                config=config,
+                enabled=bool(getattr(config, "enabled", True)),
+            )
+    stored = vars(agent).get(_SPECULATION_ATTR)
+    if isinstance(stored, _SpeculationSettings):
+        return _SpeculationSettings(
+            config=stored.config or _default_speculation_config(),
+            enabled=stored.enabled,
+        )
+    return _SpeculationSettings(config=_default_speculation_config(), enabled=True)
+
+
+def _resolve_speculation(
+    current: _SpeculationSettings, speculation: Any
+) -> _SpeculationSettings:
+    """Apply an explicit ``speculation=`` override to the current settings."""
+    if speculation is _UNSET:
+        return current
+    if speculation is None or speculation is False:
+        return _SpeculationSettings(config=current.config, enabled=False)
+    if speculation is True:
+        return _SpeculationSettings(config=current.config, enabled=True)
+    from dspy_rlm_hooks import SpeculationConfig
+
+    if isinstance(speculation, SpeculationConfig):
+        return _SpeculationSettings(
+            config=speculation,
+            enabled=bool(speculation.enabled),
+        )
+    raise TypeError(
+        "speculation must be True, False, None, or a SpeculationConfig; "
+        f"got {type(speculation).__name__}"
+    )
+
+
+def _speculation_tools(agent: Any) -> dict[str, Any]:
+    """Tool classifications to hand to ``enable_rlm_speculation``.
+
+    Tools annotated ``@tool(read_only=True, speculative=True)`` become
+    ``SpecTool`` requests (always speculated); other RLM tools are passed
+    unwrapped so ``speculate_user_tools=True`` can opt them in by name.
+    """
+    from dspy_rlm_hooks import SpecTool
+
+    tools: dict[str, Any] = {}
+    for name, tool in _agent_tools(agent, "RLM").items():
+        spec = spec_of(tool)
+        fn = getattr(tool, "func", tool)
+        if spec.speculative:
+            kwargs: dict[str, Any] = {
+                "name": name,
+                "deterministic": spec.deterministic,
+            }
+            if spec.latency_hint_ms is not None:
+                kwargs["latency_hint_ms"] = spec.latency_hint_ms
+            tools[name] = SpecTool(fn, **kwargs)
+        else:
+            tools[name] = fn
+    return tools
+
+
+def _enable_speculation(agent: Any, settings: _SpeculationSettings) -> None:
+    from dspy_rlm_hooks import enable_rlm_speculation
+
+    config = settings.config
+    enable_rlm_speculation(
+        agent,
+        tools=_speculation_tools(agent),
+        max_inflight=config.max_inflight,
+        max_dispatches_per_turn=config.max_dispatches_per_turn,
+        speculate_llm_query=config.speculate_llm_query,
+        speculate_llm_query_batched=config.speculate_llm_query_batched,
+        speculate_user_tools=config.speculate_user_tools,
+        timeout_s=config.timeout_s,
+        streaming=config.streaming,
+        persistent_shadow=config.persistent_shadow,
+        latency_aware=config.latency_aware,
+    )
+
+
+def _disable_speculation(agent: Any) -> None:
+    if _speculation_applied(agent):
+        from dspy_rlm_hooks import disable_rlm_speculation
+
+        disable_rlm_speculation(agent)
+
+
+def _update_rlm_extensions(
+    agent: Any,
+    hooks: _HookSettings,
+    current_hooks: _HookSettings,
+    *,
+    was_hooks_applied: bool,
+    speculation: _SpeculationSettings,
+    current_speculation: _SpeculationSettings,
+    was_spec_applied: bool,
+) -> None:
+    """Apply hooks and speculation in order, preserving composition invariants."""
+    hooks_changed = hooks != current_hooks
+    speculation_changed = speculation != current_speculation
+    hooks_needs_write = (
+        hooks_changed
+        or (hooks.enabled and not was_hooks_applied)
+        or (not hooks.enabled and was_hooks_applied)
+    )
+    speculation_needs_reapply = speculation_changed or hooks_needs_write
+    if was_spec_applied and (speculation_needs_reapply or not speculation.enabled):
+        # Tear speculation down before hooks change, because hooks override
+        # ``_execute_code`` and would otherwise replace speculation's wrapper.
+        _disable_speculation(agent)
+    if hooks_needs_write:
+        if hooks.enabled:
+            _enable_hooks(agent, hooks)
+        else:
+            _disable_hooks(agent)
+    if speculation.enabled and (speculation_needs_reapply or not was_spec_applied):
+        _enable_speculation(agent, speculation)
+
 
 _REPL_NOTE = (
     "Your Python code runs in a REPL that cannot spawn processes or open "
@@ -219,6 +433,13 @@ def Patch(
     drop: Any = (),
     guide: str | None = None,
     describe: bool = True,
+    hooks: bool | None = None,
+    pre_iteration_hook: Any = _UNSET,
+    pre_execution_hook: Any = _UNSET,
+    post_execution_hook: Any = _UNSET,
+    post_iteration_hook: Any = _UNSET,
+    otel: Any = _UNSET,
+    speculation: Any = _UNSET,
 ) -> Any:
     """Add ``tools`` to ``agent`` and inject tool guidance into its instructions.
 
@@ -227,6 +448,16 @@ def Patch(
     family it holds (see :mod:`dspy_agent_tools.patch.guide`), and its tool list
     gains ``tools`` and loses ``drop``. Works for ``dspy.ReAct``,
     ``dspy.ReActV2``, and ``dspy.RLM``.
+
+    For ``dspy.RLM`` agents, ``Patch`` also enables native
+    :mod:`dspy_rlm_hooks` lifecycle hooks and speculative execution by default:
+    hooks make iterations, hook calls, and REPL execution observable, and
+    speculation uses the hooks package's ``SpeculationConfig`` defaults
+    (streaming, warm persistent shadow, latency-aware claims, and speculative
+    ``llm_query``/``llm_query_batched``). Pass hook callbacks, ``otel=``, or
+    ``speculation=`` to customize. Hook configuration, including direct
+    ``enable_rlm_hooks`` calls made after a previous ``Patch``, and
+    speculation configuration survive later rebuilds.
 
     Adding accumulates and dropping is explicit: two call sites that patch the
     same agent both keep their tools, and ``drop`` revokes a capability without
@@ -249,13 +480,38 @@ def Patch(
             keeps it; pass ``guide=""`` to clear it.
         describe: Add the family sections. ``False`` appends only the tools and
             ``guide``.
+        hooks: Enable RLM hooks. Omitted on a fresh ``dspy.RLM`` agent, hooks
+            are enabled; omitted later, the current setting is preserved.
+            ``False`` removes the hook wrappers, ``True`` re-enables them.
+            Passing hooks to ReAct raises ``TypeError``.
+        pre_iteration_hook: Called before action generation. Omitted keeps the
+            current hook; ``None`` clears it.
+        pre_execution_hook: Called before generated code runs. Omitted keeps
+            the current hook; ``None`` clears it.
+        post_execution_hook: Called after generated code runs. Omitted keeps
+            the current hook; ``None`` clears it.
+        post_iteration_hook: Called after an iteration is recorded. Omitted
+            keeps the current hook; ``None`` clears it.
+        otel: A :class:`~dspy_agent_tools.OtelConfig` for hook tracing capture
+            policy. Omitted keeps the current config; ``None`` resets it to the
+            hooks default.
+        speculation: Enable RLM speculative execution. Omitted on a fresh
+            ``dspy.RLM`` agent, speculation is enabled with the hooks package
+            defaults; omitted later preserves the current setting and config.
+            ``True`` enables with the current/default config, ``False`` or
+            ``None`` disables it, and a :class:`SpeculationConfig` enables it
+            with those settings (or disables it when ``enabled=False``). Tools
+            annotated with ``@tool(read_only=True, speculative=True)`` are
+            classified automatically. Passing speculation to ReAct raises
+            ``TypeError``.
 
     Returns:
         The same ``agent``, for chaining: ``agent = Patch(agent, tools=...)``.
 
     Raises:
-        TypeError: ``agent`` is not one of the supported modules, or ``tools``
-            holds something that is neither a tool nor a list of tools.
+        TypeError: ``agent`` is not one of the supported modules, ``tools``
+            holds something that is neither a tool nor a list of tools, or hook
+            or speculation arguments are passed for a non-``dspy.RLM`` agent.
         ValueError: The agent already has a *different* tool with one of the
             incoming names (pass ``name_prefix=...`` to the factory that built
             it), a name is in both ``tools`` and ``drop``, or ``drop`` names
@@ -275,14 +531,19 @@ def Patch(
 
     Examples:
         >>> import dspy
-        >>> from dspy_agent_tools import CLI, Skills, bash_exec, Patch, read_file
+        >>> from dspy_agent_tools import (
+        ...     CLI, Patch, PreIterationOutput, Skills, bash_exec, read_file
+        ... )
         >>> agent = dspy.ReAct("question -> answer", tools=[bash_exec])
         >>> Patch(agent, tools=[read_file, Skills("./skills"), CLI("gh")])
 
         >>> Patch(agent, drop="bash_exec")  # revoke a capability
 
-        >>> agent = dspy.RLM("task -> report")
-        >>> Patch(agent, guide="Never edit files under vendor/.")
+        >>> def load_context(iteration, variables, history, input_args):
+        ...     return PreIterationOutput(prompt_context="Repository is at ./src")
+        >>> rlm = dspy.RLM("task -> report")
+        >>> Patch(rlm, guide="Never edit files under vendor/.",
+        ...       pre_iteration_hook=load_context)
     """
     if not hasattr(agent, "signature"):
         module = getattr(agent, "module", None)
@@ -298,6 +559,53 @@ def Patch(
             f"Patch() needs a dspy module with a signature, got {type(agent).__name__}"
         )
     kind = _kind(agent)
+    hook_overrides = {
+        "pre_iteration_hook": pre_iteration_hook,
+        "pre_execution_hook": pre_execution_hook,
+        "post_execution_hook": post_execution_hook,
+        "post_iteration_hook": post_iteration_hook,
+        "otel": otel,
+    }
+    hooks_requested = hooks is not None or any(
+        value is not _UNSET for value in hook_overrides.values()
+    )
+    speculation_requested = speculation is not _UNSET
+    if kind != "RLM":
+        if hooks_requested or speculation_requested:
+            raise TypeError(
+                "Patch() hooks and speculation are only supported on "
+                f"dspy.RLM, not {kind}"
+            )
+        was_applied = False
+        current_hooks = new_hooks = None
+        was_spec_applied = False
+        current_speculation = new_speculation = None
+    else:
+        was_applied = _hooks_applied(agent)
+        current_hooks = _hook_settings(agent)
+        updates = {
+            name: getattr(current_hooks, name) if value is _UNSET else value
+            for name, value in hook_overrides.items()
+        }
+        new_hooks = _HookSettings(
+            **updates,
+            enabled=current_hooks.enabled if hooks is None else hooks,
+        )
+        was_spec_applied = _speculation_applied(agent)
+        current_speculation = _speculation_settings(agent)
+        new_speculation = _resolve_speculation(current_speculation, speculation)
+        if wrapper is not None:
+            if speculation is not _UNSET and new_speculation.enabled:
+                logger.warning(
+                    "Patch() cannot enable speculation for a Durable-wrapped "
+                    "RLM agent; leaving speculation disabled."
+                )
+            if new_speculation.enabled:
+                new_speculation = _SpeculationSettings(
+                    config=new_speculation.config,
+                    enabled=False,
+                )
+
     existing = _agent_tools(agent, kind)
     sources = _sources(tools)
     incoming = [tool for source in sources for tool in _flatten(source)]
@@ -344,9 +652,29 @@ def Patch(
         blocks = [note] if note else []
     instructions = _with_region(base, blocks)
     setattr(agent, _GUIDE_ATTR, note)
-    if [tool.name for tool in kept] == list(existing) and (
-        instructions == agent.signature.instructions
-    ):
+    needs_rebuild = not (
+        [tool.name for tool in kept] == list(existing)
+        and instructions == agent.signature.instructions
+    )
+    if not needs_rebuild:
+        if kind == "RLM":
+            assert (
+                new_hooks is not None
+                and current_hooks is not None
+                and new_speculation is not None
+                and current_speculation is not None
+            )
+            setattr(agent, _HOOKS_ATTR, new_hooks)
+            setattr(agent, _SPECULATION_ATTR, new_speculation)
+            _update_rlm_extensions(
+                agent,
+                new_hooks,
+                current_hooks,
+                was_hooks_applied=was_applied,
+                speculation=new_speculation,
+                current_speculation=current_speculation,
+                was_spec_applied=was_spec_applied,
+            )
         return wrapper or agent
 
     demos = _demos(agent)
@@ -364,7 +692,18 @@ def Patch(
         agent.signature.with_instructions(instructions),
         kept,
     )
+    if kind == "RLM":
+        _disable_speculation(agent)
+        _disable_hooks(agent)
     _copy_module_state(agent, rebuilt)
+    if kind == "RLM":
+        assert new_hooks is not None and new_speculation is not None
+        setattr(agent, _HOOKS_ATTR, new_hooks)
+        setattr(agent, _SPECULATION_ATTR, new_speculation)
+        if new_hooks.enabled:
+            _enable_hooks(agent, new_hooks)
+        if new_speculation.enabled:
+            _enable_speculation(agent, new_speculation)
     if wrapper is not None:
         wrapper._instrument()
         return wrapper

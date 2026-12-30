@@ -19,6 +19,12 @@ system message — never into new input fields, which would change what every
 caller has to pass (``dspy.RLM`` refuses a call whose inputs were not
 supplied, and ``dspy.ReAct`` copies them into the predictor it builds).
 
+For ``dspy.RLM`` agents, :class:`Patch` also enables native
+``dspy-rlm-hooks`` instrumentation by default and forwards the four lifecycle
+hook callbacks plus ``otel=OtelConfig(...)``. Hook configuration survives
+later ``Patch`` rebuilds, including customization applied directly with
+``enable_rlm_hooks``.
+
 Sections come from the tool families present on the agent, so the block names
 what the agent can actually do. A source that knows more than its family
 template — ``Skills``, which carries the ``<available_skills>`` catalog — can
