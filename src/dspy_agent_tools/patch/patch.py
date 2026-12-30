@@ -564,8 +564,12 @@ def Patch(
             Tools explicitly marked ``@tool(speculative=True)`` are classified
             automatically; marking one implies ``read_only=True`` because
             speculative calls may run early or more than once. Read-only alone
-            is not enough because results may be mutable or external. Passing
-            speculation to ReAct raises ``TypeError``.
+            is not enough because results may be mutable or external. On a
+            Durable-wrapped RLM agent, marked tools are prefetched outside
+            DBOS and checkpointed as durable steps at the real call point; LLM
+            helpers, approvals, workflow tools, toolbox dispatch, and durable
+            objects remain on their durable-only paths. Passing speculation to
+            ReAct raises ``TypeError``.
 
     Returns:
         The same ``agent``, for chaining: ``agent = Patch(agent, tools=...)``.
@@ -656,17 +660,6 @@ def Patch(
         was_spec_applied = _speculation_applied(agent)
         current_speculation = _speculation_settings(agent)
         new_speculation = _resolve_speculation(current_speculation, speculation)
-        if wrapper is not None:
-            if speculation is not _UNSET and new_speculation.enabled:
-                logger.warning(
-                    "Patch() cannot enable speculation for a Durable-wrapped "
-                    "RLM agent; leaving speculation disabled."
-                )
-            if new_speculation.enabled:
-                new_speculation = _SpeculationSettings(
-                    config=new_speculation.config,
-                    enabled=False,
-                )
 
     existing = _agent_tools(agent, kind)
     sources = _sources(tools)
@@ -737,7 +730,10 @@ def Patch(
                 current_speculation=current_speculation,
                 was_spec_applied=was_spec_applied,
             )
-        return wrapper or agent
+        if wrapper is not None:
+            wrapper._instrument()
+            return wrapper
+        return agent
 
     demos = _demos(agent)
     if demos:
