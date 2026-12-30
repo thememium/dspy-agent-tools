@@ -41,6 +41,11 @@
   speculative=True` so RLM and durable RLM speculation pick them up
   automatically. Network tools (`web_search`, `web_news`, network shell
   fetches), MCP read-only primitives, and browser tools remain non-speculative.
+- **OpenTelemetry auto-context**: hook iteration, hook, interpreter, and
+  speculation spans parent to the active OpenTelemetry context. Speculation
+  shadow dispatches now inherit the turn's captured context, so
+  `rlm.speculation.execute` lands under the active iteration/ambient span
+  instead of a detached trace root; claim spans continue to link execution.
 - **Hook and speculation options on Patch**: `hooks=`, `pre_iteration_hook=`,
   `pre_execution_hook=`, `post_execution_hook=`, `post_iteration_hook=`,
   `otel=OtelConfig(...)`, and `speculation=` are accepted directly by `Patch`

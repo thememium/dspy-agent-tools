@@ -128,7 +128,12 @@ uv add "dspy-agent-tools[memory]"
 ```
 
 OpenTelemetry tracing adds `dspy-rlm-hooks[otel]` so RLM hooks emit native
-spans to any OTLP/HTTP backend, and exposes `otel()` to configure the provider:
+spans to any OTLP/HTTP backend, and exposes `otel()` to configure the provider.
+Iteration, hook, interpreter, and speculation spans parent to the active
+OpenTelemetry context automatically; speculation workers inherit the active
+turn context and claim spans link to the execution span. Durable workflows need
+DBOS OTel tracing and `PropagateOtelContext()` to keep one trace across workflow
+and step boundaries:
 
 ```bash
 uv add "dspy-agent-tools[otel]"
