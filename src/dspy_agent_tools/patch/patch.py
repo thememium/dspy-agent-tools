@@ -163,18 +163,22 @@ def _resolve_speculation(
     )
 
 
-def _speculation_tools(agent: Any) -> dict[str, Any]:
-    """Tool classifications to hand to ``enable_rlm_speculation``.
+def _speculation_tools(agent: Any, kind: str = "RLM") -> dict[str, Any]:
+    """Tool classifications to hand to the speculation engine.
 
     Only tools explicitly marked ``@tool(speculative=True)`` become
     ``SpecTool`` requests; other tools are passed unwrapped so
     ``speculate_user_tools=True`` can opt them in by name. Read-only alone is
-    not enough to make a tool speculative.
+    not enough to make a tool speculative. ReAct's internal ``finish``/``submit``
+    tool is never speculative.
     """
     from dspy_rlm_hooks import SpecTool
 
+    internal = _internal_tools(kind)
     tools: dict[str, Any] = {}
-    for name, tool in _agent_tools(agent, "RLM").items():
+    for name, tool in _agent_tools(agent, kind).items():
+        if name in internal:
+            continue
         spec = spec_of(tool)
         fn = getattr(tool, "func", tool)
         if spec.speculative:
@@ -190,26 +194,42 @@ def _speculation_tools(agent: Any) -> dict[str, Any]:
     return tools
 
 
-def _enable_speculation(agent: Any, settings: _SpeculationSettings) -> None:
-    from dspy_rlm_hooks import enable_rlm_speculation
-
+def _enable_speculation(
+    agent: Any, settings: _SpeculationSettings, kind: str = "RLM"
+) -> None:
     config = settings.config
-    enable_rlm_speculation(
+    if kind == "RLM":
+        from dspy_rlm_hooks import enable_rlm_speculation
+
+        enable_rlm_speculation(
+            agent,
+            tools=_speculation_tools(agent, kind),
+            max_inflight=config.max_inflight,
+            max_dispatches_per_turn=config.max_dispatches_per_turn,
+            speculate_llm_query=config.speculate_llm_query,
+            speculate_llm_query_batched=config.speculate_llm_query_batched,
+            speculate_user_tools=config.speculate_user_tools,
+            timeout_s=config.timeout_s,
+            streaming=config.streaming,
+            persistent_shadow=config.persistent_shadow,
+            latency_aware=config.latency_aware,
+        )
+        return
+    from .react_speculation import enable_react_speculation
+
+    enable_react_speculation(
         agent,
-        tools=_speculation_tools(agent),
-        max_inflight=config.max_inflight,
-        max_dispatches_per_turn=config.max_dispatches_per_turn,
-        speculate_llm_query=config.speculate_llm_query,
-        speculate_llm_query_batched=config.speculate_llm_query_batched,
-        speculate_user_tools=config.speculate_user_tools,
-        timeout_s=config.timeout_s,
-        streaming=config.streaming,
-        persistent_shadow=config.persistent_shadow,
-        latency_aware=config.latency_aware,
+        tools=_speculation_tools(agent, kind),
+        config=config,
     )
 
 
 def _disable_speculation(agent: Any) -> None:
+    if "_react_speculation" in vars(agent):
+        from .react_speculation import disable_react_speculation
+
+        disable_react_speculation(agent)
+        return
     if _speculation_applied(agent):
         from dspy_rlm_hooks import disable_rlm_speculation
 
@@ -245,7 +265,7 @@ def _update_rlm_extensions(
         else:
             _disable_hooks(agent)
     if speculation.enabled and (speculation_needs_reapply or not was_spec_applied):
-        _enable_speculation(agent, speculation)
+        _enable_speculation(agent, speculation, "RLM")
 
 
 def _ensure_rlm_defaults(agent: Any) -> None:
@@ -267,7 +287,7 @@ def _ensure_rlm_defaults(agent: Any) -> None:
     setattr(agent, _HOOKS_ATTR, hooks)
     setattr(agent, _SPECULATION_ATTR, speculation)
     _enable_hooks(agent, hooks)
-    _enable_speculation(agent, speculation)
+    _enable_speculation(agent, speculation, "RLM")
 
 
 def _install_rlm_defaults() -> None:
@@ -382,11 +402,18 @@ def _same(a: Any, b: Any) -> bool:
 
     A bare function is wrapped in a fresh ``dspy.Tool`` on every call, so
     patching ``read_file`` twice must compare the functions, not the wrappers.
+    A live ReAct speculation installs claim-hook wrappers around tool funcs;
+    compare through those wrappers too.
     """
     if a is b:
         return True
-    func = getattr(a, "func", None)
-    return func is not None and func is getattr(b, "func", None)
+    func = getattr(a, "func", a)
+    other = getattr(b, "func", b)
+    if func is other:
+        return True
+    from dspy_rlm_hooks.speculation.guards import fully_raw
+
+    return fully_raw(func, fallback=func) is fully_raw(other, fallback=other)
 
 
 def _blocks(
@@ -514,10 +541,13 @@ def Patch(
     hooks make iterations, hook calls, and REPL execution observable, and
     speculation uses the hooks package's ``SpeculationConfig`` defaults
     (streaming, warm persistent shadow, latency-aware claims, and speculative
-    ``llm_query``/``llm_query_batched``). Pass hook callbacks, ``otel=``, or
-    ``speculation=`` to customize. Hook configuration, including direct
-    ``enable_rlm_hooks`` calls made after a previous ``Patch``, and
-    speculation configuration survive later rebuilds.
+    ``llm_query``/``llm_query_batched``). For ``dspy.ReAct`` and
+    ``dspy.ReActV2``, ``Patch`` enables speculative tool calling by default
+    (hooks remain RLM-only): completed native or text tool calls stream into
+    the shared speculation store and real execution claims their results.
+    Pass hook callbacks, ``otel=``, or ``speculation=`` to customize. Hook
+    configuration, including direct ``enable_rlm_hooks`` calls made after a
+    previous ``Patch``, and speculation configuration survive later rebuilds.
 
     Adding accumulates and dropping is explicit: two call sites that patch the
     same agent both keep their tools, and ``drop`` revokes a capability without
@@ -577,7 +607,7 @@ def Patch(
     Raises:
         TypeError: ``agent`` is not one of the supported modules, ``tools``
             holds something that is neither a tool nor a list of tools, or hook
-            or speculation arguments are passed for a non-``dspy.RLM`` agent.
+            arguments are passed for a non-``dspy.RLM`` agent.
         ValueError: The agent already has a *different* tool with one of the
             incoming names (pass ``name_prefix=...`` to the factory that built
             it), a name is in both ``tools`` and ``drop``, or ``drop`` names
@@ -635,17 +665,11 @@ def Patch(
     hooks_requested = hooks is not None or any(
         value is not _UNSET for value in hook_overrides.values()
     )
-    speculation_requested = speculation is not _UNSET
+    if kind != "RLM" and hooks_requested:
+        raise TypeError(f"Patch() hooks are only supported on dspy.RLM, not {kind}")
     if kind != "RLM":
-        if hooks_requested or speculation_requested:
-            raise TypeError(
-                "Patch() hooks and speculation are only supported on "
-                f"dspy.RLM, not {kind}"
-            )
         was_applied = False
         current_hooks = new_hooks = None
-        was_spec_applied = False
-        current_speculation = new_speculation = None
     else:
         was_applied = _hooks_applied(agent)
         current_hooks = _hook_settings(agent)
@@ -657,10 +681,9 @@ def Patch(
             **updates,
             enabled=current_hooks.enabled if hooks is None else hooks,
         )
-        was_spec_applied = _speculation_applied(agent)
-        current_speculation = _speculation_settings(agent)
-        new_speculation = _resolve_speculation(current_speculation, speculation)
-
+    was_spec_applied = _speculation_applied(agent)
+    current_speculation = _speculation_settings(agent)
+    new_speculation = _resolve_speculation(current_speculation, speculation)
     existing = _agent_tools(agent, kind)
     sources = _sources(tools)
     incoming = [tool for source in sources for tool in _flatten(source)]
@@ -711,6 +734,16 @@ def Patch(
         [tool.name for tool in kept] == list(existing)
         and instructions == agent.signature.instructions
     )
+    if (
+        needs_rebuild
+        and kind in ("ReAct", "ReActV2")
+        and "_react_speculation" in vars(agent)
+    ):
+        # Restore raw tools before rebuilding so claim hooks are not copied
+        # into the fresh ReAct tool mapping.
+        _disable_speculation(agent)
+        raw_tools = _agent_tools(agent, kind)
+        kept = [raw_tools.get(tool.name, tool) for tool in kept]
     if not needs_rebuild:
         if kind == "RLM":
             assert (
@@ -730,6 +763,18 @@ def Patch(
                 current_speculation=current_speculation,
                 was_spec_applied=was_spec_applied,
             )
+        elif kind in ("ReAct", "ReActV2"):
+            assert new_speculation is not None and current_speculation is not None
+            setattr(agent, _SPECULATION_ATTR, new_speculation)
+            speculation_changed = new_speculation != current_speculation
+            if was_spec_applied and (
+                speculation_changed or not new_speculation.enabled
+            ):
+                _disable_speculation(agent)
+            if new_speculation.enabled and (
+                speculation_changed or not was_spec_applied
+            ):
+                _enable_speculation(agent, new_speculation, kind)
         if wrapper is not None:
             wrapper._instrument()
             return wrapper
@@ -753,6 +798,8 @@ def Patch(
     if kind == "RLM":
         _disable_speculation(agent)
         _disable_hooks(agent)
+    else:
+        _disable_speculation(agent)
     _copy_module_state(agent, rebuilt)
     if kind == "RLM":
         assert new_hooks is not None and new_speculation is not None
@@ -761,7 +808,12 @@ def Patch(
         if new_hooks.enabled:
             _enable_hooks(agent, new_hooks)
         if new_speculation.enabled:
-            _enable_speculation(agent, new_speculation)
+            _enable_speculation(agent, new_speculation, kind)
+    else:
+        assert new_speculation is not None
+        setattr(agent, _SPECULATION_ATTR, new_speculation)
+        if new_speculation.enabled:
+            _enable_speculation(agent, new_speculation, kind)
     if wrapper is not None:
         wrapper._instrument()
         return wrapper
