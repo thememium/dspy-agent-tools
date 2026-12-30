@@ -4,6 +4,11 @@
 
 ### 🚀 Enhancements
 
+- **Durable OpenTelemetry payload capture**: DBOS workflow and step spans now
+  include `input` and `output` attributes by default. Predictor steps also
+  record their raw `llm` responses, and tool steps record their arguments and
+  result. Structured values are JSON-encoded strings; no OpenTelemetry provider
+  means no extra work.
 - **Durable OpenTelemetry configuration**: DBOS workflow and step spans turn
   on automatically when `Durable` constructs its runtime and a
   `TracerProvider` is already configured (for example by `otel()`).

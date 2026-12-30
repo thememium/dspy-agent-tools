@@ -816,6 +816,11 @@ to keep DBOS spans off even when a provider is configured, or
 `Durable.PropagateOtelContext()` to keep one trace across workflow and step
 boundaries.
 
+When tracing is active, durable workflow spans carry `input` and `output`
+attributes, predictor steps add their parsed output and raw `llm` responses, and
+tool steps include their arguments and result. Structured payloads are
+JSON-encoded; strings and scalars are stored verbatim.
+
 ## Exposing workers to an LLM
 
 `Durable.worker_tools([...])` returns an allowlisted tool set:
