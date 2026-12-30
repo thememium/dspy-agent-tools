@@ -61,7 +61,6 @@ def test_metadata_and_discovery():
         {"timeout": 0},
         {"cache_ttl": 1},
         {"timeout": float("nan")},
-        {"speculative": True},
         {"read_only": True, "latency_hint_ms": 0},
         {"read_only": True, "latency_hint_ms": float("inf")},
     ],
@@ -73,7 +72,6 @@ def test_invalid_spec(kwargs):
 
 def test_tool_annotation_records_speculation_metadata():
     @tool(
-        read_only=True,
         speculative=True,
         deterministic=True,
         latency_hint_ms=200,
@@ -85,8 +83,17 @@ def test_tool_annotation_records_speculation_metadata():
 
     spec = spec_of(lookup)
     assert spec.speculative is True
+    assert spec.read_only is True
     assert spec.deterministic is True
     assert spec.latency_hint_ms == 200
+
+
+def test_tools_need_explicit_speculative_opt_in():
+    assert ToolSpec().speculative is False
+    assert ToolSpec(read_only=True).speculative is False
+    opted_in = ToolSpec(speculative=True)
+    assert opted_in.speculative is True
+    assert opted_in.read_only is True
 
 
 @pytest.mark.parametrize("mode", [None, "code", "search"])

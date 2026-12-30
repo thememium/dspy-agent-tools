@@ -425,6 +425,19 @@ class TestHooks:
 
 
 class TestSpeculation:
+    def test_rlm_construction_applies_hooks_and_speculation_automatically(self):
+        @tool(speculative=True)
+        def lookup(query: str) -> str:
+            return query
+
+        agent = dspy.RLM(QA, tools=[lookup, read_file])
+
+        assert "_hook_tracing_config" in vars(agent)
+        assert vars(agent)["_speculation_config"] == SpeculationConfig()
+        registry = cast(Any, agent._speculator).registry
+        assert registry.get("lookup").speculatable is True
+        assert registry.get("read_file").speculatable is False
+
     def test_rlm_speculation_is_enabled_by_default_with_hook_defaults(self):
         agent = dspy.RLM(QA, tools=[])
 
@@ -460,18 +473,17 @@ class TestSpeculation:
         Patch(agent, speculation=SpeculationConfig(enabled=False))
         assert "_speculation_config" not in vars(agent)
 
-    def test_speculative_tool_metadata_is_classified_for_rlm(self):
-        @tool(
-            read_only=True,
-            speculative=True,
-            deterministic=True,
-            latency_hint_ms=25,
-        )
+    def test_explicit_speculative_tools_are_classified_for_rlm(self):
+        @tool(speculative=True, deterministic=True, latency_hint_ms=25)
         def lookup(query: str) -> str:
             return query
 
+        @tool(read_only=True)
+        def read_only_but_unmarked(query: str) -> str:
+            return query
+
         agent = dspy.RLM(QA, tools=[])
-        Patch(agent, tools=[lookup, read_file])
+        Patch(agent, tools=[lookup, read_only_but_unmarked, read_file, write_file])
 
         registry = cast(Any, agent._speculator).registry
         spec = registry.get("lookup")
@@ -479,19 +491,23 @@ class TestSpeculation:
         assert spec.pure is True
         assert spec.deterministic is True
         assert spec.latency_hint_ms == 25
+        assert registry.get("read_only_but_unmarked").speculatable is False
         assert registry.get("read_file").speculatable is False
+        assert registry.get("write_file").speculatable is False
 
-    def test_speculate_user_tools_override_enables_agent_tools(self):
+    def test_speculate_user_tools_override_enables_write_tools(self):
         agent = dspy.RLM(QA, tools=[])
+
+        Patch(agent, tools=write_file)
+        registry = cast(Any, agent._speculator).registry
+        assert registry.get("write_file").speculatable is False
 
         Patch(
             agent,
-            tools=read_file,
             speculation=SpeculationConfig(speculate_user_tools=True),
         )
-
         registry = cast(Any, agent._speculator).registry
-        assert registry.get("read_file").speculatable is True
+        assert registry.get("write_file").speculatable is True
 
     def test_react_rejects_speculation_arguments(self):
         agent = dspy.ReAct(QA, tools=[])
