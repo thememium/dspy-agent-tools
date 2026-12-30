@@ -54,7 +54,7 @@ from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPOAuth, MCPTools
 from .memory import MemoryStore
 from .patch import Patch
-from .patch.patch import _install_rlm_defaults
+from .patch.patch import _install_react_defaults, _install_rlm_defaults
 from .sandbox import (
     DEFAULT_DOCKERFILE,
     Build,
@@ -209,5 +209,7 @@ def __getattr__(name: str) -> Any:
 
 
 # Importing dspy-agent-tools makes newly constructed dspy.RLM agents inherit
-# RLM hooks and speculative tool calling automatically.
+# RLM hooks and speculative tool calling automatically, and newly constructed
+# dspy.ReAct / dspy.ReActV2 agents inherit speculative tool calling.
 _install_rlm_defaults()
+_install_react_defaults()

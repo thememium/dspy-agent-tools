@@ -42,6 +42,7 @@ _SUPPRESS_AUTO_DEFAULTS: ContextVar[bool] = ContextVar(
 )
 
 _RLM_DEFAULTS_INSTALLED = False
+_REACT_DEFAULTS_INSTALLED = False
 
 
 @dataclass(frozen=True)
@@ -290,6 +291,20 @@ def _ensure_rlm_defaults(agent: Any) -> None:
     _enable_speculation(agent, speculation, "RLM")
 
 
+def _ensure_react_defaults(agent: Any) -> None:
+    """Apply default speculative tool calling to a fresh ReAct agent."""
+    if _SUPPRESS_AUTO_DEFAULTS.get():
+        return
+    if _speculation_applied(agent) or _SPECULATION_ATTR in vars(agent):
+        return
+    speculation = _SpeculationSettings(
+        config=_default_speculation_config(),
+        enabled=True,
+    )
+    setattr(agent, _SPECULATION_ATTR, speculation)
+    _enable_speculation(agent, speculation, _kind(agent))
+
+
 def _install_rlm_defaults() -> None:
     """Make constructed ``dspy.RLM`` agents instrumented by default."""
     global _RLM_DEFAULTS_INSTALLED
@@ -312,6 +327,36 @@ def _install_rlm_defaults() -> None:
     wrapper.__dspy_agent_tools_defaults__ = True
     rlm_cls.__init__ = wrapper
     _RLM_DEFAULTS_INSTALLED = True
+
+
+def _wrap_react_constructor(original: Any) -> Any:
+    @functools.wraps(original)
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        _ensure_react_defaults(self)
+
+    wrapper: Any = __init__
+    wrapper.__dspy_agent_tools_defaults__ = True
+    return wrapper
+
+
+def _install_react_defaults() -> None:
+    """Make constructed ``dspy.ReAct`` / ``ReActV2`` agents speculative."""
+    global _REACT_DEFAULTS_INSTALLED
+    if _REACT_DEFAULTS_INSTALLED:
+        return
+    import dspy
+
+    for cls in (
+        cls
+        for cls in (getattr(dspy, "ReAct", None), getattr(dspy, "ReActV2", None))
+        if cls is not None
+    ):
+        original: Any = cls.__init__
+        if getattr(original, "__dspy_agent_tools_defaults__", False):
+            continue
+        cls.__init__ = _wrap_react_constructor(original)
+    _REACT_DEFAULTS_INSTALLED = True
 
 
 _REPL_NOTE = (
@@ -383,7 +428,11 @@ def _injected_tools(cls: type) -> frozenset[str]:
     merged into ReAct). A bare instance reports whichever the installed DSPy
     injects, so neither the rebuild nor ``drop`` validation pins a version.
     """
-    probe = cls("probe -> result", tools=[])
+    token = _SUPPRESS_AUTO_DEFAULTS.set(True)
+    try:
+        probe = cls("probe -> result", tools=[])
+    finally:
+        _SUPPRESS_AUTO_DEFAULTS.reset(token)
     return frozenset(getattr(probe, "tools", {}))
 
 
@@ -481,7 +530,11 @@ def _rebuild(agent: Any, kind: str, signature: Any, tools: Sequence[Any]) -> Any
     internal = _internal_tools(kind)
     user_tools = [tool for tool in tools if tool.name not in internal]
     cls = dspy.ReAct if kind == "ReAct" else dspy.ReActV2
-    return cls(signature, tools=user_tools, max_iters=agent.max_iters)
+    token = _SUPPRESS_AUTO_DEFAULTS.set(True)
+    try:
+        return cls(signature, tools=user_tools, max_iters=agent.max_iters)
+    finally:
+        _SUPPRESS_AUTO_DEFAULTS.reset(token)
 
 
 def _sources(tools: Any) -> list[Any]:
