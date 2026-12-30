@@ -23,6 +23,9 @@ class ToolSpec:
     read_only: bool = False
     timeout: float | None = None
     cache_ttl: float | None = None
+    speculative: bool = False
+    deterministic: bool = False
+    latency_hint_ms: float | None = None
     when: str | None = None
     avoid: str | None = None
 
@@ -76,13 +79,22 @@ class ToolSpec:
             if any(not isinstance(v, str) or not v.strip() for v in items):
                 raise ValueError(f"{key} must contain nonempty strings")
             object.__setattr__(self, key, items)
-        if not isinstance(self.read_only, bool):
-            raise TypeError("read_only must be a boolean")
+        for key in ("read_only", "speculative", "deterministic"):
+            if not isinstance(getattr(self, key), bool):
+                raise TypeError(f"{key} must be a boolean")
         for value in (self.timeout, self.cache_ttl):
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("timeout and cache_ttl must be finite and positive")
         if self.cache_ttl and not self.read_only:
             raise ValueError("Caching requires read_only=True")
+        hint = self.latency_hint_ms
+        if hint is not None:
+            if isinstance(hint, bool) or not isinstance(hint, (int, float)):
+                raise TypeError("latency_hint_ms must be a number")
+            if not math.isfinite(hint) or hint <= 0:
+                raise ValueError("latency_hint_ms must be finite and positive")
+        if self.speculative and not self.read_only:
+            raise ValueError("speculative=True requires read_only=True")
 
 
 def tool[F: Callable[..., Any]](
@@ -98,6 +110,9 @@ def tool[F: Callable[..., Any]](
     read_only: bool = False,
     timeout: float | None = None,
     cache_ttl: float | None = None,
+    speculative: bool = False,
+    deterministic: bool = False,
+    latency_hint_ms: float | None = None,
 ) -> Callable[[F], F]:
     """Annotate a callable without wrapping it or changing direct calls."""
 
@@ -116,6 +131,9 @@ def tool[F: Callable[..., Any]](
         read_only=read_only,
         timeout=timeout,
         cache_ttl=cache_ttl,
+        speculative=speculative,
+        deterministic=deterministic,
+        latency_hint_ms=latency_hint_ms,
         when=when,
         avoid=avoid,
     )

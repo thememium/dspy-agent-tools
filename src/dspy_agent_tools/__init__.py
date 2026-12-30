@@ -146,6 +146,38 @@ __all__ = [
     "write_file",
 ]
 
+# RLM lifecycle hooks, tracing helpers, and speculation API from
+# dspy-rlm-hooks, re-exported lazily so importing the package stays cheap.
+_HOOK_EXPORTS = (
+    "OtelConfig",
+    "PostExecutionHook",
+    "PostExecutionOutput",
+    "PostIterationHook",
+    "PostIterationOutput",
+    "PreExecutionHook",
+    "PreExecutionOutput",
+    "PreIterationHook",
+    "PreIterationOutput",
+    "Spec",
+    "SpecSession",
+    "SpecTool",
+    "SpeculationConfig",
+    "SpeculationPolicy",
+    "Speculator",
+    "StreamTurn",
+    "TracingConfig",
+    "disable_rlm_hooks",
+    "disable_rlm_speculation",
+    "enable_rlm_hooks",
+    "enable_rlm_hooks_with_tracing",
+    "enable_rlm_speculation",
+    "mlflow",
+    "otel",
+    "speculate",
+    "speculative",
+)
+__all__.extend(_HOOK_EXPORTS)
+
 if has_dbos_extra():
     __all__.append("DurableObjectModule")
 if has_dbos_with_dspy():
@@ -161,4 +193,15 @@ def __getattr__(name: str) -> Any:
         from .durable import DurableClassModule
 
         return DurableClassModule
+    if name in _HOOK_EXPORTS:
+        import dspy_rlm_hooks
+
+        try:
+            value = getattr(dspy_rlm_hooks, name)
+        except AttributeError as exc:
+            raise AttributeError(
+                f"dspy_rlm_hooks has no attribute {name!r}; upgrade dspy-rlm-hooks"
+            ) from exc
+        globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
