@@ -27,10 +27,12 @@ from dspy_agent_tools import (
     EventType,
     Human,
     MCPTools,
+    Patch,
     QuestionRequest,
     Run,
     Schedule,
     Worker,
+    tool,
 )
 from dspy_agent_tools.durable import context
 from dspy_agent_tools.durable import tool as tool_module
@@ -1589,6 +1591,71 @@ def test_speculation_is_disabled_for_durable_rlm(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "dspy_rlm_hooks", Raising)
     Durable(FakeRLM(), name=unique_name("spec-raise"))
+
+
+def test_durable_rlm_keeps_only_explicit_speculative_read_only_tools(monkeypatch):
+    calls: list[Any] = []
+
+    def fake_call_tool(fn, args, kwargs, *, name=None, retries=0, retry_on=None):
+        calls.append(name)
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(agent_module, "call_tool", fake_call_tool)
+
+    @tool(speculative=True, deterministic=True)
+    def lookup(query: str) -> str:
+        calls.append(("tool", query))
+        return f"value:{query}"
+
+    @tool(read_only=True)
+    def read_only_but_unmarked(query: str) -> str:
+        return query
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup, read_only_but_unmarked])
+    Durable(rlm, name=unique_name("durable-spec"))
+
+    spec = cast(Any, rlm._speculator)
+    assert spec.registry.get("lookup").speculatable is True
+    assert spec.registry.get("lookup").deterministic is True
+    assert spec.registry.get("read_only_but_unmarked").speculatable is False
+    assert spec.registry.get("llm_query").speculatable is False
+    assert spec.registry.get("llm_query_batched").speculatable is False
+    assert vars(rlm)["_speculation_config"].streaming is False
+    assert spec._durable_claim_hooks_installed is True
+
+    hook = spec.hooks()["lookup"]
+    assert hook("x") == "value:x"
+    assert calls == ["lookup", ("tool", "x")]
+
+
+def test_durable_rlm_excludes_approved_speculative_tools():
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    Durable(rlm, name=unique_name("durable-spec-approval"), approvals=[lookup])
+
+    spec = cast(Any, rlm._speculator)
+    assert spec.registry.get("lookup").speculatable is False
+
+
+def test_patch_keeps_durable_speculation_durable_safe():
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[]),
+        name=unique_name("durable-patch-spec"),
+    )
+    Patch(agent, tools=lookup)
+
+    spec = cast(Any, agent.module._speculator)
+    assert spec.registry.get("lookup").speculatable is True
+    assert spec.registry.get("llm_query").speculatable is False
+    assert vars(agent.module)["_speculation_config"].streaming is False
+    assert getattr(agent.module.generate_action, "__durable_predictor__", False)
 
 
 def test_tenant_scoped_pending_and_authorizer(monkeypatch):

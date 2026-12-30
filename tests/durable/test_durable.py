@@ -25,6 +25,7 @@ from dspy_agent_tools import (
     Run,
     Toolbox,
     Worker,
+    tool,
 )
 from dspy_agent_tools.durable import human as human_module
 from dspy_agent_tools.durable.exceptions import (
@@ -227,6 +228,30 @@ def test_rlm_batched_queries_checkpoint_each_prompt():
     names = [step["function_name"] for step in run.steps()]
     assert any(name.endswith("llm_query_batched:0") for name in names)
     assert any(name.endswith("llm_query_batched:1") for name in names)
+
+
+def test_durable_rlm_speculative_read_only_hook_checkpoints_as_step():
+    calls: list[str] = []
+
+    @tool(speculative=True, deterministic=True)
+    def lookup(query: str) -> str:
+        calls.append(query)
+        return f"value:{query}"
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    Durable(rlm, name=unique_name("durable-spec-hook"))
+    hook = rlm._speculator.hooks()["lookup"]
+
+    class Caller(dspy.Module):
+        def forward(self, question: str) -> Any:
+            return dspy.Prediction(answer=hook(question))
+
+    agent = Durable(Caller(), name=unique_name("durable-spec-caller"))
+    run = agent.start(question="x")
+    assert run.result().answer == "value:x"
+    names = [step["function_name"] for step in run.steps()]
+    assert "lookup" in names
+    assert calls == ["x"]
 
 
 def test_patch_accepts_durable_rlm_and_reinstruments():
