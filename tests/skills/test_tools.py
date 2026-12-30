@@ -103,7 +103,8 @@ class TestPatch:
         Patch(agent, tools=tools)
 
         assert "activate_skill" in cast(Any, agent._user_tools)
-        instructions = cast(Any, agent.generate_action.signature).instructions
+        action = getattr(agent.generate_action, "_orig", agent.generate_action)
+        instructions = cast(Any, action.signature).instructions
         assert "<available_skills>" in instructions
 
     def test_patch_is_idempotent(self):
@@ -184,7 +185,8 @@ class TestPatch:
 
         Patch(agent, tools=Skills(SKILLS, mode="code"))
 
-        instructions = cast(Any, agent.generate_action.signature).instructions
+        action = getattr(agent.generate_action, "_orig", agent.generate_action)
+        instructions = cast(Any, action.signature).instructions
         assert "cannot spawn processes" in instructions
         assert "`run_skill_script`" in instructions
 

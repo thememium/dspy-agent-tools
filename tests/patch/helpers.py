@@ -22,4 +22,5 @@ def react_instructions(agent: Any) -> str:
 
 
 def rlm_instructions(agent: Any) -> str:
-    return agent.generate_action.signature.instructions
+    action = getattr(agent.generate_action, "_orig", agent.generate_action)
+    return action.signature.instructions

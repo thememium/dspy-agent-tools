@@ -8,7 +8,18 @@ import dspy
 import pytest
 from dspy.utils.dummies import DummyLM
 
-from dspy_agent_tools import Patch, Skills, bash_exec, read_file, write_file
+from dspy_agent_tools import (
+    OtelConfig,
+    Patch,
+    PreIterationOutput,
+    Skills,
+    SpeculationConfig,
+    bash_exec,
+    enable_rlm_hooks,
+    read_file,
+    tool,
+    write_file,
+)
 
 from .helpers import QA, REACT_INTERNAL, SKILLS, react_instructions, rlm_instructions
 
@@ -329,3 +340,161 @@ class TestManagedRegion:
 
         assert "drops 1 few-shot demo" in caplog.text
         assert agent.react.demos == []
+
+
+def _pre_iteration(*args: Any, **kwargs: Any) -> PreIterationOutput:
+    return PreIterationOutput()
+
+
+class TestHooks:
+    def test_rlm_hooks_are_enabled_by_default(self):
+        agent = dspy.RLM(QA, tools=[])
+
+        Patch(agent)
+
+        attrs = vars(agent)
+        assert "_hook_tracing_config" in attrs
+        assert attrs["_hook_pre_iteration"] is None
+
+    def test_hook_callbacks_are_applied_updated_and_cleared(self):
+        agent = dspy.RLM(QA, tools=[])
+
+        Patch(agent, pre_iteration_hook=_pre_iteration)
+        assert vars(agent)["_hook_pre_iteration"] is _pre_iteration
+
+        Patch(agent, pre_iteration_hook=None)
+        assert vars(agent)["_hook_pre_iteration"] is None
+
+    def test_hooks_survive_rebuilds_and_drops(self):
+        agent = dspy.RLM(QA, tools=[])
+        Patch(agent, pre_iteration_hook=_pre_iteration)
+
+        Patch(agent, tools=read_file)
+        assert vars(agent)["_hook_pre_iteration"] is _pre_iteration
+        assert "read_file" in cast(Any, agent._user_tools)
+        assert "_hook_tracing_config" in vars(agent)
+
+        Patch(agent, drop="read_file")
+        assert vars(agent)["_hook_pre_iteration"] is _pre_iteration
+        assert "_hook_tracing_config" in vars(agent)
+
+    def test_hooks_can_be_disabled_and_reenabled(self):
+        agent = dspy.RLM(QA, tools=[])
+        Patch(agent)
+
+        Patch(agent, hooks=False)
+        assert "_hook_tracing_config" not in vars(agent)
+        assert "_hook_pre_iteration" not in vars(agent)
+
+        Patch(agent, tools=read_file)
+        assert "_hook_tracing_config" not in vars(agent)
+
+        Patch(agent, hooks=True)
+        assert "_hook_tracing_config" in vars(agent)
+
+    def test_direct_enable_rlm_hooks_customization_survives_patch_rebuild(self):
+        agent = dspy.RLM(QA, tools=[])
+        Patch(agent)
+
+        enable_rlm_hooks(agent, pre_iteration_hook=_pre_iteration)
+        Patch(agent, tools=read_file)
+
+        assert vars(agent)["_hook_pre_iteration"] is _pre_iteration
+        assert "_hook_tracing_config" in vars(agent)
+
+    def test_otel_config_is_applied_and_preserved(self):
+        agent = dspy.RLM(QA, tools=[])
+        config = OtelConfig(capture_code=False, interpreter_spans="external")
+
+        Patch(agent, otel=config)
+        assert vars(agent)["_hook_tracing_config"] is config
+
+        Patch(agent, tools=read_file)
+        assert vars(agent)["_hook_tracing_config"] is config
+
+        Patch(agent, otel=None)
+        assert vars(agent)["_hook_tracing_config"] == OtelConfig()
+
+    def test_react_rejects_hook_arguments(self):
+        agent = dspy.ReAct(QA, tools=[])
+
+        with pytest.raises(TypeError, match="only supported on dspy.RLM"):
+            Patch(agent, pre_iteration_hook=_pre_iteration)
+        with pytest.raises(TypeError, match="only supported on dspy.RLM"):
+            Patch(agent, hooks=True)
+
+
+class TestSpeculation:
+    def test_rlm_speculation_is_enabled_by_default_with_hook_defaults(self):
+        agent = dspy.RLM(QA, tools=[])
+
+        Patch(agent)
+
+        assert vars(agent)["_speculation_config"] == SpeculationConfig()
+
+    def test_speculation_config_is_applied_preserved_and_disabled(self):
+        config = SpeculationConfig(
+            max_inflight=2,
+            max_dispatches_per_turn=30,
+            streaming=False,
+            speculate_user_tools=True,
+        )
+        agent = dspy.RLM(QA, tools=[])
+
+        Patch(agent, speculation=config)
+        assert vars(agent)["_speculation_config"] == config
+
+        Patch(agent, tools=read_file)
+        assert vars(agent)["_speculation_config"] == config
+
+        Patch(agent, speculation=False)
+        assert "_speculation_config" not in vars(agent)
+        assert "_speculator" not in vars(agent)
+
+        Patch(agent, tools=bash_exec)
+        assert "_speculation_config" not in vars(agent)
+
+        Patch(agent, speculation=True)
+        assert vars(agent)["_speculation_config"] == config
+
+        Patch(agent, speculation=SpeculationConfig(enabled=False))
+        assert "_speculation_config" not in vars(agent)
+
+    def test_speculative_tool_metadata_is_classified_for_rlm(self):
+        @tool(
+            read_only=True,
+            speculative=True,
+            deterministic=True,
+            latency_hint_ms=25,
+        )
+        def lookup(query: str) -> str:
+            return query
+
+        agent = dspy.RLM(QA, tools=[])
+        Patch(agent, tools=[lookup, read_file])
+
+        registry = cast(Any, agent._speculator).registry
+        spec = registry.get("lookup")
+        assert spec.speculatable is True
+        assert spec.pure is True
+        assert spec.deterministic is True
+        assert spec.latency_hint_ms == 25
+        assert registry.get("read_file").speculatable is False
+
+    def test_speculate_user_tools_override_enables_agent_tools(self):
+        agent = dspy.RLM(QA, tools=[])
+
+        Patch(
+            agent,
+            tools=read_file,
+            speculation=SpeculationConfig(speculate_user_tools=True),
+        )
+
+        registry = cast(Any, agent._speculator).registry
+        assert registry.get("read_file").speculatable is True
+
+    def test_react_rejects_speculation_arguments(self):
+        agent = dspy.ReAct(QA, tools=[])
+
+        with pytest.raises(TypeError, match="only supported on dspy.RLM"):
+            Patch(agent, speculation=True)

@@ -61,11 +61,32 @@ def test_metadata_and_discovery():
         {"timeout": 0},
         {"cache_ttl": 1},
         {"timeout": float("nan")},
+        {"speculative": True},
+        {"read_only": True, "latency_hint_ms": 0},
+        {"read_only": True, "latency_hint_ms": float("inf")},
     ],
 )
 def test_invalid_spec(kwargs):
     with pytest.raises(ValueError):
         ToolSpec(**kwargs)
+
+
+def test_tool_annotation_records_speculation_metadata():
+    @tool(
+        read_only=True,
+        speculative=True,
+        deterministic=True,
+        latency_hint_ms=200,
+    )
+    def lookup(query: str) -> str:
+        return query
+
+    from dspy_agent_tools.spec import spec_of
+
+    spec = spec_of(lookup)
+    assert spec.speculative is True
+    assert spec.deterministic is True
+    assert spec.latency_hint_ms == 200
 
 
 @pytest.mark.parametrize("mode", [None, "code", "search"])
