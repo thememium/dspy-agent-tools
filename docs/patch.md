@@ -89,10 +89,14 @@ def lookup_ticket(ticket_id: str) -> dict:
 agent = dspy.RLM("question -> answer", tools=[read_file, lookup_ticket])
 ```
 
-Built-in `llm_query`/`llm_query_batched` are speculative by default;
-`deterministic=True` and `latency_hint_ms` are optional scheduler hints. Keep
-writes, shell commands, browser actions, and mutating MCP or memory tools out
-of speculation; unmarked tools stay out unless
+Built-in `llm_query`/`llm_query_batched` and the local read-only built-ins
+(`read_file`, `bash_ls`, `bash_ripgrep`/`bash_find`/`bash_glob` including
+batch variants, read-only Skills tools, CLI discovery, and read-only memory
+tools) are pre-marked speculative. Network tools (`web_search`, `web_news`,
+network shell fetches), MCP read-only primitives, and browser tools remain
+non-speculative. `deterministic=True` and `latency_hint_ms` are optional
+scheduler hints. Keep writes, shell commands, browser actions, and mutating
+MCP or memory tools out of speculation; unmarked tools stay out unless
 `SpeculationConfig(speculate_user_tools=True)` is set. Customize or disable
 with `speculation=SpeculationConfig(...)` or `speculation=False`; settings
 persist across later `Patch` calls and rebuilds. When both are active, `Patch`

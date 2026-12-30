@@ -883,10 +883,16 @@ to a one-shot pass over the assembled code.
 
 Not all tools can be speculative: speculated calls run early during the shadow
 pre-pass and may run more than once, so only pure tools with no observable
-side effects belong here. Read-only alone is not sufficient — workspace reads
-can see mutable files, and network, MCP, or memory reads can change or cost
-money. Built-in `llm_query`/`llm_query_batched` are speculative by default;
-other tools must opt in.
+side effects belong here. Read-only alone is not sufficient — network, MCP, or
+external reads can change or cost money. Built-in `llm_query`/`llm_query_batched`
+are speculative by default, and the built-in local read-only tools are
+pre-marked speculative: `read_file`, `bash_ls`, `bash_ripgrep` and
+`bash_ripgrep_batch`, `bash_find` and `bash_find_batch`, `bash_glob` and
+`bash_glob_batch`, the read-only Skills tools (`list_skills`, `activate_skill`,
+`read_skill_resource`), CLI discovery (`search_commands`, `get_command_help`),
+and read-only memory tools (`search`, `get`, `list`, `history`). Network tools
+(`web_search`, `web_news`), MCP read-only primitives, browser tools, and
+network shell fetches stay non-speculative.
 
 Making a custom tool speculative takes one decorator option. Add
 `speculative=True` to `@tool(...)`; it implies `read_only=True` because

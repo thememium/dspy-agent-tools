@@ -34,6 +34,13 @@
   `llm_query_batched` remain speculative by default. `deterministic` and
   `latency_hint_ms` are optional hints, and `speculate_user_tools=True` opts
   in other RLM tools by name.
+- **Built-in read-only tools marked speculative**: `read_file`, `bash_ls`,
+  `bash_ripgrep`, `bash_ripgrep_batch`, `bash_find`, `bash_find_batch`,
+  `bash_glob`, `bash_glob_batch`, the read-only Skills tools, CLI discovery
+  tools, and read-only memory tools are annotated `read_only=True,
+  speculative=True` so RLM and durable RLM speculation pick them up
+  automatically. Network tools (`web_search`, `web_news`, network shell
+  fetches), MCP read-only primitives, and browser tools remain non-speculative.
 - **Hook and speculation options on Patch**: `hooks=`, `pre_iteration_hook=`,
   `pre_execution_hook=`, `post_execution_hook=`, `post_iteration_hook=`,
   `otel=OtelConfig(...)`, and `speculation=` are accepted directly by `Patch`
