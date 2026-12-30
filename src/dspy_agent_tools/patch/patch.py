@@ -17,6 +17,14 @@ from .region import _with_region, _without_region
 
 if TYPE_CHECKING:
     from dspy import Tool
+    from dspy_rlm_hooks import (
+        OtelConfig,
+        PostExecutionHook,
+        PostIterationHook,
+        PreExecutionHook,
+        PreIterationHook,
+        SpeculationConfig,
+    )
 
 logger = logging.getLogger("dspy_agent_tools.patch")
 
@@ -49,11 +57,11 @@ _REACT_DEFAULTS_INSTALLED = False
 class _HookSettings:
     """RLM hook configuration that survives Patch rebuilds and re-enables."""
 
-    pre_iteration_hook: Any = None
-    pre_execution_hook: Any = None
-    post_execution_hook: Any = None
-    post_iteration_hook: Any = None
-    otel: Any = None
+    pre_iteration_hook: PreIterationHook | None = None
+    pre_execution_hook: PreExecutionHook | None = None
+    post_execution_hook: PostExecutionHook | None = None
+    post_iteration_hook: PostIterationHook | None = None
+    otel: OtelConfig | None = None
     enabled: bool = True
 
 
@@ -108,11 +116,11 @@ def _disable_hooks(agent: Any) -> None:
 class _SpeculationSettings:
     """RLM speculation configuration that survives Patch rebuilds."""
 
-    config: Any = None
+    config: SpeculationConfig | None = None
     enabled: bool = True
 
 
-def _default_speculation_config() -> Any:
+def _default_speculation_config() -> SpeculationConfig:
     from dspy_rlm_hooks import SpeculationConfig
 
     return SpeculationConfig()
@@ -142,7 +150,7 @@ def _speculation_settings(agent: Any) -> _SpeculationSettings:
 
 
 def _resolve_speculation(
-    current: _SpeculationSettings, speculation: Any
+    current: _SpeculationSettings, speculation: SpeculationConfig | bool | None
 ) -> _SpeculationSettings:
     """Apply an explicit ``speculation=`` override to the current settings."""
     if speculation is _UNSET:
@@ -198,7 +206,7 @@ def _speculation_tools(agent: Any, kind: str = "RLM") -> dict[str, Any]:
 def _enable_speculation(
     agent: Any, settings: _SpeculationSettings, kind: str = "RLM"
 ) -> None:
-    config = settings.config
+    config = settings.config or _default_speculation_config()
     if kind == "RLM":
         from dspy_rlm_hooks import enable_rlm_speculation
 
@@ -574,12 +582,12 @@ def Patch(
     guide: str | None = None,
     describe: bool = True,
     hooks: bool | None = None,
-    pre_iteration_hook: Any = _UNSET,
-    pre_execution_hook: Any = _UNSET,
-    post_execution_hook: Any = _UNSET,
-    post_iteration_hook: Any = _UNSET,
-    otel: Any = _UNSET,
-    speculation: Any = _UNSET,
+    pre_iteration_hook: PreIterationHook | None = _UNSET,
+    pre_execution_hook: PreExecutionHook | None = _UNSET,
+    post_execution_hook: PostExecutionHook | None = _UNSET,
+    post_iteration_hook: PostIterationHook | None = _UNSET,
+    otel: OtelConfig | None = _UNSET,
+    speculation: SpeculationConfig | bool | None = _UNSET,
 ) -> Any:
     """Add ``tools`` to ``agent`` and inject tool guidance into its instructions.
 
@@ -708,15 +716,15 @@ def Patch(
             f"Patch() needs a dspy module with a signature, got {type(agent).__name__}"
         )
     kind = _kind(agent)
-    hook_overrides = {
-        "pre_iteration_hook": pre_iteration_hook,
-        "pre_execution_hook": pre_execution_hook,
-        "post_execution_hook": post_execution_hook,
-        "post_iteration_hook": post_iteration_hook,
-        "otel": otel,
-    }
+    hook_overrides = (
+        pre_iteration_hook,
+        pre_execution_hook,
+        post_execution_hook,
+        post_iteration_hook,
+        otel,
+    )
     hooks_requested = hooks is not None or any(
-        value is not _UNSET for value in hook_overrides.values()
+        value is not _UNSET for value in hook_overrides
     )
     if kind != "RLM" and hooks_requested:
         raise TypeError(f"Patch() hooks are only supported on dspy.RLM, not {kind}")
@@ -726,12 +734,28 @@ def Patch(
     else:
         was_applied = _hooks_applied(agent)
         current_hooks = _hook_settings(agent)
-        updates = {
-            name: getattr(current_hooks, name) if value is _UNSET else value
-            for name, value in hook_overrides.items()
-        }
         new_hooks = _HookSettings(
-            **updates,
+            pre_iteration_hook=(
+                current_hooks.pre_iteration_hook
+                if pre_iteration_hook is _UNSET
+                else pre_iteration_hook
+            ),
+            pre_execution_hook=(
+                current_hooks.pre_execution_hook
+                if pre_execution_hook is _UNSET
+                else pre_execution_hook
+            ),
+            post_execution_hook=(
+                current_hooks.post_execution_hook
+                if post_execution_hook is _UNSET
+                else post_execution_hook
+            ),
+            post_iteration_hook=(
+                current_hooks.post_iteration_hook
+                if post_iteration_hook is _UNSET
+                else post_iteration_hook
+            ),
+            otel=current_hooks.otel if otel is _UNSET else otel,
             enabled=current_hooks.enabled if hooks is None else hooks,
         )
     was_spec_applied = _speculation_applied(agent)

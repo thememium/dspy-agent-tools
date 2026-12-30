@@ -71,6 +71,36 @@ from .toolbox.execution import ToolError, ToolResult, Trace
 from .tracing import install_tracing as _install_dspy_tracing
 
 if TYPE_CHECKING:
+    from dspy_rlm_hooks import OtelConfig as OtelConfig
+    from dspy_rlm_hooks import PostExecutionHook as PostExecutionHook
+    from dspy_rlm_hooks import PostExecutionOutput as PostExecutionOutput
+    from dspy_rlm_hooks import PostIterationHook as PostIterationHook
+    from dspy_rlm_hooks import PostIterationOutput as PostIterationOutput
+    from dspy_rlm_hooks import PreExecutionHook as PreExecutionHook
+    from dspy_rlm_hooks import PreExecutionOutput as PreExecutionOutput
+    from dspy_rlm_hooks import PreIterationHook as PreIterationHook
+    from dspy_rlm_hooks import PreIterationOutput as PreIterationOutput
+    from dspy_rlm_hooks import RLMHook as RLMHook
+    from dspy_rlm_hooks import Spec as Spec
+    from dspy_rlm_hooks import SpecSession as SpecSession
+    from dspy_rlm_hooks import SpecTool as SpecTool
+    from dspy_rlm_hooks import SpeculationConfig as SpeculationConfig
+    from dspy_rlm_hooks import SpeculationPolicy as SpeculationPolicy
+    from dspy_rlm_hooks import Speculator as Speculator
+    from dspy_rlm_hooks import StreamTurn as StreamTurn
+    from dspy_rlm_hooks import TracingConfig as TracingConfig
+    from dspy_rlm_hooks import disable_rlm_hooks as disable_rlm_hooks
+    from dspy_rlm_hooks import disable_rlm_speculation as disable_rlm_speculation
+    from dspy_rlm_hooks import enable_rlm_hooks as enable_rlm_hooks
+    from dspy_rlm_hooks import (
+        enable_rlm_hooks_with_tracing as enable_rlm_hooks_with_tracing,
+    )
+    from dspy_rlm_hooks import enable_rlm_speculation as enable_rlm_speculation
+    from dspy_rlm_hooks import mlflow as mlflow
+    from dspy_rlm_hooks import otel as otel
+    from dspy_rlm_hooks import speculate as speculate
+    from dspy_rlm_hooks import speculative as speculative
+
     from .durable import DurableClassModule as DurableClassModule
     from .durable import DurableObjectModule as DurableObjectModule
 
@@ -160,6 +190,7 @@ _HOOK_EXPORTS = (
     "PreExecutionOutput",
     "PreIterationHook",
     "PreIterationOutput",
+    "RLMHook",
     "Spec",
     "SpecSession",
     "SpecTool",

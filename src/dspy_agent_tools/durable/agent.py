@@ -726,15 +726,16 @@ class DurableAgent:
                 self._disable_rlm_speculation(module)
                 return
             spec = getattr(module, "_speculator", None)
-            if getattr(settings.config, "streaming", False):
+            config = settings.config
+            if config is not None and getattr(config, "streaming", False):
                 # Streaming speculation replaces generate_action with a
                 # streamify wrapper; durable runs keep the original predictor
                 # so predictor checkpoint names and replay stay stable.
-                model_copy = getattr(settings.config, "model_copy", None)
+                model_copy = getattr(config, "model_copy", None)
                 if callable(model_copy):
                     updated = model_copy(update={"streaming": False})
                 else:
-                    updated = copy.copy(settings.config)
+                    updated = copy.copy(config)
                     updated.streaming = False
                 settings = patch_module._SpeculationSettings(
                     config=updated,

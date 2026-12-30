@@ -24,6 +24,7 @@ from .results import _result_payload
     aliases=["internet search", "online lookup"],
     effects=["network"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def web_search(
@@ -72,6 +73,7 @@ def web_search(
     aliases=["latest headlines", "current events", "breaking news"],
     effects=["network"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def web_news(
