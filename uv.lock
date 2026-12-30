@@ -908,6 +908,7 @@ name = "dspy-agent-tools"
 version = "0.1.33"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "beautifulsoup4" },
     { name = "ddgs" },
     { name = "dspy-rlm-hooks" },
@@ -992,6 +993,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.15.1" },
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
     { name = "cloudpickle", marker = "extra == 'all'", specifier = ">=3.0.0" },
     { name = "cloudpickle", marker = "extra == 'dbos'", specifier = ">=3.0.0" },

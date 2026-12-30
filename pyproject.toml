@@ -13,6 +13,7 @@ classifiers = [
 license = "MIT"
 license-files = ["LICEN[CS]E*"]
 dependencies = [
+  "anyio>=4.15.1",
   "beautifulsoup4>=4.15.0",
   "ddgs>=9.16.0",
   # RLM lifecycle hooks and tracing; pulls DSPy 3.1+ as its own dependency.
