@@ -702,3 +702,33 @@ def test_react_mode_and_wrap_tools_missing_tool():
     )
     assert "lookup" in agent.tools
     controller.disable()
+
+
+def test_react_construction_applies_speculation_automatically_without_patch():
+    @tool(speculative=True)
+    def lookup(q: str) -> str:
+        return q
+
+    react = dspy.ReAct(QA, tools=[lookup])
+    assert vars(react)["_speculation_config"] == SpeculationConfig()
+    assert "_react_speculation" in vars(react)
+    assert react._speculator.registry.get("lookup").speculatable is True
+
+    v2 = dspy.ReActV2(QA, tools=[lookup])
+    assert vars(v2)["_speculation_config"] == SpeculationConfig()
+    assert "_react_speculation" in vars(v2)
+    assert v2._react_speculation.mode == "tool_calls"
+
+    from dspy_agent_tools.patch import patch as patch_module
+
+    patch_module._ensure_react_defaults(react)  # already applied -> no-op
+    assert "finish" not in react._speculator.registry.names()
+
+
+def test_install_react_defaults_is_idempotent(monkeypatch):
+    from dspy_agent_tools.patch import patch as patch_module
+
+    patch_module._install_react_defaults()
+    monkeypatch.setattr(patch_module, "_REACT_DEFAULTS_INSTALLED", False)
+    patch_module._install_react_defaults()
+    assert patch_module._REACT_DEFAULTS_INSTALLED is True
