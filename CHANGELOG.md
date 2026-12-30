@@ -15,8 +15,16 @@
   claims, speculative `llm_query` and `llm_query_batched`, `max_inflight=8`,
   `max_dispatches_per_turn=2048`, and `timeout_s=5.0`. Pass
   `speculation=SpeculationConfig(...)` to tune it or `speculation=False` to
-  disable it. Durable-wrapped RLM agents keep speculation disabled and warn
-  when it is requested explicitly.
+  disable it.
+- **Durable speculative read-only tools**: Durable-wrapped RLM agents now keep
+  both durability and speculation for explicitly marked
+  `@tool(speculative=True)` read-only tools. The shadow prefetches the pure
+  tool outside DBOS, while the real call checkpoints the claimed or raw result
+  inside a normal DBOS step at the exact workflow point; durable RLM agents use
+  the lazy shadow (`streaming=False`) to preserve predictor checkpoint names.
+  `llm_query`/`llm_query_batched`, approvals/`Human` gates, workflow tools,
+  toolbox dispatch, durable-object calls, and unmarked tools stay non-speculative
+  on their normal durable paths.
 - **Easy custom speculative tools**: `ToolSpec` and `@tool(...)` accept
   `speculative`, `deterministic`, and `latency_hint_ms`. Marking a pure custom
   tool with `@tool(speculative=True)` is enough — it implies `read_only=True`

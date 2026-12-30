@@ -97,8 +97,15 @@ of speculation; unmarked tools stay out unless
 with `speculation=SpeculationConfig(...)` or `speculation=False`; settings
 persist across later `Patch` calls and rebuilds. When both are active, `Patch`
 applies hooks first and speculation second so both wrappers stay composed.
-Durable-wrapped RLM agents keep speculation disabled; requesting it explicitly
-logs a warning and leaves it off.
+
+Durable RLM agents keep both properties: explicitly marked
+`@tool(speculative=True)` read-only tools are prefetched outside DBOS, then the
+chosen result is checkpointed inside a normal DBOS step at the real call point,
+so replay retains the result and step ordering. Durable agents use the lazy
+shadow (`streaming=False`) to keep the original predictor as the durable
+checkpoint. `llm_query`/`llm_query_batched`, approvals/`Human` gates, workflow
+tools, toolbox dispatch, durable-object calls, and all unmarked tools stay on
+their normal durable paths.
 
 ## Why instructions, not input fields
 

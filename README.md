@@ -936,9 +936,23 @@ out of speculation; read-only is necessary but not sufficient for purity.
 Speculation settings survive later `Patch` calls and rebuilds. When `Patch`
 applies both hooks and speculation, it preserves the required order: hooks
 first, then speculation. Use `speculation=False` to disable it, and
-`hooks=False` independently to disable lifecycle hooks. Durable-wrapped RLM
-agents keep speculation disabled; explicitly requesting it logs a warning and
-leaves it off.
+`hooks=False` independently to disable lifecycle hooks.
+
+### Speculation with durable RLM agents
+
+Durable RLM agents support both durability and speculative read-only tools.
+Explicitly marked `@tool(speculative=True)` tools are prefetched by the shadow
+pass outside DBOS; when the real call reaches them, the claim or raw result is
+recorded inside a normal DBOS step at that exact workflow point. Recovery and
+replay therefore keep the recorded tool result, retries, events, and step
+ordering. Durable agents use the lazy shadow pass (`streaming=False`) so the
+original predictor remains the durable checkpointed predictor.
+
+Only explicitly marked read-only tools are speculative in a durable RLM.
+`llm_query`/`llm_query_batched` stay on their durable checkpoint path, and
+tools with approvals, `Human` gates, workflow tools, toolbox dispatch, or
+durable-object calls are never speculated. All other tools keep their normal
+durable wrappers.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
