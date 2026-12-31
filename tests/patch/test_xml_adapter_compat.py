@@ -19,15 +19,15 @@ COMPLETION = """<tool_calls>
 
 
 def test_keep_first_field_blocks_drops_later_blocks():
-    assert compat._keep_first_field_blocks("<tool_calls>{}</tool_calls>", ["tool_calls"]) is None
+    assert (
+        compat._keep_first_field_blocks("<tool_calls>{}</tool_calls>", ["tool_calls"])
+        is None
+    )
     assert compat._keep_first_field_blocks("no fields", ["tool_calls"]) is None
 
-    text = (
-        "<next_thought>plan</next_thought>\n"
-        + COMPLETION.replace(
-            "\n\n<tool_calls>",
-            "\n<next_thought>later</next_thought>\n<tool_calls>",
-        )
+    text = "<next_thought>plan</next_thought>\n" + COMPLETION.replace(
+        "\n\n<tool_calls>",
+        "\n<next_thought>later</next_thought>\n<tool_calls>",
     )
     repaired = compat._keep_first_field_blocks(text, ["next_thought", "tool_calls"])
     assert repaired is not None
