@@ -87,6 +87,16 @@
   `enable_rlm_speculation`/`disable_rlm_speculation` — is re-exported lazily
   from `dspy_agent_tools`.
 
+### 🩹 Fixes
+
+- **Repeated XML output blocks**: DSPy 3.5's `XMLAdapter` rejects repeated
+  elements for non-list outputs such as ReAct's `<next_thought>` and
+  `<tool_calls>`, failing the whole response when a model emits the next turn's
+  block (for example a search step followed by `submit`). Importing
+  `dspy_agent_tools` now patches `XMLAdapter` to keep the first block of each
+  repeated non-list output field and discard later ones, matching
+  `ChatAdapter`'s duplicate-field behavior.
+
 ### 💥 Breaking changes
 
 - The base install now includes `dspy-rlm-hooks` (and therefore DSPy 3.1+).

@@ -55,6 +55,9 @@ from .mcp import MCP, MCPOAuth, MCPTools
 from .memory import MemoryStore
 from .patch import Patch
 from .patch.patch import _install_react_defaults, _install_rlm_defaults
+from .patch.xml_adapter import (
+    install_xml_adapter_repeated_fields_compat as _install_xml_adapter_compat,
+)
 from .sandbox import (
     DEFAULT_DOCKERFILE,
     Build,
@@ -246,4 +249,5 @@ def __getattr__(name: str) -> Any:
 # It also enables OpenTelemetry spans for plain DSPy calls when a provider is set.
 _install_rlm_defaults()
 _install_react_defaults()
+_install_xml_adapter_compat()
 _install_dspy_tracing()
