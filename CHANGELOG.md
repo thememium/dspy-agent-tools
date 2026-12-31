@@ -4,6 +4,10 @@
 
 ### 🚀 Enhancements
 
+- **Quiet MLflow logging**: `mlflow(...)` now accepts `quiet: bool = True`,
+  which sets the `mlflow` logger to `ERROR` so INFO and WARNING messages such
+  as the async trace-export shutdown notice are hidden. Pass `quiet=False` to
+  keep MLflow's default logging.
 - **Durable OpenTelemetry payload capture**: DBOS workflow and step spans now
   include `input` and `output` attributes by default. Predictor steps also
   record their raw `llm` responses, and tool steps record their arguments and

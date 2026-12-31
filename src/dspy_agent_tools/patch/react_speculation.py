@@ -46,17 +46,6 @@ def _bound(obj: Any, name: str) -> Any:
     return object.__getattribute__(obj, name)
 
 
-def _adapter_parse_failure(exc: BaseException) -> BaseException | None:
-    """Unwrap the single parse failure emitted by DSPy streamify."""
-    from dspy.utils.exceptions import AdapterParseError
-
-    if isinstance(exc, AdapterParseError):
-        return exc
-    if isinstance(exc, BaseExceptionGroup) and len(exc.exceptions) == 1:
-        return _adapter_parse_failure(exc.exceptions[0])
-    return None
-
-
 def _run_coroutine(coro: Any) -> Any:
     """Run a coroutine, using a private thread if the caller owns a loop."""
     try:
@@ -525,10 +514,7 @@ class ReactSpeculation:
                     state, self._orig_predictor_forward, is_async=False
                 )
                 pred = _run_coroutine(_consume_react_stream(astream, kwargs))
-            except Exception as exc:  # noqa: BLE001 - fallback to normal Predict
-                failure = _adapter_parse_failure(exc)
-                if failure is not None:
-                    raise failure from None
+            except Exception:  # noqa: BLE001 - fallback to normal Predict
                 pred = None
         if pred is None:
             pred = self._orig_predictor_forward(**kwargs)
@@ -544,10 +530,7 @@ class ReactSpeculation:
                     state, self._orig_predictor_aforward, is_async=True
                 )
                 pred = await _consume_react_stream(astream, kwargs)
-            except Exception as exc:  # noqa: BLE001 - fallback to normal Predict
-                failure = _adapter_parse_failure(exc)
-                if failure is not None:
-                    raise failure from None
+            except Exception:  # noqa: BLE001 - fallback to normal Predict
                 pred = None
         if pred is None:
             pred = await self._orig_predictor_aforward(**kwargs)

@@ -392,19 +392,18 @@ def test_react_streaming_fallback_and_parse_errors(monkeypatch):
         return run_stream
 
     monkeypatch.setattr(dspy.streaming, "streamify", parse_streamify)
-    bad = dspy.ReAct(QA, tools=[lookup], max_iters=2)
-    Patch(bad, speculation=SpeculationConfig(streaming=True))
-    with dspy.context(lm=_legacy_lm()), pytest.raises(AdapterParseError):
-        bad(question="x")
+    fallback = dspy.ReAct(QA, tools=[lookup], max_iters=2)
+    Patch(fallback, speculation=SpeculationConfig(streaming=True))
+    with dspy.context(lm=_legacy_lm()):
+        assert fallback(question="x").answer == "ok"
 
-    async def run_bad_async():
-        bad_async = dspy.ReActV2(QA, tools=[lookup], max_iters=2)
-        Patch(bad_async, speculation=SpeculationConfig(streaming=True))
+    async def run_fallback_async():
+        fallback_async = dspy.ReActV2(QA, tools=[lookup], max_iters=2)
+        Patch(fallback_async, speculation=SpeculationConfig(streaming=True))
         with dspy.context(lm=_v2_lm()):
-            await bad_async.acall(question="x")
+            return await fallback_async.acall(question="x")
 
-    with pytest.raises(AdapterParseError):
-        asyncio.run(run_bad_async())
+    assert asyncio.run(run_fallback_async()).answer == "ok"
 
 
 def test_react_streaming_running_loop_branch(monkeypatch):
@@ -662,14 +661,6 @@ def test_consume_stream_and_adapter_parse_failure_helpers():
         assert await rs._consume_react_stream(astream, {}) is pred
 
     asyncio.run(run())
-    assert isinstance(rs._adapter_parse_failure(_parse_error()), AdapterParseError)
-    group = BaseExceptionGroup("x", [_parse_error()])
-    assert isinstance(rs._adapter_parse_failure(group), AdapterParseError)
-    assert rs._adapter_parse_failure(ValueError("x")) is None
-    assert (
-        rs._adapter_parse_failure(BaseExceptionGroup("x", [ValueError(), ValueError()]))
-        is None
-    )
 
 
 def test_run_coroutine_running_loop_and_error_branches():

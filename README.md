@@ -157,6 +157,9 @@ shared OpenTelemetry SDK. Configure it with `mlflow()` from
 uv add "dspy-agent-tools[mlflow]"
 ```
 
+`mlflow(...)` hides MLflow's INFO and WARNING log output by default via
+`quiet=True`; pass `quiet=False` to keep the default MLflow logging.
+
 <a name="durable-execution"></a>
 
 `Durable` turns an existing DSPy agent into a DBOS workflow: predictor and
