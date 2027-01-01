@@ -32,7 +32,7 @@ CRASHED = HERE / "crashed"
 # Keyed by the iteration field so replay generates the same Python again.
 ANSWERS = {
     "1/4": {
-        "reasoning": "seed",
+        "plan": "seed",
         "code": (
             'q = "subagent" + "-question"\n'
             'sub = dspy.Predict("question -> answer")\n'
@@ -42,9 +42,9 @@ ANSWERS = {
         ),
     },
     "subagent-question": {"answer": "sub-answer"},
-    "2/4": {"reasoning": "crash", "code": "print(seed)\ncrash_tool(seed)"},
+    "2/4": {"plan": "crash", "code": "print(seed)\ncrash_tool(seed)"},
     "3/4": {
-        "reasoning": "submit",
+        "plan": "submit",
         "code": "print(seed)\nSUBMIT(answer=seed)",
     },
 }

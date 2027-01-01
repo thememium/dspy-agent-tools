@@ -57,15 +57,12 @@ def _dbos_api(name: str) -> Any:
     return getattr(Durable, name)
 
 
+from ..helpers import react_call, react_submit
 from .helpers import KeyedLM, wait_for_pending
 
 DIRECT_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "direct", "answer": "ok"},
-    "next_tool_name": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
+    "<turn_budget>": react_submit(answer="ok"),
+    "<answer>": {"answer": "ok"},
 }
 
 
@@ -1188,12 +1185,12 @@ def test_unwrap_workflow_method_handles_malformed_wrappers(monkeypatch):
     def looped() -> int:
         return 1
 
-    looped.__wrapped__ = looped  # ty: ignore[unresolved-attribute]
+    looped.__wrapped__ = looped  # ty: ignore[missing-attribute]
 
     def nulled() -> int:
         return 1
 
-    nulled.__wrapped__ = None  # ty: ignore[unresolved-attribute]
+    nulled.__wrapped__ = None  # ty: ignore[missing-attribute]
     monkeypatch.setattr(tool_module, "_is_durable_object_workflow", lambda _value: True)
     assert tool_module.unwrap_workflow_method(SimpleNamespace(func=looped)) is looped
     assert tool_module.unwrap_workflow_method(SimpleNamespace(func=nulled)) is nulled
@@ -1289,22 +1286,9 @@ def test_async_tool_and_failing_tool_in_react():
         raise RuntimeError("boom")
 
     answers = {
-        "[[ ## answer ## ]]": {"reasoning": "done", "answer": "ok"},
-        "observation_1": {
-            "next_thought": "done",
-            "next_tool_name": "finish",
-            "next_tool_args": {},
-        },
-        "observation_0": {
-            "next_thought": "broken",
-            "next_tool_name": "broken",
-            "next_tool_args": {},
-        },
-        "next_tool_name": {
-            "next_thought": "fetch",
-            "next_tool_name": "fetch",
-            "next_tool_args": {"value": "x"},
-        },
+        "Turn 3 of": react_submit(answer="ok"),
+        "Turn 2 of": react_call("broken", thought="broken"),
+        "Turn 1 of": react_call("fetch", {"value": "x"}, thought="fetch"),
     }
     dspy.configure(lm=KeyedLM(answers))
     agent = Durable(
@@ -1487,6 +1471,18 @@ def test_browser_and_mcp_recovery_hooks(monkeypatch):
 
 def test_facade_call_passes_through_outside_workflow(monkeypatch):
     from dspy.primitives import facade
+
+    if not hasattr(facade, "FacadeInvocation"):
+        monkeypatch.setattr(
+            facade,
+            "FacadeInvocation",
+            type(
+                "FacadeInvocation",
+                (),
+                {"call": staticmethod(lambda *args, **kwargs: None)},
+            ),
+            raising=False,
+        )
 
     monkeypatch.setattr(
         facade.FacadeInvocation,
@@ -1800,11 +1796,12 @@ def test_patch_keeps_durable_speculation_durable_safe():
     )
     Patch(agent, tools=lookup)
 
-    spec = cast(Any, agent.module._speculator)
+    module = cast(Any, agent.module)
+    spec = module._speculator
     assert spec.registry.get("lookup").speculatable is True
     assert spec.registry.get("llm_query").speculatable is False
-    assert vars(agent.module)["_speculation_config"].streaming is False
-    assert getattr(agent.module.generate_action, "__durable_predictor__", False)
+    assert vars(module)["_speculation_config"].streaming is False
+    assert getattr(module.generate_action, "__durable_predictor__", False)
 
 
 def test_patch_noop_on_durable_rlm_reinstruments():
@@ -1819,8 +1816,9 @@ def test_patch_noop_on_durable_rlm_reinstruments():
     Patch(agent)
     Patch(agent, hooks=False)
 
-    assert "_hook_tracing_config" not in vars(agent.module)
-    spec = cast(Any, agent.module._speculator)
+    module = cast(Any, agent.module)
+    assert "_hook_tracing_config" not in vars(module)
+    spec = module._speculator
     assert spec.registry.get("lookup").speculatable is True
 
 

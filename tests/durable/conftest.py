@@ -15,15 +15,12 @@ import pytest
 
 from dspy_agent_tools import Durable
 
+from ..helpers import react_submit
 from .helpers import KeyedLM
 
 _DIRECT_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "direct", "answer": "Sunny in Paris"},
-    "next_tool_name": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
+    "<turn_budget>": react_submit(answer="Sunny in Paris"),
+    "<answer>": {"answer": "Sunny in Paris"},
 }
 
 

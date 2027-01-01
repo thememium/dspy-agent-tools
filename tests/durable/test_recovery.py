@@ -52,9 +52,9 @@ def test_crash_recovery_replays_completed_steps(tmp_path: Path):
     assert recovered.returncode == 0, recovered.stderr
     assert "Sunny in Paris" in recovered.stdout
 
-    # Two recovered predictions (finish + extract); neither ReAct turn nor the
-    # completed weather call was executed again.
-    assert len(_lines(tmp_path / "lm_calls.txt")) == 4
+    # One recovered prediction (submit); neither ReAct turn nor the completed
+    # weather call was executed again.
+    assert len(_lines(tmp_path / "lm_calls.txt")) == 3
     tool_calls = _lines(tmp_path / "tool_calls.txt")
     assert tool_calls == ["weather:Paris", "crash", "crash"]
 
@@ -75,9 +75,9 @@ def test_rlm_crash_recovery_reconstructs_interpreter_state(tmp_path: Path):
     assert recovered.returncode == 0, recovered.stderr
     assert "seed-value" in recovered.stdout
 
-    # Replay reused both action steps and the sandbox sub-agent step. Only the
-    # third action (SUBMIT) ran in the recovery process.
-    assert len(_lines(tmp_path / "lm_calls.txt")) == 4
+    # Replay reused both action steps and the sandbox sub-agent step. The third
+    # action (SUBMIT) and the final extraction ran in the recovery process.
+    assert len(_lines(tmp_path / "lm_calls.txt")) == 5
     # The completed seed tool was replayed, not called again.
     assert _lines(tmp_path / "seed_calls.txt") == ["seed"]
     # The crash tool ran before its checkpoint both times, so it is the one
