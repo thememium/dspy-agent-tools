@@ -18,6 +18,7 @@ from dspy_agent_tools.mcp.retry import _HTTPFailures
 from dspy_agent_tools.mcp.tools import _http_transport, _sse_transport
 from dspy_agent_tools.utils.dspy import _sandbox_extras
 
+from ..helpers import react_call, react_submit, tool_values
 from .helpers import start, tools_module
 
 
@@ -129,27 +130,13 @@ class TestComposition:
             question: str = dspy.InputField()
             answer: str = dspy.OutputField()
 
-        lm = DummyLM(
-            [
-                {
-                    "next_thought": "add them",
-                    "next_tool_name": "add",
-                    "next_tool_args": {"a": 2, "b": 3},
-                },
-                {
-                    "next_thought": "done",
-                    "next_tool_name": "finish",
-                    "next_tool_args": {},
-                },
-                {"reasoning": "observed the sum", "answer": "5"},
-            ]
-        )
+        lm = DummyLM([react_call("add", {"a": 2, "b": 3}), react_submit(answer="5")])
         agent = dspy.ReAct(QA, tools=tools, max_iters=3)
 
         with dspy.context(lm=lm):
             prediction = agent(question="what is 2+3?")
 
-        assert prediction.trajectory["observation_0"] == "5"
+        assert tool_values(prediction) == ["5"]
         assert prediction.answer == "5"
 
 

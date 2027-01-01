@@ -120,6 +120,20 @@ def _merge_inputs(
     return values
 
 
+def _infer_inputs_from_history(
+    result: Any, input_names: Sequence[str]
+) -> dict[str, Any]:
+    """Recover original inputs recorded on a DSPy 3.5+ ReAct ``History``."""
+    history = getattr(result, "history", None)
+    messages = getattr(history, "messages", None)
+    if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)):
+        return {}
+    first = messages[0] if messages else None
+    if not isinstance(first, Mapping):
+        return {}
+    return {name: first[name] for name in input_names if name in first}
+
+
 def _infer_inputs_from_trace(
     input_names: Sequence[str],
     output_names: Sequence[str],
@@ -679,11 +693,15 @@ class MemoryStore(list):
         provided = _merge_inputs(inputs, input_values)
         missing = [name for name in input_names if name not in provided]
         if missing:
-            inferred = _infer_inputs_from_trace(
-                input_names,
-                output_names,
-                output_values,
-            )
+            inferred = _infer_inputs_from_history(result, input_names)
+            if not all(name in inferred for name in missing):
+                traced = _infer_inputs_from_trace(
+                    input_names,
+                    output_names,
+                    output_values,
+                )
+                for name, value in traced.items():
+                    inferred.setdefault(name, value)
             for name in missing:
                 if name in inferred:
                     provided[name] = inferred[name]

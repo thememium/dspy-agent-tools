@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from pydoll.exceptions import (
         BrowserException,
         ConnectionException,
-        TargetCrashed,
         TimeoutException,
     )
     from pydoll.protocol.network.events import NetworkEvent
@@ -39,6 +38,9 @@ if TYPE_CHECKING:
     from pydoll.protocol.runtime.events import RuntimeEvent
     from pydoll.protocol.runtime.types import CallArgument
     from pydoll.sync import Chrome, ChromiumOptions, Key, PageEvent, SyncError
+
+    # pydoll 3.0.0 has no TargetCrashed; require() binds the stand-in below.
+    TargetCrashed: type[Exception]
 
 _IMPORT_HINT = (
     "dspy_agent_tools browser tools require pydoll. "

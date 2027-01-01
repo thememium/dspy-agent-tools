@@ -95,7 +95,7 @@ class TestInternals:
         assert signature.parameters["query"].default is inspect.Parameter.empty
         assert signature.parameters["limit"].default == 10
         assert signature.parameters["note"].default is None
-        parameters = tool.format_as_litellm_function_call()["function"]["parameters"]
+        parameters = tool.as_function_tool().parameters
         assert parameters["required"] == ["query"]
 
         assert tool(query="dspy", limit=None, note=None) == []
@@ -238,9 +238,10 @@ class TestInternals:
         tool = adapter_module._as_sync_capable(base, signature, renames=renames)
         assert tool(class_="A", repo_name="org/repo", kwargs=1) == []
         assert seen == [{"class": "A", "repo-name": "org/repo", "kwargs": 1}]
-        assert tool.format_as_litellm_function_call()["function"]["parameters"][
-            "required"
-        ] == ["class_", "repo_name"]
+        assert tool.as_function_tool().parameters["required"] == [
+            "class_",
+            "repo_name",
+        ]
 
     async def test_non_python_parameter_names_are_renamed_async(self):
         advertised = MCPTool(

@@ -107,11 +107,11 @@ def _mcp_signature(
     if not isinstance(schema, dict):
         schema = {}
     properties = schema.get("properties") or {}
-    required = set(schema.get("required") or ())
+    required: set[str] = set(schema.get("required") or ())
 
     # Required parameters come first so the signature stays valid Python when
     # optional parameters carry defaults.
-    ordered = [name for name in args if name in required]
+    ordered: list[str] = [name for name in args if name in required]
     ordered += [name for name in args if name not in required]
 
     parameters = []

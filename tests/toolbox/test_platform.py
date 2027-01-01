@@ -26,6 +26,8 @@ from dspy_agent_tools import (
 from dspy_agent_tools.developer import CORE, main
 from dspy_agent_tools.eval import Case, ToolEval
 
+from ..helpers import react_call, react_submit
+
 
 @tool(
     name="greet",
@@ -287,15 +289,7 @@ def test_mcp_round_trip():
 def test_eval_react():
     box = Toolbox([hello])
     lm = DummyLM(
-        [
-            {
-                "next_thought": "greet",
-                "next_tool_name": "greet",
-                "next_tool_args": {"name": "Ada"},
-            },
-            {"next_thought": "done", "next_tool_name": "finish", "next_tool_args": {}},
-            {"reasoning": "greeted", "answer": "Hello Ada"},
-        ]
+        [react_call("greet", {"name": "Ada"}), react_submit(answer="Hello Ada")]
     )
     with dspy.context(lm=lm):
 

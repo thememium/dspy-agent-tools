@@ -127,6 +127,27 @@ def test_tool_name_falls_back_to_function_then_class_name():
     assert tracing._tool_name(NoName()) == "NoName"
 
 
+def test_install_tracing_falls_back_to_settings_callbacks(monkeypatch):
+    from types import SimpleNamespace
+
+    import dspy
+    import dspy.utils.callback as callback_module
+
+    from dspy_agent_tools import tracing
+
+    monkeypatch.setattr(tracing, "_INSTALLED", False)
+    monkeypatch.delattr(callback_module, "register_callback", raising=False)
+    configured: list[dict[str, object]] = []
+    fake_settings = SimpleNamespace(
+        get=lambda key, default=None: [] if key == "callbacks" else default,
+        configure=lambda **kwargs: configured.append(kwargs),
+    )
+    monkeypatch.setattr(dspy, "settings", fake_settings)
+    tracing.install_tracing()
+    assert configured == [{"callbacks": [tracing._CALLBACK]}]
+    assert tracing._INSTALLED is True
+
+
 def test_install_tracing_registers_callback(monkeypatch):
     import dspy.utils.callback as callback_module
 
