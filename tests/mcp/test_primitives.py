@@ -25,6 +25,7 @@ from dspy_agent_tools.mcp.primitives import (
 )
 from dspy_agent_tools.utils.dspy import _sandbox_extras
 
+from ..helpers import react_call, react_submit, tool_values
 from .helpers import primitives_module, start_primitives, tools_module
 
 
@@ -241,7 +242,7 @@ class TestPrimitiveTools:
         assert str(inspect.signature(by_name["get_item"].func)) == "(item: str)"
         assert str(inspect.signature(by_name["analyze_stock"].func)) == ("(item: str)")
         summary = by_name["summarize_stock"]
-        parameters = summary.format_as_litellm_function_call()["function"]["parameters"]
+        parameters = summary.as_function_tool().parameters
         assert parameters["required"] == ["item"]
         assert parameters["properties"]["style"]["type"] == "string"
         assert inspect.signature(summary.func).parameters["style"].default is None
@@ -259,23 +260,14 @@ class TestPrimitiveTools:
 
         lm = DummyLM(
             [
-                {
-                    "next_thought": "get the prompt",
-                    "next_tool_name": "analyze_stock",
-                    "next_tool_args": {"item": "plumbus"},
-                },
-                {
-                    "next_thought": "done",
-                    "next_tool_name": "finish",
-                    "next_tool_args": {},
-                },
-                {"reasoning": "done", "answer": "restock"},
+                react_call("analyze_stock", {"item": "plumbus"}),
+                react_submit(answer="restock"),
             ]
         )
         agent = dspy.ReAct(Stock, tools=primitives, max_iters=3)
         with dspy.context(lm=lm):
             prediction = agent(question="analyze plumbus")
-        assert "plumbus" in prediction.trajectory["observation_0"]
+        assert "plumbus" in tool_values(prediction)[0]
         assert prediction.answer == "restock"
 
 
