@@ -25,6 +25,7 @@
     <li><a href="#quick-start">Quick Start</a></li>
     <li><a href="#durable-execution">Durable Execution</a></li>
     <li><a href="#usage">Usage</a></li>
+    <li><a href="#speculative-tool-calling">Speculative Tool Calling</a></li>
     <li><a href="#tool-reference">Tool Reference</a></li>
     <li><a href="#development">Development</a></li>
     <li><a href="#contributing">Contributing</a></li>
@@ -54,7 +55,7 @@ Core tools, optional bridges, and progressive discovery:
 - **Browser** (optional) — headless Chrome as one `dspy.Tool` list, with optional recording and search. See [docs/browser.md](docs/browser.md).
 - **Toolbox** — mix MCP servers, tools, and functions; optional progressive discovery.
 - **Sandbox** (optional) — run a tool catalog inside a microsandbox microVM, with bind mounts and a workspace. See [docs/sandbox.md](docs/sandbox.md).
-- **Durable** (optional, DBOS 3.6–3.8) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
+- **Durable** (optional, DBOS 3.9+) — wrap an agent, tool, or function in a DBOS workflow with checkpointed LLM/tool calls, persisted human approvals, queues, and schedules. See [docs/durable.md](docs/durable.md).
 
 Tools are just Python functions, exactly as
 [DSPy's docs describe](https://dspy.ai/current/getting-started/react-and-tools/#tools-are-just-python-functions):
@@ -63,10 +64,16 @@ assemble the instructions it sends to the LM. These docstrings are written for
 that purpose — each one tells the model WHAT the tool does, WHEN to use it
 instead of a sibling tool, and HOW to pass arguments.
 
-Requires **Python 3.13+**; run agents with **DSPy 3.1+**. The `[browser]` extra
-installs DSPy; `[mcp]` and `[memory]` require **DSPy 3.4.1+**; `[memory]` adds
-`dspy-lancedb-memory`; `[sandbox]` adds `microsandbox` and `cloudpickle`.
-`[all]` installs every optional bridge at once.
+Requires **Python 3.13+**. `dspy-rlm-hooks` is a core dependency, so the base
+install includes **DSPy 3.1+** and native RLM lifecycle hooks. Importing
+`dspy_agent_tools` makes newly constructed `dspy.RLM` agents inherit hooks and
+speculative tool calling automatically, and newly constructed `dspy.ReAct` /
+`dspy.ReActV2` agents inherit speculative tool calling automatically. `Patch`
+applies the same defaults to existing agents and preserves them across rebuilds. `[browser]`, `[dbos]`, `[mcp]`, `[memory]`, `[otel]`, and `[mlflow]`
+require **DSPy 3.5.1+**; `[memory]` adds `dspy-lancedb-memory`; `[sandbox]` adds
+`microsandbox` and `cloudpickle`; `[otel]` and `[mlflow]` add the matching
+`dspy-rlm-hooks` tracing extra. `[all]` installs every optional bridge at once
+except MLflow, which stays opt-in via `[mlflow]`.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -121,6 +128,38 @@ and PyArrow). Importing `MemoryStore` works without it; constructing it raises
 uv add "dspy-agent-tools[memory]"
 ```
 
+OpenTelemetry tracing adds `dspy-rlm-hooks[otel]` so RLM hooks emit native
+spans to any OTLP/HTTP backend, and exposes `otel()` to configure the provider.
+Iteration, hook, interpreter, and speculation spans parent to the active
+OpenTelemetry context automatically; speculation workers inherit the active
+turn context and claim spans link to the execution span. For durable workflows,
+call `otel()` before `Durable.configure(...)`: DBOS workflow and step spans turn
+on automatically and reuse that provider (or pass `otlp_traces_endpoints=[...]`
+without `otel()`); use `Durable.PropagateOtelContext()` to keep one trace across
+workflow and step boundaries:
+
+```bash
+uv add "dspy-agent-tools[otel]"
+```
+
+```python
+from dspy_agent_tools import Durable, otel
+
+otel(endpoint="http://localhost:4318/v1/traces", service_name="my-agents")
+Durable.configure(name="my-agents")
+```
+
+MLflow tracing adds `dspy-rlm-hooks[mlflow]` instead, including MLflow and the
+shared OpenTelemetry SDK. Configure it with `mlflow()` from
+`dspy_agent_tools`; the package never imports MLflow itself:
+
+```bash
+uv add "dspy-agent-tools[mlflow]"
+```
+
+`mlflow(...)` hides MLflow's INFO and WARNING log output by default via
+`quiet=True`; pass `quiet=False` to keep the default MLflow logging.
+
 <a name="durable-execution"></a>
 
 `Durable` turns an existing DSPy agent into a DBOS workflow: predictor and
@@ -136,7 +175,7 @@ See [docs/durable.md](docs/durable.md) for configuration, captured inputs and
 outputs, the workflow and step decorators, human approvals, workers, queues,
 schedules, run control, and what is and is not checkpointed.
 
-To install every optional bridge at once, use `all` (browser, durable execution, ffmpeg, MCP, and memory):
+To install every optional bridge at once except MLflow, use `all` (browser, durable execution, ffmpeg, MCP, memory, sandbox, and OpenTelemetry tracing):
 
 ```bash
 uv add 'dspy-agent-tools[all]'
@@ -538,7 +577,12 @@ rewrites one policy section per tool family in the instructions. It returns the
 same agent, so it chains, and it works for `dspy.ReAct`, `dspy.ReActV2`, and
 `dspy.RLM`. Settings survive the rebuild — iterations, predictor LMs and
 configuration, callbacks, history, the compiled flag, and for `dspy.RLM` its
-call budget, sub-LM, and interpreter factory.
+call budget, sub-LM, interpreter factory, and hooks. New `dspy.RLM` agents
+already get native `dspy-rlm-hooks` instrumentation and speculative tool
+calling automatically on construction; `Patch` preserves and reapplies them
+on existing/rebuilt agents and accepts hook and speculation options directly.
+For `dspy.ReAct` / `dspy.ReActV2`, imported construction and `Patch` enable
+speculative tool calling by default (hooks remain RLM-only).
 
 Any source works — `Skills(...)`, `MemoryStore(...)`, `MCP(...)`, `CLI(...)`,
 `Browser()`, `Toolbox(...)`, `dspy.Tool` objects, or plain functions:
@@ -569,6 +613,32 @@ URL-reading tools the agent actually has.
 | `drop` | `()` | Tools to remove, by name, tool, or function. Unknown names warn and are ignored; a name in both `tools` and `drop`, or an internal tool (ReAct's `finish`, ReActV2's `submit`), raises `ValueError`. Dropping a tool removes its section too. |
 | `guide` | `None` | Your own policy, placed before the family sections. Omitted, the agent keeps its last guide; `guide=""` clears it. |
 | `describe` | `True` | Inject the family sections. `False` appends tools and `guide` only. |
+| `hooks` | `None` | RLM only. Fresh agents enable `dspy-rlm-hooks` by default; omitted later preserves the current setting, `False` removes hook wrappers, `True` re-enables them. |
+| `pre_iteration_hook` / `pre_execution_hook` / `post_execution_hook` / `post_iteration_hook` | omitted | RLM lifecycle callbacks, using `PreIterationOutput`, `PreExecutionOutput`, `PostExecutionOutput`, and `PostIterationOutput`. Omitted keeps the current callback; `None` clears it. |
+| `otel` | omitted | An `OtelConfig` for hook tracing capture policy. Omitted keeps the current config; `None` resets to the hooks default. |
+| `speculation` | omitted | Fresh `dspy.RLM` / ReAct agents enable speculation with the `SpeculationConfig` defaults; omitted later preserves the current setting and config, `False`/`None` disables it, `True` enables it, and a `SpeculationConfig` applies those settings. |
+
+Customize an RLM agent without touching `dspy-rlm-hooks` directly:
+
+```python
+import dspy
+from dspy_agent_tools import Patch, PreIterationOutput, read_file
+
+
+def load_context(iteration, variables, history, input_args):
+    return PreIterationOutput(prompt_context="Repository root: ./repo")
+
+
+agent = dspy.RLM("question -> answer", tools=[])
+Patch(agent, tools=read_file, pre_iteration_hook=load_context)
+```
+
+Hooks and speculation stay attached across later `Patch` calls and rebuilds.
+Direct `enable_rlm_hooks(...)` customization made after `Patch` is also
+preserved. The `dspy-rlm-hooks` public API is re-exported from
+`dspy_agent_tools`: output models, hook protocols,
+`enable_rlm_hooks`/`disable_rlm_hooks`, `OtelConfig`, `otel()`, `mlflow()`,
+and the speculation helpers. See [Speculative Tool Calling](#speculative-tool-calling).
 
 Everything Patch adds lives in one delimited region and is recomputed on every
 call, so repeated patching converges instead of growing the prompt:
@@ -789,6 +859,155 @@ bash_ripgrep_batch(
   confinement (allowlisted interpreter, path guard, scrubbed environment,
   timeout), which is not a security boundary — pass `sandbox="required"` when
   skill scripts are untrusted.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- SPECULATIVE TOOL CALLING -->
+
+<a name="speculative-tool-calling"></a>
+
+## Speculative Tool Calling
+
+See [docs/speculation.md](docs/speculation.md) for setup examples covering
+ReAct, ReActV2, and RLM.
+
+Speculative tool calling works automatically with `dspy.RLM` and
+`dspy.ReAct` / `dspy.ReActV2` agents. Importing `dspy_agent_tools` patches
+`dspy.RLM`, `dspy.ReAct`, and `dspy.ReActV2` construction, so newly created
+agents get `dspy-rlm-hooks` speculative execution with the hooks package's
+`SpeculationConfig` defaults already applied; `Patch(agent, ...)` applies the
+same defaults to agents constructed before import and preserves them across
+rebuilds. No separate `enable_rlm_speculation(...)` call or config is needed
+for the built-in `llm_query`/`llm_query_batched` tools or for custom tools you
+mark speculative.
+
+For RLM, speculation runs a shadow pre-pass over the model's generated code and
+pre-dispatches pure tool calls, so the real run claims their results instead
+of calling twice. For ReAct/ReActV2, completed tool calls are dispatched as
+they stream out of the model — both native provider tool-call deltas and
+text/JSON `tool_calls` output (plus legacy `next_tool_name`/`next_tool_args`) —
+so pure tools overlap with the rest of generation and with parallel tool
+calls. Real execution uses the same claiming hooks, so a hit returns the
+prefetched result and a miss runs the normal tool; unclaimed calls are evicted
+at turn end. If streaming is unavailable, ReAct falls back to dispatching the
+completed prediction's tool calls before real execution.
+
+### Defaults applied to RLM and ReAct
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `max_inflight` | `8` | Maximum speculative executions in flight at once. |
+| `max_dispatches_per_turn` | `2048` | Hard cap on speculative dispatches per RLM turn. |
+| `speculate_llm_query` | `True` | Speculate the built-in `llm_query` tool. |
+| `speculate_llm_query_batched` | `True` | Speculate the built-in `llm_query_batched` tool. |
+| `speculate_user_tools` | `False` | Speculate every RLM tool by name; tools marked `speculative=True` are always speculated. |
+| `timeout_s` | `5.0` | How long to wait on the shadow pre-pass before falling back to real execution. |
+| `streaming` | `True` | Feed streamed `code` deltas into the shadow during generation. |
+| `persistent_shadow` | `True` | Keep one warm shadow subprocess across iterations instead of spawning each time. |
+| `latency_aware` | `True` | Let claims hedge with a real call when waiting would cost more than duplicating. |
+
+### Marking custom tools speculative
+
+Not all tools can be speculative: speculated calls run early during the shadow
+pre-pass and may run more than once, so only pure tools with no observable
+side effects belong here. Read-only alone is not sufficient — network, MCP, or
+external reads can change or cost money. Built-in `llm_query`/`llm_query_batched`
+are speculative by default, and the built-in local read-only tools are
+pre-marked speculative: `read_file`, `bash_ls`, `bash_ripgrep` and
+`bash_ripgrep_batch`, `bash_find` and `bash_find_batch`, `bash_glob` and
+`bash_glob_batch`, the read-only Skills tools (`list_skills`, `activate_skill`,
+`read_skill_resource`), CLI discovery (`search_commands`, `get_command_help`),
+and read-only memory tools (`search`, `get`, `list`, `history`). Network tools
+(`web_search`, `web_news`), MCP read-only primitives, browser tools, and
+network shell fetches stay non-speculative.
+
+Making a custom tool speculative takes one decorator option. Add
+`speculative=True` to `@tool(...)`; it implies `read_only=True` because
+speculative calls must be side-effect free. `Patch` classifies the tool for the
+RLM automatically, with no extra config or enable call:
+
+```python
+import dspy
+from dspy_agent_tools import read_file, tool
+
+
+@tool(speculative=True, deterministic=True, latency_hint_ms=200)
+def lookup_ticket(ticket_id: str) -> dict:
+    """Look up one support ticket by id."""
+    ...
+
+
+agent = dspy.RLM("question -> answer", tools=[read_file, lookup_ticket])
+# lookup_ticket is speculative automatically; read_file stays normal
+```
+
+`deterministic=True` marks stable results for reuse and `latency_hint_ms`
+gives the latency-aware scheduler an expected cost; both are optional tuning
+hints. Timeouts, retries, and approvals still apply to speculative calls.
+
+To speculate every user tool by name instead, or customize any default:
+
+```python
+from dspy_agent_tools import Patch, SpeculationConfig
+
+Patch(
+    agent,
+    tools=[read_file, lookup_ticket],
+    speculation=SpeculationConfig(
+        max_inflight=4,
+        max_dispatches_per_turn=30,
+        streaming=True,
+    ),
+)
+
+Patch(agent, speculation=False)  # disable speculation on this agent
+```
+
+Keep writes, shell commands, browser actions, and mutating MCP or memory tools
+out of speculation; read-only is necessary but not sufficient for purity.
+
+Speculation settings survive later `Patch` calls and rebuilds. When `Patch`
+applies both hooks and speculation, it preserves the required order: hooks
+first, then speculation. Use `speculation=False` to disable it, and
+`hooks=False` independently to disable lifecycle hooks.
+
+### Speculation with ReAct agents
+
+Imported construction enables ReAct speculation automatically; `Patch(agent)`
+does the same for existing agents and rebuilds. Tools marked `@tool(speculative=True)` (and any tool opted in with
+`speculate_user_tools=True`) are dispatched through the shared speculation
+store as soon as a native or text tool call is complete; `submit`/`finish`
+internal tools are never speculated. Passing `speculation=False` disables it,
+and settings survive later `Patch` calls and rebuilds:
+
+```python
+import dspy
+from dspy_agent_tools import Patch, SpeculationConfig, tool
+
+
+@tool(speculative=True)
+def lookup_ticket(ticket_id: str) -> dict: ...
+
+
+agent = dspy.ReActV2("question -> answer", tools=[lookup_ticket])
+Patch(agent, speculation=SpeculationConfig(max_inflight=4))
+```
+
+### Speculation with durable RLM agents
+
+Durable RLM agents support both durability and speculative read-only tools.
+Explicitly marked `@tool(speculative=True)` tools are prefetched by the shadow
+pass outside DBOS; when the real call reaches them, the claim or raw result is
+recorded inside a normal DBOS step at that exact workflow point. Recovery and
+replay therefore keep the recorded tool result, retries, events, and step
+ordering. Durable agents use the lazy shadow pass (`streaming=False`) so the
+original predictor remains the durable checkpointed predictor.
+
+Only explicitly marked read-only tools are speculative in a durable RLM.
+`llm_query`/`llm_query_batched` stay on their durable checkpoint path, and
+tools with approvals, `Human` gates, workflow tools, toolbox dispatch, or
+durable-object calls are never speculated. All other tools keep their normal
+durable wrappers.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

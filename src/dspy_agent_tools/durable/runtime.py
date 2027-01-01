@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 from ._dbos import load_dbos
@@ -16,6 +17,15 @@ if TYPE_CHECKING:
     from dbos import DBOS, DBOSClient, Serializer
 
 DEFAULT_APP_NAME = "dspy-agent-tools"
+
+
+def _otel_tracer_provider_configured() -> bool:
+    """Return whether a real OpenTelemetry ``TracerProvider`` is installed."""
+    if find_spec("opentelemetry") is None:
+        return False
+    from opentelemetry import trace
+
+    return not isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider)
 
 
 def _live_instance() -> DBOS | None:
@@ -41,6 +51,8 @@ class RuntimeConfig:
     application_version: str | None = None
     executor_id: str | None = None
     log_level: str | None = None
+    enable_otlp: bool | None = None
+    otlp_traces_endpoints: tuple[str, ...] | None = None
     verbose: bool = False
     authorizer: Callable[[str, str, str | None, dict[str, Any] | None], bool] | None = (
         None
@@ -67,6 +79,8 @@ class _Runtime:
         application_version: str | None = None,
         executor_id: str | None = None,
         log_level: str | None = None,
+        enable_otlp: bool | None = None,
+        otlp_traces_endpoints: Sequence[str] | None = None,
         verbose: bool | None = None,
         authorizer: (
             Callable[[str, str, str | None, dict[str, Any] | None], bool] | None
@@ -92,6 +106,14 @@ class _Runtime:
                 executor_id if executor_id is not None else self.config.executor_id
             ),
             log_level=log_level or self.config.log_level,
+            enable_otlp=(
+                enable_otlp if enable_otlp is not None else self.config.enable_otlp
+            ),
+            otlp_traces_endpoints=(
+                tuple(otlp_traces_endpoints)
+                if otlp_traces_endpoints is not None
+                else self.config.otlp_traces_endpoints
+            ),
             verbose=verbose if verbose is not None else self.config.verbose,
             authorizer=(
                 authorizer if authorizer is not None else self.config.authorizer
@@ -285,6 +307,25 @@ class _Runtime:
             config["serializer"] = self.serializer
             self._apply_verbosity(self.config.verbose)
             DBOS(config=config)
+            enable_otlp = self.config.enable_otlp
+            if enable_otlp is None:
+                enable_otlp = _otel_tracer_provider_configured() or bool(
+                    self.config.otlp_traces_endpoints
+                )
+            if enable_otlp:
+                DBOS.tracer.config(
+                    {
+                        "name": self.config.name,
+                        "telemetry": {
+                            "disable_otlp": False,
+                            "OTLPExporter": {
+                                "tracesEndpoint": list(
+                                    self.config.otlp_traces_endpoints or ()
+                                )
+                            },
+                        },
+                    }
+                )
 
     def _launch(self) -> None:
         live = _live_instance()

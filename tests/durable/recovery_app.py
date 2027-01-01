@@ -23,23 +23,23 @@ TOOL_CALLS = HERE / "tool_calls.txt"
 WID = HERE / "wid.txt"
 CRASHED = HERE / "crashed"
 
+
+def react_call(name: str, args: dict | None = None, thought: str | None = None) -> dict:
+    return {
+        "next_thought": thought or name,
+        "tool_calls": {"tool_calls": [{"name": name, "args": args or {}}]},
+    }
+
+
 ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "looked it up", "answer": "Sunny in Paris"},
-    "observation_1": {
+    "Turn 3 of": {
         "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
+        "tool_calls": {
+            "tool_calls": [{"name": "submit", "args": {"answer": "Sunny in Paris"}}]
+        },
     },
-    "observation_0": {
-        "next_thought": "crash",
-        "next_tool_name": "crash_tool",
-        "next_tool_args": {},
-    },
-    "next_tool_name": {
-        "next_thought": "weather",
-        "next_tool_name": "get_weather",
-        "next_tool_args": {"city": "Paris"},
-    },
+    "Turn 2 of": react_call("crash_tool", thought="crash"),
+    "Turn 1 of": react_call("get_weather", {"city": "Paris"}, thought="weather"),
 }
 
 

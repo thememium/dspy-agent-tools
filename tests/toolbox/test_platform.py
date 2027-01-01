@@ -26,6 +26,8 @@ from dspy_agent_tools import (
 from dspy_agent_tools.developer import CORE, main
 from dspy_agent_tools.eval import Case, ToolEval
 
+from ..helpers import react_call, react_submit
+
 
 @tool(
     name="greet",
@@ -61,11 +63,79 @@ def test_metadata_and_discovery():
         {"timeout": 0},
         {"cache_ttl": 1},
         {"timeout": float("nan")},
+        {"read_only": True, "latency_hint_ms": 0},
+        {"read_only": True, "latency_hint_ms": float("inf")},
     ],
 )
 def test_invalid_spec(kwargs):
     with pytest.raises(ValueError):
         ToolSpec(**kwargs)
+
+
+@pytest.mark.parametrize("hint", [True, "fast"])
+def test_latency_hint_must_be_number(hint):
+    with pytest.raises(TypeError, match="latency_hint_ms must be a number"):
+        ToolSpec(read_only=True, latency_hint_ms=hint)
+
+
+def test_tool_annotation_records_speculation_metadata():
+    @tool(
+        speculative=True,
+        deterministic=True,
+        latency_hint_ms=200,
+    )
+    def lookup(query: str) -> str:
+        return query
+
+    from dspy_agent_tools.spec import spec_of
+
+    spec = spec_of(lookup)
+    assert spec.speculative is True
+    assert spec.read_only is True
+    assert spec.deterministic is True
+    assert spec.latency_hint_ms == 200
+
+
+def test_tools_need_explicit_speculative_opt_in():
+    assert ToolSpec().speculative is False
+    assert ToolSpec(read_only=True).speculative is False
+    opted_in = ToolSpec(speculative=True)
+    assert opted_in.speculative is True
+    assert opted_in.read_only is True
+
+
+def test_builtin_local_read_only_tools_are_marked_speculative():
+    from dspy_agent_tools import (
+        bash_exec,
+        bash_find,
+        bash_find_batch,
+        bash_glob,
+        bash_glob_batch,
+        bash_ls,
+        bash_ripgrep,
+        bash_ripgrep_batch,
+        read_file,
+        web_news,
+        web_search,
+        write_file,
+    )
+    from dspy_agent_tools.spec import spec_of
+
+    for fn in (
+        read_file,
+        bash_ls,
+        bash_ripgrep,
+        bash_ripgrep_batch,
+        bash_find,
+        bash_find_batch,
+        bash_glob,
+        bash_glob_batch,
+    ):
+        spec = spec_of(fn)
+        assert spec.read_only is True
+        assert spec.speculative is True
+    for fn in (web_search, web_news, bash_exec, write_file):
+        assert spec_of(fn).speculative is False
 
 
 @pytest.mark.parametrize("mode", [None, "code", "search"])
@@ -219,15 +289,7 @@ def test_mcp_round_trip():
 def test_eval_react():
     box = Toolbox([hello])
     lm = DummyLM(
-        [
-            {
-                "next_thought": "greet",
-                "next_tool_name": "greet",
-                "next_tool_args": {"name": "Ada"},
-            },
-            {"next_thought": "done", "next_tool_name": "finish", "next_tool_args": {}},
-            {"reasoning": "greeted", "answer": "Hello Ada"},
-        ]
+        [react_call("greet", {"name": "Ada"}), react_submit(answer="Hello Ada")]
     )
     with dspy.context(lm=lm):
 

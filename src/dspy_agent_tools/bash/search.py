@@ -72,6 +72,7 @@ def _run_search(
     ],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
@@ -122,6 +123,7 @@ def bash_ripgrep(pattern: str, path: str = ".", options: str = "-n") -> str:
     aliases=["multiple regex searches"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
@@ -179,6 +181,7 @@ def bash_ripgrep_batch(searches: list[dict[str, str]]) -> str:
     aliases=["locate files by name", "recursive filenames"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_find(pattern: str | None = None, path: str = ".", options: str = "") -> str:
@@ -226,6 +229,7 @@ def bash_find(pattern: str | None = None, path: str = ".", options: str = "") ->
     aliases=["multiple filename searches"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_find_batch(searches: list[dict[str, str]]) -> str:
@@ -278,6 +282,7 @@ def bash_find_batch(searches: list[dict[str, str]]) -> str:
     aliases=["wildcard", "match path pattern"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
@@ -329,6 +334,7 @@ def bash_glob(pattern: str, path: str = ".", options: str = "") -> str:
     aliases=["multiple wildcard patterns"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_glob_batch(searches: list[dict[str, str]]) -> str:

@@ -14,6 +14,7 @@ import dspy
 
 from dspy_agent_tools import MemoryStore, Patch, Toolbox
 
+from ..helpers import react_submit
 from .helpers import by_name
 
 
@@ -242,6 +243,13 @@ def test_real_extract_uses_sdk_extraction(tmp_path, monkeypatch):
     assert results[0]["memory_type"] == "lesson"
 
 
+def test_infer_inputs_from_history_ignores_non_mapping_entries():
+    from dspy_agent_tools.memory.tools import _infer_inputs_from_history
+
+    result = SimpleNamespace(history=SimpleNamespace(messages=[object()]))
+    assert _infer_inputs_from_history(result, ["question"]) == {}
+
+
 def test_remember_run_uses_dspy_signature_and_prediction(tmp_path, monkeypatch):
     from dspy_lancedb_memory import store as sdk_store
     from dspy_lancedb_memory.models import MemoryItem
@@ -301,16 +309,7 @@ def test_remember_run_infers_react_inputs_from_trace(tmp_path, monkeypatch):
             )
 
     monkeypatch.setattr(sdk_store, "MemoryExtractor", DummyExtractor)
-    lm = DummyLM(
-        [
-            {
-                "next_thought": "finish",
-                "next_tool_name": "finish",
-                "next_tool_args": {},
-            },
-            {"reasoning": "done", "answer": "final answer"},
-        ]
-    )
+    lm = DummyLM([react_submit(answer="final answer")])
 
     with dspy.context(lm=lm, trace=[]):
         agent = dspy.ReAct(QA, tools=[])

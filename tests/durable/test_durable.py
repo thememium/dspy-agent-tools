@@ -25,6 +25,7 @@ from dspy_agent_tools import (
     Run,
     Toolbox,
     Worker,
+    tool,
 )
 from dspy_agent_tools.durable import human as human_module
 from dspy_agent_tools.durable.exceptions import (
@@ -40,6 +41,7 @@ def _dbos_api(name: str) -> Any:
     return getattr(Durable, name)
 
 
+from ..helpers import react_call, react_submit
 from .helpers import KeyedLM, wait_for_pending
 
 
@@ -51,7 +53,7 @@ def _react(signature: str, tools: list[object]) -> Any:
 
 def _durable_object_counter() -> Any:
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
 
     object_name = unique_name("counter")
@@ -69,82 +71,31 @@ def _durable_object_counter() -> Any:
 
 
 BUMP_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "done", "answer": "done"},
-    "observation_0": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
-    "next_tool_name": {
-        "next_thought": "bump",
-        "next_tool_name": "bump",
-        "next_tool_args": {"by": 2},
-    },
+    "Turn 2 of": react_submit(answer="done"),
+    "Turn 1 of": react_call("bump", {"by": 2}),
 }
 
 
 REACT_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "looked it up", "answer": "Sunny in Paris"},
-    "observation_1": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
-    "observation_0": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
-    "next_tool_name": {
-        "next_thought": "weather",
-        "next_tool_name": "get_weather",
-        "next_tool_args": {"city": "Paris"},
-    },
+    "Turn 2 of": react_submit(answer="Sunny in Paris"),
+    "Turn 1 of": react_call("get_weather", {"city": "Paris"}),
 }
 
 WRITE_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "wrote", "answer": "written"},
-    "observation_0": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
-    "next_tool_name": {
-        "next_thought": "write",
-        "next_tool_name": "write_file",
-        "next_tool_args": {"path": "x.txt"},
-    },
+    "Turn 2 of": react_submit(answer="written"),
+    "Turn 1 of": react_call("write_file", {"path": "x.txt"}),
 }
 
 DIRECT_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "direct", "answer": "Sunny in Paris"},
-    "next_tool_name": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
+    "<turn_budget>": react_submit(answer="Sunny in Paris"),
+    "<answer>": {"answer": "Sunny in Paris"},
 }
 
 ASK_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "asked", "answer": "used develop"},
-    "observation_1": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
-    "observation_0": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
-    "next_tool_name": {
-        "next_thought": "ask",
-        "next_tool_name": "ask_human",
-        "next_tool_args": {
-            "question": "Which branch?",
-            "choices": ["main", "develop"],
-        },
-    },
+    "Turn 2 of": react_submit(answer="used develop"),
+    "Turn 1 of": react_call(
+        "ask_human", {"question": "Which branch?", "choices": ["main", "develop"]}
+    ),
 }
 
 
@@ -178,7 +129,7 @@ def test_rlm_tools_are_instrumented_in_place():
     Durable(module, name=unique_name("rlm"))
     wrapped = module._user_tools["lookup"]
     assert wrapped is not original
-    assert wrapped.func.__durable_tool__ is True
+    assert getattr(wrapped.func, "__durable_tool__", False) is True
     assert module.tools["lookup"] is wrapped
 
 
@@ -197,7 +148,7 @@ def test_rlm_prepare_forwards_newer_signature():
     Durable(module, name=unique_name("rlm-prepare"))
     tools = module._prepare_execution_tools(None, False)
     assert calls == [False]
-    assert tools["llm_query"].__durable_tool__ is True
+    assert getattr(tools["llm_query"], "__durable_tool__", False) is True
 
 
 def test_rlm_batched_queries_checkpoint_each_prompt():
@@ -227,6 +178,30 @@ def test_rlm_batched_queries_checkpoint_each_prompt():
     names = [step["function_name"] for step in run.steps()]
     assert any(name.endswith("llm_query_batched:0") for name in names)
     assert any(name.endswith("llm_query_batched:1") for name in names)
+
+
+def test_durable_rlm_speculative_read_only_hook_checkpoints_as_step():
+    calls: list[str] = []
+
+    @tool(speculative=True, deterministic=True)
+    def lookup(query: str) -> str:
+        calls.append(query)
+        return f"value:{query}"
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    Durable(rlm, name=unique_name("durable-spec-hook"))
+    hook = rlm._speculator.hooks()["lookup"]
+
+    class Caller(dspy.Module):
+        def forward(self, question: str) -> Any:
+            return dspy.Prediction(answer=hook(question))
+
+    agent = Durable(Caller(), name=unique_name("durable-spec-caller"))
+    run = agent.start(question="x")
+    assert run.result().answer == "value:x"
+    names = [step["function_name"] for step in run.steps()]
+    assert "lookup" in names
+    assert calls == ["x"]
 
 
 def test_patch_accepts_durable_rlm_and_reinstruments():
@@ -261,7 +236,7 @@ def test_react_agent_checkpoints_llm_and_tool_calls():
 
     assert run.result().answer == "Sunny in Paris"
     assert calls == ["Paris"]
-    assert lm.calls == 3  # two ReAct turns and the final extract
+    assert lm.calls == 2  # two ReAct turns: tool call and submit
 
     events = list(run.events())
     types = [event.type for event in events]
@@ -289,7 +264,10 @@ def test_react_agent_checkpoints_llm_and_tool_calls():
     llm_completed = next(
         event for event in events if event.type == EventType.LLM_COMPLETED
     )
-    assert llm_completed.data["output"]["next_tool_name"] == "get_weather"
+    assert (
+        llm_completed.data["output"]["tool_calls"]["tool_calls"][0]["name"]
+        == "get_weather"
+    )
     assert llm_completed.data["llm"]
 
     steps = run.steps()
@@ -312,12 +290,12 @@ def test_react_agent_checkpoints_llm_and_tool_calls():
     llm_steps = [
         step for step in steps if step["function_name"].startswith(f"{agent.name}:llm:")
     ]
-    assert len(llm_steps) == 3
+    assert len(llm_steps) == 2
     first_llm = llm_steps[0]["output"]
     assert first_llm["predictor"] == "react"
     assert first_llm["output_type"] == "prediction"
     assert first_llm["input"]["kwargs"]["question"] == "What is the weather?"
-    assert first_llm["output"]["next_tool_name"] == "get_weather"
+    assert first_llm["output"]["tool_calls"]["tool_calls"][0]["name"] == "get_weather"
     assert first_llm["llm"]
     # The DBOS viewer renders this envelope as plain data, not a Python pickle.
     json.dumps(first_llm)
@@ -349,14 +327,7 @@ def test_workflow_tool_decorator_runs_wrapper_at_workflow_level():
         """Bump the durable counter."""
         return counter.bump(3)
 
-    answers = {
-        **BUMP_ANSWERS,
-        "next_tool_name": {
-            "next_thought": "bump",
-            "next_tool_name": "bump",
-            "next_tool_args": {},
-        },
-    }
+    answers = {**BUMP_ANSWERS, "Turn 1 of": react_call("bump")}
     dspy.configure(lm=KeyedLM(answers))
     agent = Durable(
         _react("question -> answer", [bump]),
@@ -378,9 +349,9 @@ def test_rlm_accepts_durable_object_workflow_method_tool():
     Counter = _durable_object_counter()
     counter = Counter.ref("rlm-bound")
     answers = {
-        "1/4": {"reasoning": "bump", "code": "result = bump(by=4)"},
-        "2/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(result))"},
-        "3/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(result))"},
+        "1/4": {"plan": "bump", "code": "result = bump(by=4)"},
+        "2/4": {"plan": "submit", "code": "SUBMIT(answer=str(result))"},
+        "3/4": {"plan": "submit", "code": "SUBMIT(answer=str(result))"},
     }
     dspy.configure(lm=KeyedLM(answers))
     agent = Durable(
@@ -398,7 +369,7 @@ def test_rlm_accepts_durable_object_workflow_method_tool():
 
 def test_durable_object_module_public_api_and_signature_pickle():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
     from dspy.signatures.signature import make_signature
 
@@ -457,16 +428,7 @@ def test_durable_class_module_public_api_and_configured_instance():
 async def test_durable_class_module_runs_configured_instance_workflow(launched_runtime):
     from dspy_agent_tools import DurableClassModule
 
-    dspy.configure(
-        lm=KeyedLM(
-            {
-                "[[ ## answer ## ]]": {
-                    "reasoning": "direct",
-                    "answer": "42",
-                }
-            }
-        )
-    )
+    dspy.configure(lm=KeyedLM({"<answer>": {"plan": "direct", "answer": "42"}}))
 
     @DBOS.dbos_class(unique_name("class-module"))
     class QuestionModule(DurableClassModule):
@@ -499,7 +461,7 @@ def test_optional_exports_raise_attribute_error_for_unknown_names():
 
 def test_durable_object_module_ref_forwards_constructor_args():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("ref-args"))
@@ -525,7 +487,7 @@ def test_durable_object_module_ref_forwards_constructor_args():
 
 def test_durable_object_module_ref_handles_nested_and_inherited_inits():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("ref-argless-super"))
@@ -563,10 +525,10 @@ def test_durable_object_module_ref_handles_nested_and_inherited_inits():
 
 def test_durable_object_module_runs_workflow_with_durable_state(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
-    dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
+    dspy.configure(lm=KeyedLM({"<answer>": {"answer": "42"}}))
     object_name = unique_name("question-agent")
 
     @DBOS.durable_object(object_name)
@@ -601,7 +563,7 @@ def test_durable_object_module_runs_workflow_with_durable_state(launched_runtime
 
 def test_durable_wraps_durable_object_module_with_nested_react_tools(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
@@ -648,7 +610,7 @@ def test_durable_wraps_durable_object_module_with_nested_react_tools(launched_ru
 )
 def test_durable_wraps_durable_object_module_with_rlm(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
@@ -675,11 +637,11 @@ def test_durable_wraps_durable_object_module_with_rlm(launched_runtime):
 
     answers = {
         "1/4": {
-            "reasoning": "call tool",
+            "plan": "call tool",
             "code": "out = get_weather(city='Paris')",
         },
-        "2/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(out))"},
-        "3/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(out))"},
+        "2/4": {"plan": "submit", "code": "SUBMIT(answer=str(out))"},
+        "3/4": {"plan": "submit", "code": "SUBMIT(answer=str(out))"},
     }
     dspy.configure(lm=KeyedLM(answers))
     agent_obj = WeatherAgent.ref("session-1")
@@ -703,11 +665,11 @@ def test_durable_wraps_durable_object_module_with_rlm(launched_runtime):
 def rlm_weather_lm():
     answers = {
         "1/4": {
-            "reasoning": "call tool",
+            "plan": "call tool",
             "code": "out = get_weather(city='Paris')",
         },
-        "2/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(out))"},
-        "3/4": {"reasoning": "submit", "code": "SUBMIT(answer=str(out))"},
+        "2/4": {"plan": "submit", "code": "SUBMIT(answer=str(out))"},
+        "3/4": {"plan": "submit", "code": "SUBMIT(answer=str(out))"},
     }
     lm = KeyedLM(answers)
     dspy.configure(lm=lm)
@@ -723,7 +685,7 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
     style, rlm_weather_lm, launched_runtime
 ):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
@@ -772,10 +734,10 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
 
 def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
-    dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
+    dspy.configure(lm=KeyedLM({"<answer>": {"answer": "42"}}))
 
     @Durable.durable_object(unique_name("dbos-wf-forward"))
     class QuestionAgent(DurableObjectModule):
@@ -805,10 +767,10 @@ def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
 
 def test_durable_wraps_module_with_durable_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
-    dspy.configure(lm=KeyedLM({"[[ ## answer ## ]]": {"answer": "42"}}))
+    dspy.configure(lm=KeyedLM({"<answer>": {"answer": "42"}}))
 
     @Durable.durable_object(unique_name("durable-wf-forward"))
     class QuestionAgent(DurableObjectModule):
@@ -840,7 +802,7 @@ async def test_durable_wraps_module_with_dbos_workflow_aforward(
     direct_answers_lm, launched_runtime
 ):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("dbos-wf-aforward"))
@@ -875,7 +837,7 @@ async def test_durable_wraps_module_with_durable_workflow_aforward(
     direct_answers_lm, launched_runtime
 ):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("durable-wf-aforward"))
@@ -1043,17 +1005,8 @@ def test_operation_id_is_stable_inside_a_step():
     module = _react("question -> answer", tools=[identify])
     # Make the model call `identify` instead of `get_weather`.
     lm.answers = {
-        "[[ ## answer ## ]]": {"reasoning": "r", "answer": "done"},
-        "observation_0": {
-            "next_thought": "done",
-            "next_tool_name": "finish",
-            "next_tool_args": {},
-        },
-        "next_tool_name": {
-            "next_thought": "identify",
-            "next_tool_name": "identify",
-            "next_tool_args": {},
-        },
+        "Turn 2 of": react_submit(answer="done"),
+        "Turn 1 of": react_call("identify"),
     }
     agent = Durable(module, name=unique_name("operation"))
     run = agent.start(question="?")
@@ -1749,7 +1702,7 @@ def test_create_schedule_dbos_workflow_and_function_styles():
 
 def test_durable_object_method_scheduling_and_queue_partition():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
 
     object_name = unique_name("scheduled-object")

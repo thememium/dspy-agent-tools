@@ -110,7 +110,8 @@ def bash_curl(url: str, options: str = "-sSL") -> str:
     family="shell",
     aliases=["read webpage", "extract article", "download URL", "markdown"],
     effects=["network"],
-    read_only=False,
+    read_only=True,
+    speculative=True,
 )
 @dual
 def bash_fetch(url: str, options: str = "-sSL") -> str:
@@ -203,6 +204,7 @@ def bash_fetch(url: str, options: str = "-sSL") -> str:
     aliases=["list directory", "folder contents"],
     effects=["read"],
     read_only=True,
+    speculative=True,
 )
 @dual
 def bash_ls(path: str = ".", options: str = "-la") -> str:

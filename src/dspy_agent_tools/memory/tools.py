@@ -7,6 +7,7 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
+from ..spec import tool
 from ..utils.call import dual
 from ..utils.dspy import load_tool
 from .render import (
@@ -117,6 +118,20 @@ def _merge_inputs(
     if inputs:
         values.update(inputs)
     return values
+
+
+def _infer_inputs_from_history(
+    result: Any, input_names: Sequence[str]
+) -> dict[str, Any]:
+    """Recover original inputs recorded on a DSPy 3.5+ ReAct ``History``."""
+    history = getattr(result, "history", None)
+    messages = getattr(history, "messages", None)
+    if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)):
+        return {}
+    first = messages[0] if messages else None
+    if not isinstance(first, Mapping):
+        return {}
+    return {name: first[name] for name in input_names if name in first}
 
 
 def _infer_inputs_from_trace(
@@ -678,11 +693,15 @@ class MemoryStore(list):
         provided = _merge_inputs(inputs, input_values)
         missing = [name for name in input_names if name not in provided]
         if missing:
-            inferred = _infer_inputs_from_trace(
-                input_names,
-                output_names,
-                output_values,
-            )
+            inferred = _infer_inputs_from_history(result, input_names)
+            if not all(name in inferred for name in missing):
+                traced = _infer_inputs_from_trace(
+                    input_names,
+                    output_names,
+                    output_values,
+                )
+                for name, value in traced.items():
+                    inferred.setdefault(name, value)
             for name in missing:
                 if name in inferred:
                     provided[name] = inferred[name]
@@ -775,6 +794,7 @@ def _build_tools(
     names: Mapping[str, str],
     tool_cls: type[Tool],
 ) -> list[Tool]:
+    @tool(read_only=True, speculative=True)
     @dual
     def search_tool(
         query: str,
@@ -790,11 +810,13 @@ def _build_tools(
             metadata_filter=metadata_filter,
         )
 
+    @tool(read_only=True, speculative=True)
     @dual
     def get_tool(memory_id: str) -> Any:
         """Retrieve a specific memory."""
         return store.get(memory_id)
 
+    @tool(read_only=True, speculative=True)
     @dual
     def list_tool(
         memory_type: str | None = None,
@@ -839,6 +861,7 @@ def _build_tools(
         """Correct an existing memory while preserving history."""
         return store.update(memory_id=memory_id, content=content)
 
+    @tool(read_only=True, speculative=True)
     @dual
     def history_tool(memory_id: str) -> Any:
         """Retrieve previous versions of a memory."""

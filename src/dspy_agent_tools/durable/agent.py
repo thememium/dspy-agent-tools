@@ -7,7 +7,7 @@ import functools
 import importlib
 import inspect
 import logging
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import datetime
 from typing import (
@@ -21,8 +21,10 @@ from typing import (
     overload,
 )
 
+from ..spec import spec_of
 from ._dbos import dbos_version as installed_dbos_version
 from ._dbos import load_dbos
+from ._tracing import set_span_attributes
 from .context import (
     check_pause,
     check_pause_async,
@@ -59,6 +61,7 @@ from .schedule import (
 from .tool import (
     _running_loop,
     call_tool,
+    call_tool_async,
     checkpoint_value,
     is_durable_tool,
     is_workflow_tool,
@@ -404,11 +407,12 @@ class DurableAgent:
         module = module or self.module
         assert module is not None
         callbacks = list(self._base_recover_callbacks)
-        self._patch_predictors(module)
         for submodule in _submodules(module):
             self._patch_tools(submodule, callbacks)
             self._patch_rlm_helpers(submodule)
             self._collect_recovery(submodule, callbacks)
+            self._configure_rlm_speculation(submodule)
+        self._patch_predictors(module)
         vars(module)["__durable_recovery_callbacks__"] = callbacks
 
     def _patch_predictors(self, module: Module | None = None) -> None:
@@ -476,6 +480,7 @@ class DurableAgent:
         else:
             return
         wrapped: dict[str, Any] = {}
+        eligible: set[str] = set()
         for name, tool in tools.items():
             catalog = getattr(
                 getattr(tool, "func", tool), "__durable_toolbox_catalog__", None
@@ -491,16 +496,26 @@ class DurableAgent:
                 or getattr(getattr(tool, "func", tool), "__human__", None) is not None
             ):
                 wrapped[name] = tool
+                func = getattr(tool, "func", tool)
+                if getattr(func, "__durable_agent_speculative__", False):
+                    eligible.add(name)
                 continue
             approval = self._approval_for(name, tool)
-            wrapped[name] = wrap_tool(
+            wrapped_tool = wrap_tool(
                 tool,
                 name=name,
                 retries=self.retries,
                 retry_on=self.retry_on,
                 approval=True if approval else None,
             )
+            spec = spec_of(tool)
+            if spec.speculative and spec.read_only and not approval:
+                func = getattr(wrapped_tool, "func", wrapped_tool)
+                vars(func)["__durable_agent_speculative__"] = True
+                eligible.add(name)
+            wrapped[name] = wrapped_tool
         setattr(module, attribute, wrapped)
+        vars(module)["__durable_speculative_tools__"] = frozenset(eligible)
 
     def _wrap_toolbox_tool(
         self, tool: Any, catalog: dict[str, Any], callbacks: list[Any]
@@ -611,7 +626,6 @@ class DurableAgent:
         vars(module)["_prepare_execution_tools"] = prepare_durable
         vars(module)["__durable_rlm__"] = True
         self._patch_facade_call()
-        self._disable_rlm_speculation(module)
 
     def _wrap_llm_helper(
         self, function: Callable[..., Any], step_name: str
@@ -685,6 +699,158 @@ class DurableAgent:
         vars(call)["__durable_patched__"] = True
         invocation_type.call = call
 
+    def _configure_rlm_speculation(self, module: Module) -> None:
+        """Keep durable speculation limited to explicitly speculative read-only tools.
+
+        Speculative prefetch runs the pure tool outside DBOS; the real call at
+        the workflow checkpoint invokes the claim hook inside its own DBOS step,
+        so the chosen result is always checkpointed at the exact call point.
+        Built-in LLM helpers, approvals, workflow tools, toolbox tools, and
+        non-speculative tools stay on their normal durable paths.
+        """
+        prepare = getattr(module, "_prepare_execution_tools", None)
+        if not callable(prepare):
+            return
+        try:
+            hooks = importlib.import_module("dspy_rlm_hooks")
+        except ImportError:
+            return
+        if getattr(hooks, "enable_rlm_speculation", None) is None:
+            self._disable_rlm_speculation(module)
+            return
+        try:
+            from ..patch import patch as patch_module
+
+            settings = patch_module._speculation_settings(module)
+            if not settings.enabled:
+                self._disable_rlm_speculation(module)
+                return
+            spec = getattr(module, "_speculator", None)
+            config = settings.config
+            if config is not None and getattr(config, "streaming", False):
+                # Streaming speculation replaces generate_action with a
+                # streamify wrapper; durable runs keep the original predictor
+                # so predictor checkpoint names and replay stay stable.
+                model_copy = getattr(config, "model_copy", None)
+                if callable(model_copy):
+                    updated = model_copy(update={"streaming": False})
+                else:
+                    updated = copy.copy(config)
+                    updated.streaming = False
+                settings = patch_module._SpeculationSettings(
+                    config=updated,
+                    enabled=True,
+                )
+                patch_module._disable_speculation(module)
+                spec = None
+                vars(module)[patch_module._SPECULATION_ATTR] = settings
+            if spec is None:
+                patch_module._ensure_rlm_defaults(module)
+                spec = getattr(module, "_speculator", None)
+            if spec is None:
+                patch_module._enable_speculation(module, settings)
+                spec = getattr(module, "_speculator", None)
+            if spec is None:
+                self._disable_rlm_speculation(module)
+                return
+
+            tools = getattr(module, "_user_tools", None)
+            if not isinstance(tools, dict):
+                tools = getattr(module, "tools", {})
+            eligible: dict[str, Any] = {}
+            for name in vars(module).get("__durable_speculative_tools__", ()):
+                tool = tools.get(name)
+                if tool is None:
+                    continue
+                spec_obj = spec_of(tool)
+                if not (spec_obj.speculative and spec_obj.read_only):
+                    continue
+                eligible[name] = (tool, spec_obj)
+            for name in spec.registry.names():
+                entry = spec.registry.get(name)
+                if entry is None or name in eligible:
+                    continue
+                entry.speculatable = False
+                entry.pure = False
+            for name, (tool, spec_obj) in eligible.items():
+                func = inspect.unwrap(getattr(tool, "func", tool))
+                is_async = inspect.iscoroutinefunction(func)
+                entry = spec.registry.get(name)
+                latency = float(spec_obj.latency_hint_ms or 1000.0)
+                if entry is None:
+                    entry = spec.registry.register(
+                        name,
+                        func,
+                        speculatable=True,
+                        pure=True,
+                        deterministic=bool(spec_obj.deterministic),
+                        latency_hint_ms=latency,
+                    )
+                entry.fn = func
+                entry.is_async = is_async
+                entry.speculatable = True
+                entry.pure = True
+                entry.deterministic = bool(spec_obj.deterministic)
+                entry.latency_hint_ms = latency
+            self._install_durable_claim_hooks(module, spec)
+        except Exception:
+            logger.debug("could not configure durable RLM speculation", exc_info=True)
+            self._disable_rlm_speculation(module)
+
+    def _install_durable_claim_hooks(self, module: Module, spec: Any) -> None:
+        if getattr(spec, "_durable_claim_hooks_installed", False):
+            return
+        original_hooks = spec.hooks
+        agent = self
+
+        def hooks() -> dict[str, Any]:
+            base = original_hooks()
+            eligible = vars(module).get("__durable_speculative_tools__", ())
+            for name in eligible:
+                hook = base.get(name)
+                if hook is not None:
+                    base[name] = agent._durable_claim_hook(name, hook)
+            return base
+
+        spec.hooks = hooks
+        spec._durable_claim_hooks_installed = True
+
+    def _durable_claim_hook(self, name: str, base_hook: Any) -> Any:
+        """Run the claim hook inside a durable step at the real call point."""
+        if inspect.iscoroutinefunction(base_hook):
+
+            @functools.wraps(base_hook)
+            async def async_hook(*args: Any, **kwargs: Any) -> Any:
+                async def body(*call_args: Any, **call_kwargs: Any) -> Any:
+                    return await base_hook(*call_args, **call_kwargs)
+
+                return await call_tool_async(
+                    body,
+                    args,
+                    kwargs,
+                    name=name,
+                    retries=self.retries,
+                    retry_on=self.retry_on,
+                )
+
+            return async_hook
+
+        @functools.wraps(base_hook)
+        def hook(*args: Any, **kwargs: Any) -> Any:
+            def body(*call_args: Any, **call_kwargs: Any) -> Any:
+                return base_hook(*call_args, **call_kwargs)
+
+            return call_tool(
+                body,
+                args,
+                kwargs,
+                name=name,
+                retries=self.retries,
+                retry_on=self.retry_on,
+            )
+
+        return hook
+
     def _disable_rlm_speculation(self, module: Module) -> None:
         try:
             hooks = importlib.import_module("dspy_rlm_hooks")
@@ -746,7 +912,7 @@ class DurableAgent:
                     rendered = checkpoint_value(output)
                     output_type = "value"
                     usage = None
-                return {
+                payload = {
                     _LLM_CHECKPOINT: True,
                     "predictor": path,
                     "input": {
@@ -761,6 +927,12 @@ class DurableAgent:
                     "usage": usage,
                     "llm": jsonable(responses),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=payload["output"],
+                    llm=payload["llm"],
+                )
+                return payload
 
             result = DBOS.run_step(
                 _step_options(step_name, self.retries, getattr(self, "retry_on", None)),
@@ -844,7 +1016,7 @@ class DurableAgent:
                     rendered = checkpoint_value(output)
                     output_type = "value"
                     usage = None
-                return {
+                payload = {
                     _LLM_CHECKPOINT: True,
                     "predictor": path,
                     "input": {
@@ -859,6 +1031,12 @@ class DurableAgent:
                     "usage": usage,
                     "llm": jsonable(responses),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=payload["output"],
+                    llm=payload["llm"],
+                )
+                return payload
 
             result = await DBOS.run_step_async(
                 _step_options(step_name, self.retries, getattr(self, "retry_on", None)),
@@ -914,6 +1092,7 @@ class DurableAgent:
             input_data = jsonable(inputs)
             emit(EventType.RUN_STARTED, agent=self.name, input=input_data)
             set_workflow_event("agent.input", input_data)
+            set_span_attributes(input=input_data)
             try:
                 module = self._module_for_run(factory_positional, factory_keywords)
                 for recovery in vars(module)["__durable_recovery_callbacks__"]:
@@ -943,6 +1122,7 @@ class DurableAgent:
                 output=output_data,
             )
             set_workflow_event("agent.output", output_data)
+            set_span_attributes(output=output_data)
             return result
 
     def _call_module(self, module: Module, inputs: dict[str, Any]) -> Any:
@@ -1574,6 +1754,8 @@ class Durable(metaclass=_DurableMeta):
         application_version: str | None = None,
         executor_id: str | None = None,
         log_level: str | None = None,
+        enable_otlp: bool | None = None,
+        otlp_traces_endpoints: Sequence[str] | None = None,
         verbose: bool | None = None,
         authorizer: (
             Callable[[str, str, str | None, dict[str, Any] | None], bool] | None
@@ -1583,6 +1765,14 @@ class Durable(metaclass=_DurableMeta):
 
         ``verbose=False`` (the default) keeps DBOS INFO logs and DSPy's
         direct-``forward`` warning quiet. Set ``verbose=True`` to see them.
+
+        DBOS OpenTelemetry workflow and step spans turn on automatically when
+        a ``TracerProvider`` is already installed (for example by
+        ``dspy_agent_tools.otel()``) or when ``otlp_traces_endpoints`` is set.
+        Pass ``enable_otlp=False`` to opt out or ``enable_otlp=True`` to force
+        tracing on; with a configured provider DBOS reuses its exporter, while
+        ``otlp_traces_endpoints`` makes DBOS install its own OTLP/HTTP
+        exporter.
 
         Example:
             >>> import os
@@ -1601,6 +1791,8 @@ class Durable(metaclass=_DurableMeta):
             application_version=application_version,
             executor_id=executor_id,
             log_level=log_level,
+            enable_otlp=enable_otlp,
+            otlp_traces_endpoints=otlp_traces_endpoints,
             verbose=verbose,
             authorizer=authorizer,
         )
@@ -1659,7 +1851,7 @@ class Durable(metaclass=_DurableMeta):
         """Register a ``DurableObjectModule`` subclass as a DBOS durable object.
 
         This is the ``Durable`` spelling of ``@DBOS.durable_object(name)`` so
-        applications do not need to import DBOS directly. Requires DBOS 3.8+.
+        applications do not need to import DBOS directly. Requires DBOS 3.9+.
 
         Example:
             >>> import dspy
@@ -1675,7 +1867,7 @@ class Durable(metaclass=_DurableMeta):
         decorator = getattr(dbos.DBOS, "durable_object", None)
         if decorator is None:
             raise ImportError(
-                "Durable.durable_object requires DBOS 3.8 or newer. "
+                "Durable.durable_object requires DBOS 3.9 or newer. "
                 'Install it with `uv add "dspy-agent-tools[dbos]"`.'
             )
         return decorator(name, serialization_type=serialization_type, **options)

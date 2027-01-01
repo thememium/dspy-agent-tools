@@ -9,6 +9,7 @@ from dspy.utils.dummies import DummyLM
 
 from dspy_agent_tools import MCP, MCPTools, Toolbox
 
+from ..helpers import react_call, react_submit, tool_values
 from .helpers import (
     SERVER,
     _Closer,
@@ -105,22 +106,9 @@ class TestSearchMode:
         box = Toolbox([add], mode="search")
         lm = DummyLM(
             [
-                {
-                    "next_thought": "find the tool",
-                    "next_tool_name": "search_tools",
-                    "next_tool_args": {"query": "add integers"},
-                },
-                {
-                    "next_thought": "call it",
-                    "next_tool_name": "call_tool",
-                    "next_tool_args": {"name": "add", "arguments": {"a": 2, "b": 3}},
-                },
-                {
-                    "next_thought": "done",
-                    "next_tool_name": "finish",
-                    "next_tool_args": {},
-                },
-                {"reasoning": "the tool returned the sum", "answer": "5"},
+                react_call("search_tools", {"query": "add integers"}),
+                react_call("call_tool", {"name": "add", "arguments": {"a": 2, "b": 3}}),
+                react_submit(answer="5"),
             ]
         )
         agent = dspy.ReAct(QA, tools=box, max_iters=3)
@@ -128,7 +116,7 @@ class TestSearchMode:
         with dspy.context(lm=lm):
             prediction = agent(question="what is 2+3?")
 
-        assert "add" in prediction.trajectory["observation_0"]
+        assert "add" in tool_values(prediction)[0]
         assert prediction.answer == "5"
 
     def test_accepts_external_tool_metadata(self):
@@ -185,10 +173,10 @@ class TestCodeMode:
         lm = DummyLM(
             [
                 {
-                    "reasoning": "call add",
+                    "plan": "call add",
                     "code": "print(call_tool('add', {'a': 2, 'b': 3}))",
                 },
-                {"reasoning": "done", "code": "print('answer is 5')"},
+                {"plan": "done", "code": "print('answer is 5')"},
                 {"answer": "5"},
             ]
         )

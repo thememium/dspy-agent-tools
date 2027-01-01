@@ -14,7 +14,7 @@ uv add 'dspy-agent-tools[memory]'
 # or: pip install 'dspy-agent-tools[memory]'
 ```
 
-The extra installs DSPy 3.4.1+ and `dspy-lancedb-memory` (which brings LanceDB,
+The extra installs DSPy 3.5.1+ and `dspy-lancedb-memory` (which brings LanceDB,
 LiteLLM, and PyArrow). Importing `MemoryStore` works without the extra;
 constructing it raises `ImportError` with the install hint.
 

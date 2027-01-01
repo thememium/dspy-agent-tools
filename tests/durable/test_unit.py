@@ -27,10 +27,12 @@ from dspy_agent_tools import (
     EventType,
     Human,
     MCPTools,
+    Patch,
     QuestionRequest,
     Run,
     Schedule,
     Worker,
+    tool,
 )
 from dspy_agent_tools.durable import context
 from dspy_agent_tools.durable import tool as tool_module
@@ -55,15 +57,12 @@ def _dbos_api(name: str) -> Any:
     return getattr(Durable, name)
 
 
+from ..helpers import react_call, react_submit
 from .helpers import KeyedLM, wait_for_pending
 
 DIRECT_ANSWERS = {
-    "[[ ## answer ## ]]": {"reasoning": "direct", "answer": "ok"},
-    "next_tool_name": {
-        "next_thought": "done",
-        "next_tool_name": "finish",
-        "next_tool_args": {},
-    },
+    "<turn_budget>": react_submit(answer="ok"),
+    "<answer>": {"answer": "ok"},
 }
 
 
@@ -95,7 +94,7 @@ def test_durable_object_decorator_requires_dbos_3_8(monkeypatch):
         DBOS = OldDBOS
 
     monkeypatch.setattr(agent_module, "load_dbos", lambda: FakeDBOSModule)
-    with pytest.raises(ImportError, match="3.8"):
+    with pytest.raises(ImportError, match="3.9"):
         Durable.durable_object("OldObject")
 
 
@@ -103,7 +102,7 @@ def _fake_state_module():
     import dbos as dbos_module
 
     if not hasattr(dbos_module.DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools.durable.dspy_module import _AsyncSafeState
 
     return _AsyncSafeState
@@ -272,10 +271,10 @@ def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     import dspy_agent_tools.durable._dbos as dbos_module
 
     monkeypatch.setattr(dbos_module, "find_spec", lambda name: object())
-    monkeypatch.setattr(dbos_module, "version", lambda name: "3.8.0")
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.9.0")
     assert dbos_module.has_dbos_extra()
 
-    monkeypatch.setattr(dbos_module, "version", lambda name: "3.6.0")
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.8.0")
     assert not dbos_module.has_dbos_extra()
 
     monkeypatch.setattr(dbos_module, "version", lambda name: "not-a-version")
@@ -451,6 +450,9 @@ def test_context_outside_workflow():
 
 def test_runtime_helpers(monkeypatch):
     monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    monkeypatch.setattr(
+        runtime_module, "_otel_tracer_provider_configured", lambda: False
+    )
     rt = runtime_module._Runtime()
     assert rt.name == runtime_module.DEFAULT_APP_NAME
     assert rt.resolve_database_url().endswith(".sqlite")
@@ -524,6 +526,152 @@ def test_runtime_helpers(monkeypatch):
     )
     quiet.launch()
     assert "log_level" not in verbose_created["config"]
+
+
+def test_runtime_otel_config(monkeypatch):
+    monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    configured = runtime_module._Runtime()
+    configured.configure(
+        enable_otlp=True,
+        otlp_traces_endpoints=["http://localhost:4318/v1/traces"],
+    )
+    assert configured.config.enable_otlp is True
+    assert configured.config.otlp_traces_endpoints == (
+        "http://localhost:4318/v1/traces",
+    )
+    configured.configure(name="renamed")
+    assert configured.config.enable_otlp is True
+    assert configured.config.otlp_traces_endpoints == (
+        "http://localhost:4318/v1/traces",
+    )
+
+    created: dict[str, Any] = {}
+    tracer_configs: list[dict[str, Any]] = []
+
+    class FakeTracer:
+        @staticmethod
+        def config(config: dict[str, Any]) -> None:
+            tracer_configs.append(config)
+
+    class FakeDBOS:
+        tracer = FakeTracer()
+
+        def __init__(self, *, config: dict[str, Any]) -> None:
+            created["config"] = config
+
+        @staticmethod
+        def launch() -> None:
+            return None
+
+    import dbos
+
+    monkeypatch.setattr(dbos, "DBOS", FakeDBOS)
+    rt = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(
+            name="explicit-otel",
+            enable_otlp=True,
+            otlp_traces_endpoints=("http://localhost:4318/v1/traces",),
+        )
+    )
+    rt.launch()
+    assert "enable_otlp" not in created["config"]
+    assert tracer_configs == [
+        {
+            "name": "explicit-otel",
+            "telemetry": {
+                "disable_otlp": False,
+                "OTLPExporter": {"tracesEndpoint": ["http://localhost:4318/v1/traces"]},
+            },
+        }
+    ]
+
+    tracer_configs.clear()
+    monkeypatch.setattr(
+        runtime_module, "_otel_tracer_provider_configured", lambda: True
+    )
+    auto = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(name="auto-otel")
+    )
+    auto.launch()
+    assert tracer_configs == [
+        {
+            "name": "auto-otel",
+            "telemetry": {
+                "disable_otlp": False,
+                "OTLPExporter": {"tracesEndpoint": []},
+            },
+        }
+    ]
+
+    tracer_configs.clear()
+    disabled = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(name="disabled-otel", enable_otlp=False)
+    )
+    disabled.launch()
+    assert tracer_configs == []
+
+    tracer_configs.clear()
+    monkeypatch.setattr(
+        runtime_module, "_otel_tracer_provider_configured", lambda: False
+    )
+    endpoints_only = runtime_module._Runtime(
+        config=runtime_module.RuntimeConfig(
+            name="endpoints-otel",
+            otlp_traces_endpoints=("http://localhost:4318/v1/traces",),
+        )
+    )
+    endpoints_only.launch()
+    assert tracer_configs == [
+        {
+            "name": "endpoints-otel",
+            "telemetry": {
+                "disable_otlp": False,
+                "OTLPExporter": {"tracesEndpoint": ["http://localhost:4318/v1/traces"]},
+            },
+        }
+    ]
+
+
+def test_otel_tracer_provider_detection(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    monkeypatch.setattr(runtime_module, "find_spec", lambda name: None)
+    assert runtime_module._otel_tracer_provider_configured() is False
+
+    monkeypatch.setattr(runtime_module, "find_spec", lambda name: object())
+    monkeypatch.setattr(
+        otel_trace, "get_tracer_provider", lambda: otel_trace.ProxyTracerProvider()
+    )
+    assert runtime_module._otel_tracer_provider_configured() is False
+
+    monkeypatch.setattr(otel_trace, "get_tracer_provider", lambda: object())
+    assert runtime_module._otel_tracer_provider_configured() is True
+
+
+def test_durable_configure_forwards_otel(monkeypatch):
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        runtime_module.runtime(), "configure", lambda **kwargs: calls.append(kwargs)
+    )
+    Durable.configure(
+        name="my-agents",
+        enable_otlp=True,
+        otlp_traces_endpoints=["http://localhost:4318/v1/traces"],
+    )
+    assert calls == [
+        {
+            "name": "my-agents",
+            "database_url": None,
+            "manage_runtime": None,
+            "application_version": None,
+            "executor_id": None,
+            "log_level": None,
+            "enable_otlp": True,
+            "otlp_traces_endpoints": ["http://localhost:4318/v1/traces"],
+            "verbose": None,
+            "authorizer": None,
+        }
+    ]
 
 
 def test_runtime_adopts_existing_dbos():
@@ -959,7 +1107,7 @@ def test_workflow_tools_detect_durable_object_methods_and_markers():
     import dbos as dbos_module
 
     if not hasattr(dbos_module.DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
 
     DBOS = dbos_module.DBOS
@@ -1037,12 +1185,12 @@ def test_unwrap_workflow_method_handles_malformed_wrappers(monkeypatch):
     def looped() -> int:
         return 1
 
-    looped.__wrapped__ = looped  # ty: ignore[unresolved-attribute]
+    looped.__wrapped__ = looped  # ty: ignore[missing-attribute]
 
     def nulled() -> int:
         return 1
 
-    nulled.__wrapped__ = None  # ty: ignore[unresolved-attribute]
+    nulled.__wrapped__ = None  # ty: ignore[missing-attribute]
     monkeypatch.setattr(tool_module, "_is_durable_object_workflow", lambda _value: True)
     assert tool_module.unwrap_workflow_method(SimpleNamespace(func=looped)) is looped
     assert tool_module.unwrap_workflow_method(SimpleNamespace(func=nulled)) is nulled
@@ -1138,22 +1286,9 @@ def test_async_tool_and_failing_tool_in_react():
         raise RuntimeError("boom")
 
     answers = {
-        "[[ ## answer ## ]]": {"reasoning": "done", "answer": "ok"},
-        "observation_1": {
-            "next_thought": "done",
-            "next_tool_name": "finish",
-            "next_tool_args": {},
-        },
-        "observation_0": {
-            "next_thought": "broken",
-            "next_tool_name": "broken",
-            "next_tool_args": {},
-        },
-        "next_tool_name": {
-            "next_thought": "fetch",
-            "next_tool_name": "fetch",
-            "next_tool_args": {"value": "x"},
-        },
+        "Turn 3 of": react_submit(answer="ok"),
+        "Turn 2 of": react_call("broken", thought="broken"),
+        "Turn 1 of": react_call("fetch", {"value": "x"}, thought="fetch"),
     }
     dspy.configure(lm=KeyedLM(answers))
     agent = Durable(
@@ -1337,8 +1472,21 @@ def test_browser_and_mcp_recovery_hooks(monkeypatch):
 def test_facade_call_passes_through_outside_workflow(monkeypatch):
     from dspy.primitives import facade
 
+    facade_module = cast(Any, facade)
+    if not hasattr(facade_module, "FacadeInvocation"):
+        monkeypatch.setattr(
+            facade_module,
+            "FacadeInvocation",
+            type(
+                "FacadeInvocation",
+                (),
+                {"call": staticmethod(lambda *args, **kwargs: None)},
+            ),
+            raising=False,
+        )
+
     monkeypatch.setattr(
-        facade.FacadeInvocation,
+        facade_module.FacadeInvocation,
         "call",
         lambda invocation, handle, inputs=None: "original",
     )
@@ -1348,11 +1496,12 @@ def test_facade_call_passes_through_outside_workflow(monkeypatch):
             return {}
 
     Durable(FakeRLM(), name=unique_name("facade-pass"))
+    Durable(FakeRLM(), name=unique_name("facade-pass-already-patched"))
     assert (
-        facade.FacadeInvocation.call(cast(Any, SimpleNamespace()), "handle")
+        facade_module.FacadeInvocation.call(cast(Any, SimpleNamespace()), "handle")
         == "original"
     )
-    assert getattr(facade.FacadeInvocation.call, "__durable_patched__", False)
+    assert getattr(facade_module.FacadeInvocation.call, "__durable_patched__", False)
 
     monkeypatch.setattr(agent_module, "current_facade_agent", lambda: "agent")
     monkeypatch.setattr(agent_module, "in_workflow_body", lambda: True)
@@ -1360,7 +1509,10 @@ def test_facade_call_passes_through_outside_workflow(monkeypatch):
     fake_agent = SimpleNamespace(_instrument=instrumented.append)
     monkeypatch.setattr(agent_module, "_agent_for_name", lambda name: fake_agent)
     invocation = SimpleNamespace(_predictors={"handle": "predictor"})
-    assert facade.FacadeInvocation.call(cast(Any, invocation), "handle") == "original"
+    assert (
+        facade_module.FacadeInvocation.call(cast(Any, invocation), "handle")
+        == "original"
+    )
     assert instrumented == ["predictor"]
 
 
@@ -1589,6 +1741,248 @@ def test_speculation_is_disabled_for_durable_rlm(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "dspy_rlm_hooks", Raising)
     Durable(FakeRLM(), name=unique_name("spec-raise"))
+
+
+def test_durable_rlm_keeps_only_explicit_speculative_read_only_tools(monkeypatch):
+    calls: list[Any] = []
+
+    def fake_call_tool(fn, args, kwargs, *, name=None, retries=0, retry_on=None):
+        calls.append(name)
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(agent_module, "call_tool", fake_call_tool)
+
+    @tool(speculative=True, deterministic=True)
+    def lookup(query: str) -> str:
+        calls.append(("tool", query))
+        return f"value:{query}"
+
+    @tool(read_only=True)
+    def read_only_but_unmarked(query: str) -> str:
+        return query
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup, read_only_but_unmarked])
+    Durable(rlm, name=unique_name("durable-spec"))
+
+    spec = cast(Any, rlm._speculator)
+    assert spec.registry.get("lookup").speculatable is True
+    assert spec.registry.get("lookup").deterministic is True
+    assert spec.registry.get("read_only_but_unmarked").speculatable is False
+    assert spec.registry.get("llm_query").speculatable is False
+    assert spec.registry.get("llm_query_batched").speculatable is False
+    assert vars(rlm)["_speculation_config"].streaming is False
+    assert spec._durable_claim_hooks_installed is True
+
+    hook = spec.hooks()["lookup"]
+    assert hook("x") == "value:x"
+    assert calls == ["lookup", ("tool", "x")]
+
+
+def test_durable_rlm_excludes_approved_speculative_tools():
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    Durable(rlm, name=unique_name("durable-spec-approval"), approvals=[lookup])
+
+    spec = cast(Any, rlm._speculator)
+    assert spec.registry.get("lookup").speculatable is False
+
+
+def test_patch_keeps_durable_speculation_durable_safe():
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[]),
+        name=unique_name("durable-patch-spec"),
+    )
+    Patch(agent, tools=lookup)
+
+    module = cast(Any, agent.module)
+    spec = module._speculator
+    assert spec.registry.get("lookup").speculatable is True
+    assert spec.registry.get("llm_query").speculatable is False
+    assert vars(module)["_speculation_config"].streaming is False
+    assert getattr(module.generate_action, "__durable_predictor__", False)
+
+
+def test_patch_noop_on_durable_rlm_reinstruments():
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[lookup]),
+        name=unique_name("durable-noop-patch"),
+    )
+    Patch(agent)
+    Patch(agent, hooks=False)
+
+    module = cast(Any, agent.module)
+    assert "_hook_tracing_config" not in vars(module)
+    spec = module._speculator
+    assert spec.registry.get("lookup").speculatable is True
+
+
+def test_durable_speculation_configure_fallback_and_error_paths(monkeypatch):
+    from dspy_agent_tools.patch import patch as patch_module
+
+    class FakeRLM(dspy.Module):
+        def _prepare_execution_tools(self, budget: Any = None) -> dict[str, Any]:
+            return {}
+
+    agent = Durable(FakeRLM(), name=unique_name("spec-fallback"))
+    fake = FakeRLM()
+    settings = patch_module._SpeculationSettings(
+        config=cast(Any, SimpleNamespace(streaming=True)),
+        enabled=True,
+    )
+    calls: list[tuple[str, Any]] = []
+    monkeypatch.setattr(patch_module, "_speculation_settings", lambda module: settings)
+    monkeypatch.setattr(
+        patch_module,
+        "_disable_speculation",
+        lambda module: calls.append(("disable", module)),
+    )
+    monkeypatch.setattr(patch_module, "_ensure_rlm_defaults", lambda module: None)
+    monkeypatch.setattr(
+        patch_module, "_enable_speculation", lambda module, _settings: None
+    )
+    monkeypatch.setattr(
+        agent,
+        "_disable_rlm_speculation",
+        lambda module: calls.append(("agent-disable", module)),
+    )
+
+    agent._configure_rlm_speculation(fake)
+    assert calls[0] == ("disable", fake)
+    assert calls[-1] == ("agent-disable", fake)
+
+    monkeypatch.setattr(
+        patch_module,
+        "_speculation_settings",
+        lambda module: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    calls.clear()
+    agent._configure_rlm_speculation(fake)
+    assert calls == [("agent-disable", fake)]
+
+
+def test_durable_speculation_tools_fallback_and_installed_hooks(monkeypatch):
+    from dspy_agent_tools.patch import patch as patch_module
+
+    class Registry:
+        def __init__(self) -> None:
+            self._tools: dict[str, Any] = {}
+
+        def names(self) -> list[str]:
+            return list(self._tools)
+
+        def get(self, name: str) -> Any:
+            return self._tools.get(name)
+
+    class FakeRLM(dspy.Module):
+        def _prepare_execution_tools(self, budget: Any = None) -> dict[str, Any]:
+            return {}
+
+    fake = FakeRLM()
+    vars(fake)["tools"] = {}
+    vars(fake)["_speculator"] = SimpleNamespace(
+        registry=Registry(),
+        _durable_claim_hooks_installed=True,
+    )
+    vars(fake)["__durable_speculative_tools__"] = frozenset({"missing"})
+    agent = Durable(
+        dspy.RLM("question -> answer", tools=[]),
+        name=unique_name("spec-fallback-tools"),
+    )
+    settings = patch_module._SpeculationSettings(
+        config=cast(Any, SimpleNamespace(streaming=False)),
+        enabled=True,
+    )
+    monkeypatch.setattr(patch_module, "_speculation_settings", lambda module: settings)
+
+    agent._configure_rlm_speculation(fake)
+
+
+def test_durable_speculation_import_and_disabled_paths(monkeypatch):
+    class FakeRLM(dspy.Module):
+        def _prepare_execution_tools(self, budget: Any = None) -> dict[str, Any]:
+            return {}
+
+    agent = Durable(FakeRLM(), name=unique_name("spec-import"))
+    fake = FakeRLM()
+    original_import = agent_module.importlib.import_module
+
+    def raiser(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "dspy_rlm_hooks":
+            raise ImportError("missing")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(agent_module.importlib, "import_module", raiser)
+    agent._configure_rlm_speculation(fake)
+    agent._disable_rlm_speculation(fake)
+    monkeypatch.setattr(agent_module.importlib, "import_module", original_import)
+
+    rlm = dspy.RLM("question -> answer", tools=[])
+    Patch(rlm, speculation=False)
+    Durable(rlm, name=unique_name("spec-disabled"))
+    assert "_speculator" not in vars(rlm)
+
+
+def test_durable_rlm_speculation_revalidates_and_registers_entries():
+    from dspy_agent_tools import ToolSpec
+
+    @tool(speculative=True)
+    def lookup(query: str) -> str:
+        return query
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    agent = Durable(rlm, name=unique_name("durable-spec-revalidate"))
+    spec = cast(Any, rlm._speculator)
+    spec.registry._tools.pop("lookup")
+    agent._instrument()
+    assert spec.registry.get("lookup").speculatable is True
+
+    tool_obj = rlm._user_tools["lookup"]
+    func = getattr(tool_obj, "func", tool_obj)
+    vars(func)["__tool_spec__"] = ToolSpec(read_only=True, speculative=False)
+    agent._instrument()
+    assert spec.registry.get("lookup").speculatable is False
+
+
+def test_durable_rlm_async_speculative_hook_uses_async_step(monkeypatch):
+    async_calls: list[Any] = []
+
+    async def fake_call_tool_async(
+        fn: Any,
+        args: Any,
+        kwargs: Any,
+        *,
+        name: Any = None,
+        retries: Any = 0,
+        retry_on: Any = None,
+    ) -> Any:
+        async_calls.append(name)
+        return await fn(*args, **kwargs)
+
+    monkeypatch.setattr(agent_module, "call_tool_async", fake_call_tool_async)
+
+    @tool(speculative=True)
+    async def lookup(query: str) -> str:
+        return f"value:{query}"
+
+    rlm = dspy.RLM("question -> answer", tools=[lookup])
+    Durable(rlm, name=unique_name("durable-async-spec"))
+    hook = cast(Any, rlm._speculator.hooks()["lookup"])
+    assert inspect.iscoroutinefunction(hook)
+    import asyncio
+
+    assert asyncio.run(hook("x")) == "value:x"
+    assert async_calls == ["lookup"]
 
 
 def test_tenant_scoped_pending_and_authorizer(monkeypatch):
@@ -2433,3 +2827,103 @@ def test_prediction_checkpoint_preserves_completions_and_field_types(monkeypatch
     )
     assert result.answer == (1, 2)
     assert result.completions.answer == [(1, 2), (3, 4)]
+
+
+class _RecordingSpan:
+    def __init__(self) -> None:
+        self.attributes: dict[str, Any] = {}
+
+    def is_recording(self) -> bool:
+        return True
+
+    def set_attribute(self, key: str, value: Any) -> None:
+        self.attributes[key] = value
+
+
+def test_set_span_attributes_serializes_payloads(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    from dspy_agent_tools.durable._tracing import set_span_attributes
+
+    span = _RecordingSpan()
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: span)
+    circular: dict[str, Any] = {}
+    circular["self"] = circular
+    set_span_attributes(
+        text="hello",
+        number=3,
+        flag=True,
+        data={"items": [1, 2]},
+        raw=b"abc",
+        skipped=None,
+        circular=circular,
+    )
+    assert span.attributes["text"] == "hello"
+    assert span.attributes["number"] == 3
+    assert span.attributes["flag"] is True
+    assert span.attributes["data"] == '{"items":[1,2]}'
+    assert span.attributes["raw"] == "<bytes:3>"
+    assert "skipped" not in span.attributes
+    assert span.attributes["circular"]
+
+
+def test_set_span_attributes_without_active_span_is_noop(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    from dspy_agent_tools.durable._tracing import set_span_attributes
+
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: None)
+    set_span_attributes(input={"question": "?"})
+    monkeypatch.setattr(
+        otel_trace,
+        "get_current_span",
+        lambda: SimpleNamespace(is_recording=lambda: False),
+    )
+    set_span_attributes(input={"question": "?"})
+
+
+def test_llm_step_records_payload_on_span(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    span = _RecordingSpan()
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: span)
+    monkeypatch.setattr(agent_module, "in_workflow_body", lambda: True)
+    monkeypatch.setattr(agent_module, "next_operation_id", lambda: "op")
+    monkeypatch.setattr(
+        "dbos.DBOS.run_step",
+        staticmethod(lambda options, body: body()),
+    )
+    result = agent_module.DurableAgent._llm_call(
+        cast(Any, SimpleNamespace(retries=0)),
+        lambda **kwargs: "answer",
+        "predictor",
+        "step",
+        (),
+        {"question": "q"},
+    )
+    assert result == "answer"
+    assert span.attributes["input"] == '{"args":[],"kwargs":{"question":"q"}}'
+    assert span.attributes["output"] == "answer"
+    assert span.attributes["llm"] == "[]"
+
+
+def test_tool_step_records_payload_on_span(monkeypatch):
+    import opentelemetry.trace as otel_trace
+
+    span = _RecordingSpan()
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: span)
+    monkeypatch.setattr(tool_module, "in_workflow_body", lambda: True)
+    monkeypatch.setattr(tool_module, "has_workflow_state", lambda: False)
+    monkeypatch.setattr(
+        tool_module,
+        "_run_sync_step",
+        lambda name, body, retries, retry_on: body(),
+    )
+    result = tool_module.call_tool(
+        lambda city: f"sunny in {city}",
+        ("Paris",),
+        {},
+    )
+    assert result == "sunny in Paris"
+    assert span.attributes["input"] == '{"args":["Paris"],"kwargs":{}}'
+    assert span.attributes["output"] == "sunny in Paris"

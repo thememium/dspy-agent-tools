@@ -31,7 +31,7 @@ try:
     from dbos import DurableObject, DurableObjectState, WorkflowSerializationFormat
 except ImportError as exc:  # pragma: no cover - depends on the environment
     raise ImportError(
-        "DurableObjectModule requires DBOS 3.8 or newer. Install it with "
+        "DurableObjectModule requires DBOS 3.9 or newer. Install it with "
         '`uv add "dspy-agent-tools[dbos]"`.'
     ) from exc
 

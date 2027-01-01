@@ -16,6 +16,8 @@ import dspy_agent_tools
 
 DATA_EXPORTS = {"DEFAULT_DOCKERFILE"}
 
+TYPE_EXPORTS = {"RLMHook"}
+
 EXPECTED_EXPORTS = {
     "ApprovalRequest",
     "Durable",
@@ -88,6 +90,33 @@ EXPECTED_EXPORTS = {
     "web_news",
     "web_search",
     "write_file",
+    "OtelConfig",
+    "PostExecutionHook",
+    "PostExecutionOutput",
+    "PostIterationHook",
+    "PostIterationOutput",
+    "PreExecutionHook",
+    "PreExecutionOutput",
+    "PreIterationHook",
+    "PreIterationOutput",
+    "RLMHook",
+    "Spec",
+    "SpecSession",
+    "SpecTool",
+    "SpeculationConfig",
+    "SpeculationPolicy",
+    "Speculator",
+    "StreamTurn",
+    "TracingConfig",
+    "disable_rlm_hooks",
+    "disable_rlm_speculation",
+    "enable_rlm_hooks",
+    "enable_rlm_hooks_with_tracing",
+    "enable_rlm_speculation",
+    "mlflow",
+    "otel",
+    "speculate",
+    "speculative",
 }
 
 
@@ -102,8 +131,29 @@ def test_public_api_imports():
         value = getattr(dspy_agent_tools, name)
         if name in DATA_EXPORTS:
             assert Path(value).is_file(), name
+        elif name in TYPE_EXPORTS:
+            assert value is not None, name
         else:
             assert callable(value), name
+
+
+def test_hook_export_missing_attribute_reports_upgrade():
+    import dspy_rlm_hooks
+
+    cached = dspy_agent_tools.__dict__.pop("otel", None)
+    original = dspy_rlm_hooks.otel
+    delattr(dspy_rlm_hooks, "otel")
+    try:
+        try:
+            dspy_agent_tools.__getattr__("otel")
+        except AttributeError as exc:
+            assert "upgrade dspy-rlm-hooks" in str(exc)
+        else:
+            raise AssertionError("expected AttributeError for missing hook export")
+    finally:
+        dspy_rlm_hooks.otel = original
+        if cached is not None:
+            dspy_agent_tools.__dict__["otel"] = cached
 
 
 def test_distribution_metadata():
@@ -113,6 +163,7 @@ def test_distribution_metadata():
 
 if __name__ == "__main__":
     test_public_api_imports()
+    test_hook_export_missing_attribute_reports_upgrade()
     test_distribution_metadata()
     print("smoke test passed")
     sys.exit(0)

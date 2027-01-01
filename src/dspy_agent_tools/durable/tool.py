@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
+from ._tracing import set_span_attributes
 from .context import (
     check_pause,
     check_pause_async,
@@ -227,10 +228,15 @@ def call_tool(
             async def body() -> Any:
                 with operation_scope(operation_id):
                     output = await fn(*args, **kwargs)
-                return {
+                payload = {
                     **_tool_checkpoint(step_name, args, kwargs),
                     "output": checkpoint_value(output),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=jsonable(payload["output"]),
+                )
+                return payload
 
             result = _run_async_step(step_name, body, retries, retry_on)
         else:
@@ -238,10 +244,15 @@ def call_tool(
             def body() -> Any:
                 with operation_scope(operation_id):
                     output = fn(*args, **kwargs)
-                return {
+                payload = {
                     **_tool_checkpoint(step_name, args, kwargs),
                     "output": checkpoint_value(output),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=jsonable(payload["output"]),
+                )
+                return payload
 
             result = _run_sync_step(step_name, body, retries, retry_on)
     except BaseException as exc:
@@ -299,10 +310,15 @@ async def call_tool_async(
             async def async_body() -> Any:
                 with operation_scope(operation_id):
                     output = await fn(*args, **kwargs)
-                return {
+                payload = {
                     **_tool_checkpoint(step_name, args, kwargs),
                     "output": checkpoint_value(output),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=jsonable(payload["output"]),
+                )
+                return payload
 
             result = await _run_step_async(step_name, async_body, retries, retry_on)
         else:
@@ -310,10 +326,15 @@ async def call_tool_async(
             def body() -> Any:
                 with operation_scope(operation_id):
                     output = fn(*args, **kwargs)
-                return {
+                payload = {
                     **_tool_checkpoint(step_name, args, kwargs),
                     "output": checkpoint_value(output),
                 }
+                set_span_attributes(
+                    input=payload["input"],
+                    output=jsonable(payload["output"]),
+                )
+                return payload
 
             result = await _run_step_async(step_name, body, retries, retry_on)
     except BaseException as exc:

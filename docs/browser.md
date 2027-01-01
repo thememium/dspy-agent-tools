@@ -15,7 +15,7 @@ uv add 'dspy-agent-tools[browser]'
 # or: pip install 'dspy-agent-tools[browser]'
 ```
 
-The extra installs DSPy and pydoll. Importing `Browser` works without it;
+The extra installs DSPy 3.5.1+ and pydoll. Importing `Browser` works without it;
 calling `Browser()` raises `ImportError` with the install hint. Chrome must be
 installed locally — pydoll starts it directly, with no separate browser
 download step.
