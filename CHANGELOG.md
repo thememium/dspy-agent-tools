@@ -96,6 +96,17 @@
   `dspy_agent_tools` now patches `XMLAdapter` to keep the first block of each
   repeated non-list output field and discard later ones, matching
   `ChatAdapter`'s duplicate-field behavior.
+- **Bare tool-call JSON recovery**: some models respond with a raw
+  `{"name": "...", "args": {...}}` object (or a `{"tool_calls": [...]}` wrapper)
+  instead of the adapter's expected XML/JSON/chat envelope. Importing
+  `dspy_agent_tools` now recovers that payload into the `ToolCalls` output field
+  for `XMLAdapter`, `JSONAdapter`, and `ChatAdapter`, filling an absent
+  `next_thought` with an empty `Reasoning`.
+- **Empty LM response retry**: providers occasionally finish with no visible
+  text and no tool calls, which DSPy reports as `The LM returned an empty or
+  null response.` Importing `dspy_agent_tools` now retries the base adapter call
+  once for empty responses (both sync and async, including streaming
+  speculation paths) without retrying ordinary parse failures.
 
 ### 💥 Breaking changes
 
