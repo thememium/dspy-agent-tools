@@ -176,7 +176,6 @@ def test_install_is_idempotent(monkeypatch):
 
 
 def test_optional_list_output_field_is_not_treated_as_scalar():
-    from typing import Optional
 
     signature = cast(Any, dspy.Signature)("question -> tags: Optional[list[str]]")
     assert compat._non_list_output_fields(signature) == []
@@ -236,9 +235,7 @@ def test_normalize_tool_calls_rejects_invalid_shapes():
 
 
 def test_normalize_tool_calls_defaults_and_decodes_args():
-    assert compat._normalize_tool_calls({"name": "x"}) == [
-        {"name": "x", "args": {}}
-    ]
+    assert compat._normalize_tool_calls({"name": "x"}) == [{"name": "x", "args": {}}]
     assert compat._normalize_tool_calls(
         {"name": "x", "args": '{"a": 1}', "id": "1"}
     ) == [{"id": "1", "name": "x", "args": {"a": 1}}]
@@ -275,13 +272,16 @@ def test_recover_tool_calls_returns_none_on_parse_error_and_missing_fields():
 
     assert (
         compat._recover_tool_calls(
-            signature, completion, ToolCalls, Reasoning, boom, apply_output_field_defaults
+            signature,
+            completion,
+            ToolCalls,
+            Reasoning,
+            boom,
+            apply_output_field_defaults,
         )
         is None
     )
-    missing = cast(
-        Any, dspy.Signature)("question -> count: int, tool_calls: ToolCalls"
-    )
+    missing = cast(Any, dspy.Signature)("question -> count: int, tool_calls: ToolCalls")
     assert (
         compat._recover_tool_calls(
             missing,

@@ -92,7 +92,6 @@ def test_install_tracing_is_idempotent():
 
 
 def test_attribute_value_handles_bytes_and_unserializable_values():
-    from types import SimpleNamespace
 
     from dspy_agent_tools import tracing
 

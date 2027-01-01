@@ -453,6 +453,9 @@ def test_context_outside_workflow():
 
 def test_runtime_helpers(monkeypatch):
     monkeypatch.setattr(runtime_module, "_live_instance", lambda: None)
+    monkeypatch.setattr(
+        runtime_module, "_otel_tracer_provider_configured", lambda: False
+    )
     rt = runtime_module._Runtime()
     assert rt.name == runtime_module.DEFAULT_APP_NAME
     assert rt.resolve_database_url().endswith(".sqlite")
