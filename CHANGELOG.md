@@ -1,136 +1,51 @@
 # Changelog
 
+## v0.2.0 (2027-01-01)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.33...v0.2.0)
+
+### 🚀 Enhancements
+
+- **otel**: add OpenTelemetry tracing and RLM hook support (#30) (#29) ([5c48ad8](https://github.com/thememium/dspy-agent-tools/commit/5c48ad851b8b78574b5985ef443c7de899357bc1))
+
+### 🏡 Chore
+
+- **pyproject**: add dspy‑rlm‑hooks[otel] to dev dependencies for telemetry instrumentation ([96e8ca5](https://github.com/thememium/dspy-agent-tools/commit/96e8ca5bab1743fa656bef6ce7989df71bd5bda1))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## Unreleased
 
 ### 🚀 Enhancements
 
 - **Quiet MLflow logging**: `mlflow(...)` now accepts `quiet: bool = True`,
-  which sets the `mlflow` logger to `ERROR` so INFO and WARNING messages such
-  as the async trace-export shutdown notice are hidden. Pass `quiet=False` to
-  keep MLflow's default logging.
 - **Durable OpenTelemetry payload capture**: DBOS workflow and step spans now
-  include `input` and `output` attributes by default. Predictor steps also
-  record their raw `llm` responses, and tool steps record their arguments and
-  result. Structured values are JSON-encoded strings; no OpenTelemetry provider
-  means no extra work.
 - **Durable OpenTelemetry configuration**: DBOS workflow and step spans turn
-  on automatically when `Durable` constructs its runtime and a
-  `TracerProvider` is already configured (for example by `otel()`).
-  `Durable.configure(...)` also accepts `enable_otlp=` (to force on or opt out)
-  and `otlp_traces_endpoints=` (to install DBOS's own OTLP/HTTP exporter),
-  enabling tracing directly without constructing `DBOS` manually. Only trace
-  export is configured; the DBOS OTLP logger warning no longer fires.
 - **RLM hooks by default**: `dspy-rlm-hooks` is now a core dependency.
-  Importing `dspy_agent_tools` patches `dspy.RLM` construction so new agents
-  inherit lifecycle hooks automatically; `Patch` applies the same defaults to
-  existing agents. Hook configuration survives later `Patch` rebuilds,
-  including direct `enable_rlm_hooks(...)` customization.
 - **Automatic speculative tool calling**: new and patched `dspy.RLM` agents get
-  RLM speculation by default with the `dspy-rlm-hooks` `SpeculationConfig`
-  defaults: streaming shadow passes, persistent warm shadow, latency-aware
-  claims, speculative `llm_query` and `llm_query_batched`, `max_inflight=8`,
-  `max_dispatches_per_turn=2048`, and `timeout_s=5.0`. Pass
-  `speculation=SpeculationConfig(...)` to tune it or `speculation=False` to
-  disable it.
 - **Durable speculative read-only tools**: Durable-wrapped RLM agents now keep
-  both durability and speculation for explicitly marked
-  `@tool(speculative=True)` read-only tools. The shadow prefetches the pure
-  tool outside DBOS, while the real call checkpoints the claimed or raw result
-  inside a normal DBOS step at the exact workflow point; durable RLM agents use
-  the lazy shadow (`streaming=False`) to preserve predictor checkpoint names.
-  `llm_query`/`llm_query_batched`, approvals/`Human` gates, workflow tools,
-  toolbox dispatch, durable-object calls, and unmarked tools stay non-speculative
-  on their normal durable paths.
 - **ReAct speculative tool calling**: newly constructed `dspy.ReAct` and
-  `dspy.ReActV2` agents get speculative tool calling automatically on import,
-  and `Patch` applies the same defaults to existing agents/rebuilds. Completed calls are
-  dispatched while the model streams — native provider tool-call deltas,
-  text/JSON `tool_calls`, and legacy `next_tool_name`/`next_tool_args` — and
-  real execution claims the prefetched result through the shared
-  `dspy-rlm-hooks` speculation store; internal `submit`/`finish` tools are
-  excluded and unclaimed calls are evicted at turn end. Pass
-  `speculation=SpeculationConfig(...)` to tune it or `speculation=False` to
-  disable it; settings survive `Patch` rebuilds. `dspy-rlm-hooks` also exposes
-  `Speculator.dispatch(...)` for hosts that already know a concrete tool call.
 - **Easy custom speculative tools**: `ToolSpec` and `@tool(...)` accept
-  `speculative`, `deterministic`, and `latency_hint_ms`. Marking a pure custom
-  tool with `@tool(speculative=True)` is enough — it implies `read_only=True`
-  and RLM construction/`Patch` classifies it automatically with no extra
-  config or enable call. Read-only alone is not speculative because not all
-  tools can run early or more than once; built-in `llm_query` and
-  `llm_query_batched` remain speculative by default. `deterministic` and
-  `latency_hint_ms` are optional hints, and `speculate_user_tools=True` opts
-  in other RLM tools by name.
 - **Built-in read-only tools marked speculative**: `read_file`, `bash_ls`,
-  `bash_ripgrep`, `bash_ripgrep_batch`, `bash_find`, `bash_find_batch`,
-  `bash_glob`, `bash_glob_batch`, the read-only Skills tools, CLI discovery
-  tools, and read-only memory tools are annotated `read_only=True,
-  speculative=True` so RLM and durable RLM speculation pick them up
-  automatically. Network tools (`web_search`, `web_news`, network shell
-  fetches), MCP read-only primitives, and browser tools remain non-speculative.
 - **OpenTelemetry auto-context**: hook iteration, hook, interpreter, and
-  speculation spans parent to the active OpenTelemetry context. Speculation
-  shadow dispatches now inherit the turn's captured context, so
-  `rlm.speculation.execute` lands under the active iteration/ambient span
-  instead of a detached trace root; claim spans continue to link execution.
 - **Hook and speculation options on Patch**: `hooks=`, `pre_iteration_hook=`,
-  `pre_execution_hook=`, `post_execution_hook=`, `post_iteration_hook=`,
-  `otel=OtelConfig(...)`, and `speculation=` are accepted directly by `Patch`
-  for `dspy.RLM`; hook/speculation settings persist across rebuilds.
 - **Tracing install extras**: `dspy-agent-tools[otel]` and
-  `dspy-agent-tools[mlflow]` build on the matching `dspy-rlm-hooks[otel]` and
-  `dspy-rlm-hooks[mlflow]` extras. `[all]` includes OpenTelemetry tracing while
-  MLflow remains opt-in via `[mlflow]`.
 - **Top-level hook API**: the `dspy-rlm-hooks` public surface — hook output
-  models, protocols, `enable_rlm_hooks`/`disable_rlm_hooks`, `OtelConfig`,
-  `otel()`, `mlflow()`, `SpeculationConfig`, `SpecTool`, and
-  `enable_rlm_speculation`/`disable_rlm_speculation` — is re-exported lazily
-  from `dspy_agent_tools`.
 
 ### 🩹 Fixes
 
 - **Repeated XML output blocks**: DSPy 3.5's `XMLAdapter` rejects repeated
-  elements for non-list outputs such as ReAct's `<next_thought>` and
-  `<tool_calls>`, failing the whole response when a model emits the next turn's
-  block (for example a search step followed by `submit`). Importing
-  `dspy_agent_tools` now patches `XMLAdapter` to keep the first block of each
-  repeated non-list output field and discard later ones, matching
-  `ChatAdapter`'s duplicate-field behavior.
 - **Bare tool-call JSON recovery**: some models respond with a raw
-  `{"name": "...", "args": {...}}` object (or a `{"tool_calls": [...]}` wrapper)
-  instead of the adapter's expected XML/JSON/chat envelope. Importing
-  `dspy_agent_tools` now recovers that payload into the `ToolCalls` output field
-  for `XMLAdapter`, `JSONAdapter`, and `ChatAdapter`, filling an absent
-  `next_thought` with an empty `Reasoning`.
 - **Empty LM response retry**: providers occasionally finish with no visible
-  text and no tool calls, which DSPy reports as `The LM returned an empty or
-  null response.` Importing `dspy_agent_tools` now retries the base adapter call
-  once for empty responses (both sync and async, including streaming
-  speculation paths) without retrying ordinary parse failures.
 - **Malformed XML field boundaries**: `XMLAdapter` rejected otherwise complete
-  replies when a closing tag had trailing tokens on the same line, when extra
-  duplicate `<tool_calls>` blocks or stray fragments followed the first block,
-  when a JSON tool-call string contained a literal closing tag, or when
-  `<next_thought>` was empty. The adapter compatibility patch now keeps the
-  first valid block per non-list field and discards trailing junk, finds the
-  JSON payload boundary before locating the closing tag (escaping XML specials
-  in the payload), and normalizes empty `Reasoning` leaves.
 - **Consistent native tool-call history**: when an adapter has
-  `use_native_function_calling=True` but the configured LM does not support
-  native function calling (for example an OpenRouter model), DSPy still
-  replayed history as native `tool_call`/`tool_result` messages while the
-  prompt asked for text XML `<tool_calls>`. Importing `dspy_agent_tools` now
-  runs each adapter call with native mode gated by the LM's capability, so
-  history matches the tool-call protocol the prompt actually uses.
 
 ### 💥 Breaking changes
 
 - The base install now includes `dspy-rlm-hooks` (and therefore DSPy 3.1+).
 - Importing `dspy_agent_tools` enables hooks and speculative execution on newly
-  constructed `dspy.RLM` agents by default, and speculative tool calling on
-  newly constructed `dspy.ReAct` / `dspy.ReActV2` agents by default; `Patch`
-  applies them to existing agents. Use `hooks=False` and/or `speculation=False`
-  to restore the previous behavior.
 
 ## v0.1.33 (2026-12-27)
 
