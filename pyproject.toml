@@ -18,6 +18,7 @@ dependencies = [
   "ddgs>=9.16.0",
   # RLM lifecycle hooks and tracing; pulls DSPy 3.1+ as its own dependency.
   "dspy-rlm-hooks>=0.1.18",
+  "json-repair>=0.64.2",
   "jsonschema>=4.25.0",
   "markdownify>=1.2.3",
   "plumbum>=2.0.2",

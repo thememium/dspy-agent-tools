@@ -107,6 +107,21 @@
   null response.` Importing `dspy_agent_tools` now retries the base adapter call
   once for empty responses (both sync and async, including streaming
   speculation paths) without retrying ordinary parse failures.
+- **Malformed XML field boundaries**: `XMLAdapter` rejected otherwise complete
+  replies when a closing tag had trailing tokens on the same line, when extra
+  duplicate `<tool_calls>` blocks or stray fragments followed the first block,
+  when a JSON tool-call string contained a literal closing tag, or when
+  `<next_thought>` was empty. The adapter compatibility patch now keeps the
+  first valid block per non-list field and discards trailing junk, finds the
+  JSON payload boundary before locating the closing tag (escaping XML specials
+  in the payload), and normalizes empty `Reasoning` leaves.
+- **Consistent native tool-call history**: when an adapter has
+  `use_native_function_calling=True` but the configured LM does not support
+  native function calling (for example an OpenRouter model), DSPy still
+  replayed history as native `tool_call`/`tool_result` messages while the
+  prompt asked for text XML `<tool_calls>`. Importing `dspy_agent_tools` now
+  runs each adapter call with native mode gated by the LM's capability, so
+  history matches the tool-call protocol the prompt actually uses.
 
 ### 💥 Breaking changes
 
