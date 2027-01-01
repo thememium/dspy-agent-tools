@@ -41,20 +41,6 @@ def _native_call(name: str | None = None, arguments: Any = None, index: int = 0)
     return SimpleNamespace(index=index, function=function)
 
 
-def _legacy_lm() -> DummyLM:
-    return DummyLM(
-        [
-            {
-                "next_thought": "look",
-                "next_tool_name": "lookup",
-                "next_tool_args": {"q": "a"},
-            },
-            {"next_thought": "done", "next_tool_name": "finish", "next_tool_args": {}},
-            {"reasoning": "done", "answer": "ok"},
-        ]
-    )
-
-
 def _v2_lm(q: str = "a") -> DummyLM:
     return DummyLM(
         [
@@ -145,7 +131,7 @@ def test_react_fallback_execution_sync_and_async_claim_once():
 
     agent = dspy.ReAct(QA, tools=[lookup], max_iters=2)
     Patch(agent, speculation=SpeculationConfig(streaming=False))
-    with dspy.context(lm=_legacy_lm()):
+    with dspy.context(lm=_v2_lm()):
         pred = agent(question="x")
     assert pred.answer == "ok"
     assert calls == ["a"]
@@ -158,7 +144,7 @@ def test_react_fallback_execution_sync_and_async_claim_once():
     calls.clear()
     async_agent = dspy.ReAct(QA, tools=[lookup], max_iters=2)
     Patch(async_agent, speculation=SpeculationConfig(streaming=False))
-    with dspy.context(lm=_legacy_lm()):
+    with dspy.context(lm=_v2_lm()):
         pred = asyncio.run(async_agent.acall(question="x"))
     assert pred.answer == "ok"
     assert calls == ["a"]
@@ -315,46 +301,6 @@ def test_react_async_streaming_success(monkeypatch):
     assert agent._speculator.stats()["claimed"] == 1
 
 
-def test_react_streaming_legacy_text_listener(monkeypatch):
-    calls: list[str] = []
-
-    @tool(speculative=True)
-    def lookup(q: str) -> str:
-        calls.append(q)
-        return f"v:{q}"
-
-    state = {"turn": 0}
-
-    def fake_streamify(program, stream_listeners=None, **kwargs):
-        async def run_stream(**kw):
-            listeners = stream_listeners or []
-            if state["turn"] == 0:
-                chunks = [
-                    _chunk("[[ ## next_tool_name ## ]]\n"),
-                    _chunk("lookup\n"),
-                    _chunk("[[ ## next_tool_args ## ]]\n"),
-                    _chunk('{"q": "a"}\n'),
-                ]
-                for chunk in chunks:
-                    for listener in listeners:
-                        listener.receive(chunk)
-                for listener in listeners:
-                    listener.finalize()
-            state["turn"] += 1
-            yield await program.acall(**kw)
-
-        return run_stream
-
-    monkeypatch.setattr(dspy.streaming, "streamify", fake_streamify)
-    agent = dspy.ReAct(QA, tools=[lookup], max_iters=2)
-    Patch(agent, speculation=SpeculationConfig(streaming=True))
-    with dspy.context(lm=_legacy_lm(), adapter=dspy.ChatAdapter()):
-        pred = agent(question="x")
-    assert pred.answer == "ok"
-    assert calls == ["a"]
-    assert agent._speculator.stats()["claimed"] == 1
-
-
 def test_react_streaming_fallback_and_parse_errors(monkeypatch):
     @tool(speculative=True)
     def lookup(q: str) -> str:
@@ -371,7 +317,7 @@ def test_react_streaming_fallback_and_parse_errors(monkeypatch):
     monkeypatch.setattr(dspy.streaming, "streamify", failing_streamify)
     agent = dspy.ReAct(QA, tools=[lookup], max_iters=2)
     Patch(agent, speculation=SpeculationConfig(streaming=True))
-    with dspy.context(lm=_legacy_lm()):
+    with dspy.context(lm=_v2_lm()):
         pred = agent(question="x")
     assert pred.answer == "ok"
 
@@ -394,7 +340,7 @@ def test_react_streaming_fallback_and_parse_errors(monkeypatch):
     monkeypatch.setattr(dspy.streaming, "streamify", parse_streamify)
     fallback = dspy.ReAct(QA, tools=[lookup], max_iters=2)
     Patch(fallback, speculation=SpeculationConfig(streaming=True))
-    with dspy.context(lm=_legacy_lm()):
+    with dspy.context(lm=_v2_lm()):
         assert fallback(question="x").answer == "ok"
 
     async def run_fallback_async():
@@ -422,11 +368,22 @@ def test_react_streaming_running_loop_branch(monkeypatch):
     Patch(agent, speculation=SpeculationConfig(streaming=True))
 
     async def main():
-        with dspy.context(lm=_legacy_lm()):
+        with dspy.context(lm=_v2_lm()):
             return agent(question="x")
 
     pred = asyncio.run(main())
     assert pred.answer == "ok"
+
+
+def test_legacy_listeners_are_returned_for_legacy_mode():
+    controller = cast(Any, object.__new__(rs.ReactSpeculation))
+    controller.mode = "legacy"
+    controller.predictor = SimpleNamespace()
+    listeners = controller._listeners(cast(Any, SimpleNamespace()))
+    assert [listener._field_name for listener in listeners] == [
+        "next_tool_name",
+        "next_tool_args",
+    ]
 
 
 def test_tool_calls_text_parser_branches():
