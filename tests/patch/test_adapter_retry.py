@@ -13,9 +13,7 @@ from dspy.utils.exceptions import AdapterParseError
 from dspy_agent_tools.patch import adapter_retry as compat
 
 VALID = (
-    "<tool_calls>\n"
-    '{"tool_calls":[{"name":"lookup","args":{"q":"a"}}]}\n'
-    "</tool_calls>"
+    '<tool_calls>\n{"tool_calls":[{"name":"lookup","args":{"q":"a"}}]}\n</tool_calls>'
 )
 
 
@@ -89,3 +87,40 @@ def test_install_is_idempotent(monkeypatch):
     compat.install_adapter_empty_response_retry()
     assert compat._INSTALLED is True
     assert dspy.adapters.base.Adapter.__call__ is original
+
+
+def test_install_can_be_called_twice(monkeypatch):
+    monkeypatch.setattr(compat, "_INSTALLED", False)
+    compat.install_adapter_empty_response_retry()
+    compat.install_adapter_empty_response_retry()
+    assert compat._INSTALLED is True
+
+
+def test_async_failure_is_raised_after_retries():
+    async def run() -> None:
+        lm = RawLM(["", ""])
+        with dspy.context(lm=lm, adapter=_adapter()):
+            try:
+                await dspy.Predict(_signature()).acall(question="q")
+            except AdapterParseError as exc:
+                assert "empty or null response" in str(exc)
+            else:
+                raise AssertionError("expected AdapterParseError")
+        assert lm.calls == 2
+
+    asyncio.run(run())
+
+
+def test_async_does_not_retry_non_empty_parse_failure():
+    async def run() -> None:
+        lm = RawLM(["not a tool calls field"])
+        with dspy.context(lm=lm, adapter=_adapter()):
+            try:
+                await dspy.Predict(_signature()).acall(question="q")
+            except AdapterParseError as exc:
+                assert "empty or null response" not in str(exc)
+            else:
+                raise AssertionError("expected AdapterParseError")
+        assert lm.calls == 1
+
+    asyncio.run(run())

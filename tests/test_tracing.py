@@ -89,3 +89,58 @@ def test_tool_call_emits_span(exporter):
 def test_install_tracing_is_idempotent():
     install_tracing()
     install_tracing()
+
+
+def test_attribute_value_handles_bytes_and_unserializable_values():
+    from types import SimpleNamespace
+
+    from dspy_agent_tools import tracing
+
+    assert tracing._attribute_value("text") == "text"
+    assert tracing._attribute_value(b"abc") == "<bytes:3>"
+    value = {object(): 1}
+    assert tracing._attribute_value(value) == str(value)
+
+
+def test_configured_tracer_returns_none_without_opentelemetry(monkeypatch):
+    import sys
+
+    from dspy_agent_tools import tracing
+
+    monkeypatch.setitem(sys.modules, "opentelemetry", None)
+    assert tracing._configured_tracer() is None
+
+
+def test_tool_name_falls_back_to_function_then_class_name():
+    from types import SimpleNamespace
+
+    from dspy_agent_tools import tracing
+
+    def named() -> None:
+        pass
+
+    assert tracing._tool_name(SimpleNamespace(name="x")) == "x"
+    assert tracing._tool_name(SimpleNamespace(func=named)) == "named"
+
+    class NoName:
+        pass
+
+    assert tracing._tool_name(NoName()) == "NoName"
+
+
+def test_install_tracing_registers_callback(monkeypatch):
+    import dspy.utils.callback as callback_module
+
+    from dspy_agent_tools import tracing
+
+    registered = []
+    monkeypatch.setattr(tracing, "_INSTALLED", False)
+    monkeypatch.setattr(
+        callback_module,
+        "register_callback",
+        lambda cb: registered.append(cb),
+        raising=False,
+    )
+    tracing.install_tracing()
+    assert len(registered) == 1
+    assert tracing._INSTALLED is True
