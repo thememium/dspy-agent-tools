@@ -35,39 +35,20 @@ dspy-durable = "dspy_agent_tools.durable.cli:main"
 [project.optional-dependencies]
 # pydoll 3.0.1 caps pydantic below 2.14 for its own type check; 3.0.0 allows
 # newer pydantic, so keep both resolvable and fall back to 3.0.0 when needed.
-browser = [
-    "dspy>=3.5.1",
-    "pydoll-python>=3.0.0",
-]
+browser = ["dspy>=3.5.1", "pydoll-python>=3.0.0"]
 # Durable execution. dbos brings dspy because agents need it; plain durable
 # functions and tools work with dbos alone. Keep dbos a single lower bound:
 # uv-upgrade's parser rejects comma-separated specifiers (e.g. ">=3.6.0,<3.10"),
 # so an upper cap crashes `uvup` with "invalid package name".
-dbos = [
-    "cloudpickle>=3.1.3",
-    "dbos>=3.9.0",
-    "dspy>=3.5.1",
-]
-ffmpeg = [
-    "imageio-ffmpeg>=0.8.2",
-]
-mcp = [
-    "dspy>=3.5.1",
-    "httpx2>=2.18.4",
-    "mcp>=2.4.1",
-]
+dbos = ["cloudpickle>=3.1.3", "dbos>=3.9.0", "dspy>=3.5.1"]
+ffmpeg = ["imageio-ffmpeg>=0.8.2"]
+mcp = ["dspy>=3.5.1", "httpx2>=2.18.4", "mcp>=2.4.1"]
 # Persistent agent memory; dspy-lancedb-memory brings LanceDB, LiteLLM, and
 # PyArrow. The adapter imports it lazily.
-memory = [
-    "dspy>=3.5.1",
-    "dspy-lancedb-memory>=0.1.15",
-]
+memory = ["dspy>=3.5.1", "dspy-lancedb-memory>=0.1.15"]
 # MLflow tracing through dspy-rlm-hooks' [mlflow] extra (MLflow plus the
 # shared OpenTelemetry SDK). Agent tools never imports MLflow itself.
-mlflow = [
-    "dspy>=3.5.1",
-    "dspy-rlm-hooks[mlflow]>=0.2.0",
-]
+mlflow = ["dspy>=3.5.1", "dspy-rlm-hooks[mlflow]>=0.2.0"]
 # OpenTelemetry tracing: the package imports opentelemetry-api directly, and
 # dspy-rlm-hooks' [otel] extra brings the SDK and OTLP/HTTP exporter. Configure
 # the provider with dspy_rlm_hooks.otel().
@@ -77,10 +58,7 @@ otel = [
   "opentelemetry-api>=1.46.2",
 ]
 # Tool calls execute in a microsandbox microVM; cloudpickle ships the call.
-sandbox = [
-    "cloudpickle>=3.1.3",
-    "microsandbox>=0.8.7",
-]
+sandbox = ["cloudpickle>=3.1.3", "microsandbox>=0.8.7"]
 # Every optional bridge in one install except MLflow, which stays opt-in via
 # [mlflow]. Extras cannot reference each other, so the dependencies are the
 # union of browser, dbos, ffmpeg, mcp, memory, otel, and sandbox.
@@ -89,7 +67,7 @@ all = [
   "dbos>=3.9.0",
   "dspy>=3.5.1",
   "dspy-lancedb-memory>=0.1.15",
-  "dspy-rlm-hooks[otel]>=0.2.0",
+  "dspy-rlm-hooks[otel,mlflow]>=0.2.0",
   "httpx2>=2.18.4",
   "imageio-ffmpeg>=0.8.2",
   "mcp>=2.4.1",
