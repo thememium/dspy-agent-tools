@@ -1,16 +1,26 @@
 # Changelog
 
+## v0.2.1 (2027-01-01)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.2.0...v0.2.1)
+
+### 🏡 Chore
+
+- **deps**: add mlflow extra to dspy-rlm-hooks in uv.lock ([76e8a46](https://github.com/thememium/dspy-agent-tools/commit/76e8a46622531693807f9c71cb682ac652811f4e))
+- **pyproject**: tidy optional deps and add mlflow to all ([b11ef16](https://github.com/thememium/dspy-agent-tools/commit/b11ef168512466e020b7704096f9a59453672b85))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.2.0 (2027-01-01)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.1.33...v0.2.0)
 
-### 🚀 Enhancements
-
-- **otel**: add OpenTelemetry tracing and RLM hook support (#30) (#29) ([5c48ad8](https://github.com/thememium/dspy-agent-tools/commit/5c48ad851b8b78574b5985ef443c7de899357bc1))
-
 ### 🏡 Chore
 
-- **pyproject**: add dspy‑rlm‑hooks[otel] to dev dependencies for telemetry instrumentation ([96e8ca5](https://github.com/thememium/dspy-agent-tools/commit/96e8ca5bab1743fa656bef6ce7989df71bd5bda1))
+- **deps**: add mlflow extra to dspy-rlm-hooks in uv.lock ([76e8a46](https://github.com/thememium/dspy-agent-tools/commit/76e8a46622531693807f9c71cb682ac652811f4e))
+- **pyproject**: tidy optional deps and add mlflow to all ([b11ef16](https://github.com/thememium/dspy-agent-tools/commit/b11ef168512466e020b7704096f9a59453672b85))
 
 ### Contributors
 
