@@ -1472,9 +1472,10 @@ def test_browser_and_mcp_recovery_hooks(monkeypatch):
 def test_facade_call_passes_through_outside_workflow(monkeypatch):
     from dspy.primitives import facade
 
-    if not hasattr(facade, "FacadeInvocation"):
+    facade_module = cast(Any, facade)
+    if not hasattr(facade_module, "FacadeInvocation"):
         monkeypatch.setattr(
-            facade,
+            facade_module,
             "FacadeInvocation",
             type(
                 "FacadeInvocation",
@@ -1485,7 +1486,7 @@ def test_facade_call_passes_through_outside_workflow(monkeypatch):
         )
 
     monkeypatch.setattr(
-        facade.FacadeInvocation,
+        facade_module.FacadeInvocation,
         "call",
         lambda invocation, handle, inputs=None: "original",
     )
@@ -1495,11 +1496,12 @@ def test_facade_call_passes_through_outside_workflow(monkeypatch):
             return {}
 
     Durable(FakeRLM(), name=unique_name("facade-pass"))
+    Durable(FakeRLM(), name=unique_name("facade-pass-already-patched"))
     assert (
-        facade.FacadeInvocation.call(cast(Any, SimpleNamespace()), "handle")
+        facade_module.FacadeInvocation.call(cast(Any, SimpleNamespace()), "handle")
         == "original"
     )
-    assert getattr(facade.FacadeInvocation.call, "__durable_patched__", False)
+    assert getattr(facade_module.FacadeInvocation.call, "__durable_patched__", False)
 
     monkeypatch.setattr(agent_module, "current_facade_agent", lambda: "agent")
     monkeypatch.setattr(agent_module, "in_workflow_body", lambda: True)
@@ -1507,7 +1509,10 @@ def test_facade_call_passes_through_outside_workflow(monkeypatch):
     fake_agent = SimpleNamespace(_instrument=instrumented.append)
     monkeypatch.setattr(agent_module, "_agent_for_name", lambda name: fake_agent)
     invocation = SimpleNamespace(_predictors={"handle": "predictor"})
-    assert facade.FacadeInvocation.call(cast(Any, invocation), "handle") == "original"
+    assert (
+        facade_module.FacadeInvocation.call(cast(Any, invocation), "handle")
+        == "original"
+    )
     assert instrumented == ["predictor"]
 
 
