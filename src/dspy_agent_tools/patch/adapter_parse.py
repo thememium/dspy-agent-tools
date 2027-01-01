@@ -1,14 +1,19 @@
 """Adapter parse compatibility fixes for brittle LM output formats.
 
-Two malformed-but-recoverable LM output shapes are repaired:
+Malformed-but-recoverable LM output shapes are repaired:
 
 * Repeated non-list XML output fields (for example a model emitting the current
   ReAct turn's ``<tool_calls>`` and then the next turn's ``<tool_calls>`` in one
-  response).  Keep the first field block and discard later ones, matching
-  ``ChatAdapter``'s duplicate-field behavior.
+  response).  Keep the first field block and discard later ones, trailing
+  prose, and stray fragments left between blocks — matching ``ChatAdapter``'s
+  duplicate-field behavior.
+* Closing-tag damage around an otherwise complete field payload, such as
+  ``</tool_calls>`` followed by trailing prose on the same line or a missing
+  closing tag after a complete JSON tool-call object.
 * A bare tool-call JSON object such as ``{"name": "...", "args": {...}}``
   (optionally without ``next_thought`` or XML/JSON field wrappers).  Recover it
   into a valid ``ToolCalls`` output field.
+* An empty ``Reasoning`` XML leaf (``<next_thought></next_thought>``).
 """
 
 from __future__ import annotations
@@ -20,14 +25,7 @@ from typing import Any, cast, get_args, get_origin
 
 _LIST_ORIGINS = (list, tuple, set, frozenset)
 _INSTALLED = False
-
-
-def _block_pattern(name: str) -> re.Pattern[str]:
-    escaped = re.escape(name)
-    return re.compile(
-        rf"<{escaped}(?:\s+key=(?:\"[^\"]*\"|'[^']*'))?\s*>.*?</{escaped}\s*>",
-        re.DOTALL,
-    )
+_TAG_ATTRS = r"""(?:\s+key=(?:"[^"]*"|'[^']*'))?\s*>"""
 
 
 def _non_list_output_fields(signature: Any) -> list[str]:
@@ -47,23 +45,87 @@ def _non_list_output_fields(signature: Any) -> list[str]:
     return names
 
 
-def _keep_first_field_blocks(completion: str, names: list[str]) -> str | None:
-    """Drop later ``<field>...</field>`` blocks for each name, keeping the first."""
-    text = completion
-    changed = False
+def _fields_with_annotation(signature: Any, annotation: Any) -> frozenset[str]:
+    return frozenset(
+        name
+        for name, field in getattr(signature, "output_fields", {}).items()
+        if field.annotation is annotation or annotation in get_args(field.annotation)
+    )
+
+
+def _first_field_block(
+    completion: str,
+    name: str,
+    *,
+    json_field: bool,
+    reasoning_field: bool,
+) -> tuple[int, int, str] | None:
+    """Return ``(start, end, block)`` for the first ``<name>`` block, repaired."""
+    escaped = re.escape(name)
+    opening = re.search(rf"<{escaped}{_TAG_ATTRS}", completion)
+    if opening is None:
+        return None
+    start = opening.start()
+    body_start = opening.end()
+    if json_field:
+        body = completion[body_start:]
+        stripped = body.lstrip()
+        if stripped[:1] in ("{", "["):
+            payload_start = body_start + len(body) - len(stripped)
+            try:
+                _, payload_end = json.JSONDecoder().raw_decode(
+                    completion, payload_start
+                )
+            except (json.JSONDecodeError, ValueError):
+                payload_end = None
+            if payload_end is not None:
+                close = re.search(rf"</{escaped}\s*>", completion[payload_end:])
+                end = payload_end + close.end() if close is not None else payload_end
+                payload = completion[payload_start:payload_end]
+                # JSON unicode escapes keep the decoded value identical while XML
+                # never sees ``<``/``&`` from a string (3.4 parses leaves with ET).
+                payload = payload.replace("&", "\\u0026").replace("<", "\\u003c")
+                return start, end, f"<{name}>\n{payload}\n</{name}>"
+    close = re.search(rf"</{escaped}\s*>", completion[body_start:])
+    if close is None:
+        return None
+    close_start = body_start + close.start()
+    end = body_start + close.end()
+    if reasoning_field and not completion[body_start:close_start].strip():
+        return start, end, f"<{name}>\n<content></content>\n</{name}>"
+    return start, end, completion[start:end]
+
+
+def _keep_first_field_blocks(
+    completion: str,
+    names: list[str],
+    *,
+    json_fields: frozenset[str] = frozenset(),
+    reasoning_fields: frozenset[str] = frozenset(),
+) -> str | None:
+    """Keep the first block of each field and discard duplicates, prose, and junk."""
+    blocks: list[tuple[int, int, str]] = []
     for name in names:
-        matches = list(_block_pattern(name).finditer(text))
-        if len(matches) < 2:
+        found = _first_field_block(
+            completion,
+            name,
+            json_field=name in json_fields,
+            reasoning_field=name in reasoning_fields,
+        )
+        if found is not None:
+            blocks.append(found)
+    if not blocks:
+        return None
+    blocks.sort(key=lambda block: block[0])
+    kept: list[str] = []
+    last_end = -1
+    for start, end, block in blocks:
+        if start < last_end:
             continue
-        parts = [text[: matches[0].end()]]
-        last = matches[0].end()
-        for match in matches[1:]:
-            parts.append(text[last : match.start()])
-            last = match.end()
-        parts.append(text[last:])
-        text = "".join(parts)
-        changed = True
-    return text if changed else None
+        kept.append(block)
+        last_end = end
+    repaired = "\n\n".join(kept)
+    return repaired if repaired != completion.strip() else None
 
 
 def _is_tool_calls_annotation(annotation: Any, tool_calls_type: type[Any]) -> bool:
@@ -161,7 +223,9 @@ def _recover_tool_calls(
         if isinstance(payload, dict):
             for name in output_fields:
                 if name != tool_calls_name and name in payload:
-                    values[name] = parse_value(payload[name], output_fields[name].annotation)
+                    values[name] = parse_value(
+                        payload[name], output_fields[name].annotation
+                    )
         values[tool_calls_name] = parse_value(
             {"tool_calls": calls}, output_fields[tool_calls_name].annotation
         )
@@ -190,18 +254,29 @@ def _wrap_parse(
 ) -> Any:
     @functools.wraps(original)
     def parse(self: Any, signature: Any, completion: str) -> dict[str, Any]:
-        try:
-            return original(self, signature, completion)
-        except parse_error:
-            if is_xml:
-                repaired = _keep_first_field_blocks(
-                    completion, _non_list_output_fields(signature)
+        if not is_xml:
+            try:
+                return original(self, signature, completion)
+            except parse_error:
+                recovered = _recover_tool_calls(
+                    signature,
+                    completion,
+                    tool_calls_type,
+                    reasoning_type,
+                    parse_value,
+                    apply_defaults,
                 )
-                if repaired is not None:
-                    try:
-                        return original(self, signature, repaired)
-                    except parse_error:
-                        pass
+                if recovered is not None:
+                    return recovered
+                raise
+
+        repaired = _keep_first_field_blocks(
+            completion,
+            _non_list_output_fields(signature),
+            json_fields=_fields_with_annotation(signature, tool_calls_type),
+            reasoning_fields=_fields_with_annotation(signature, reasoning_type),
+        )
+        if repaired is None:
             recovered = _recover_tool_calls(
                 signature,
                 completion,
@@ -210,6 +285,29 @@ def _wrap_parse(
                 parse_value,
                 apply_defaults,
             )
+            if recovered is not None:
+                return recovered
+        candidate = repaired if repaired is not None else completion
+        try:
+            return original(self, signature, candidate)
+        except parse_error:
+            recovered = _recover_tool_calls(
+                signature,
+                completion,
+                tool_calls_type,
+                reasoning_type,
+                parse_value,
+                apply_defaults,
+            )
+            if recovered is None and candidate != completion:
+                recovered = _recover_tool_calls(
+                    signature,
+                    candidate,
+                    tool_calls_type,
+                    reasoning_type,
+                    parse_value,
+                    apply_defaults,
+                )
             if recovered is not None:
                 return recovered
             raise

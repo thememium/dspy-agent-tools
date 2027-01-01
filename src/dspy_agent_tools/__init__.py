@@ -54,6 +54,9 @@ from .files import delete_file, edit_file, read_file, write_file
 from .mcp import MCP, MCPOAuth, MCPTools
 from .memory import MemoryStore
 from .patch import Patch
+from .patch.adapter_native import (
+    install_adapter_native_compat as _install_adapter_native,
+)
 from .patch.adapter_parse import install_adapter_parse_compat as _install_adapter_parse
 from .patch.adapter_retry import (
     install_adapter_empty_response_retry as _install_empty_response_retry,
@@ -252,4 +255,5 @@ _install_rlm_defaults()
 _install_react_defaults()
 _install_adapter_parse()
 _install_empty_response_retry()
+_install_adapter_native()
 _install_dspy_tracing()
