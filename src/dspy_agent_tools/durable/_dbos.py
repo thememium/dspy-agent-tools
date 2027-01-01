@@ -8,7 +8,7 @@ from types import ModuleType
 
 _INSTALL_HINT = (
     "Durable execution requires DBOS. Install it with "
-    '`uv add "dspy-agent-tools[dbos]"` (or `uv add dbos>=3.6`).'
+    '`uv add "dspy-agent-tools[dbos]"` (or `uv add dbos>=3.9`).'
 )
 
 
@@ -21,7 +21,7 @@ def dbos_version() -> str | None:
 
 
 def has_dbos_extra() -> bool:
-    """Return whether DBOS 3.8+ durable objects and DSPy are installed."""
+    """Return whether DBOS 3.9+ durable objects and DSPy are installed."""
     if find_spec("dbos") is None or find_spec("dspy") is None:
         return False
     installed = dbos_version()
@@ -29,7 +29,7 @@ def has_dbos_extra() -> bool:
         return False
     try:
         major, minor = installed.split(".")[:2]
-        return (int(major), int(minor)) >= (3, 8)
+        return (int(major), int(minor)) >= (3, 9)
     except ValueError:
         return False
 

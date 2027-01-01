@@ -1851,7 +1851,7 @@ class Durable(metaclass=_DurableMeta):
         """Register a ``DurableObjectModule`` subclass as a DBOS durable object.
 
         This is the ``Durable`` spelling of ``@DBOS.durable_object(name)`` so
-        applications do not need to import DBOS directly. Requires DBOS 3.8+.
+        applications do not need to import DBOS directly. Requires DBOS 3.9+.
 
         Example:
             >>> import dspy
@@ -1867,7 +1867,7 @@ class Durable(metaclass=_DurableMeta):
         decorator = getattr(dbos.DBOS, "durable_object", None)
         if decorator is None:
             raise ImportError(
-                "Durable.durable_object requires DBOS 3.8 or newer. "
+                "Durable.durable_object requires DBOS 3.9 or newer. "
                 'Install it with `uv add "dspy-agent-tools[dbos]"`.'
             )
         return decorator(name, serialization_type=serialization_type, **options)

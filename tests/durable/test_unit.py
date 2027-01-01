@@ -94,7 +94,7 @@ def test_durable_object_decorator_requires_dbos_3_8(monkeypatch):
         DBOS = OldDBOS
 
     monkeypatch.setattr(agent_module, "load_dbos", lambda: FakeDBOSModule)
-    with pytest.raises(ImportError, match="3.8"):
+    with pytest.raises(ImportError, match="3.9"):
         Durable.durable_object("OldObject")
 
 
@@ -102,7 +102,7 @@ def _fake_state_module():
     import dbos as dbos_module
 
     if not hasattr(dbos_module.DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools.durable.dspy_module import _AsyncSafeState
 
     return _AsyncSafeState
@@ -271,10 +271,10 @@ def test_has_dbos_extra_requires_durable_objects_and_dspy(monkeypatch):
     import dspy_agent_tools.durable._dbos as dbos_module
 
     monkeypatch.setattr(dbos_module, "find_spec", lambda name: object())
-    monkeypatch.setattr(dbos_module, "version", lambda name: "3.8.0")
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.9.0")
     assert dbos_module.has_dbos_extra()
 
-    monkeypatch.setattr(dbos_module, "version", lambda name: "3.6.0")
+    monkeypatch.setattr(dbos_module, "version", lambda name: "3.8.0")
     assert not dbos_module.has_dbos_extra()
 
     monkeypatch.setattr(dbos_module, "version", lambda name: "not-a-version")
@@ -1107,7 +1107,7 @@ def test_workflow_tools_detect_durable_object_methods_and_markers():
     import dbos as dbos_module
 
     if not hasattr(dbos_module.DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
 
     DBOS = dbos_module.DBOS

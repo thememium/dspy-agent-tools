@@ -53,7 +53,7 @@ def _react(signature: str, tools: list[object]) -> Any:
 
 def _durable_object_counter() -> Any:
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
 
     object_name = unique_name("counter")
@@ -369,7 +369,7 @@ def test_rlm_accepts_durable_object_workflow_method_tool():
 
 def test_durable_object_module_public_api_and_signature_pickle():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
     from dspy.signatures.signature import make_signature
 
@@ -461,7 +461,7 @@ def test_optional_exports_raise_attribute_error_for_unknown_names():
 
 def test_durable_object_module_ref_forwards_constructor_args():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("ref-args"))
@@ -487,7 +487,7 @@ def test_durable_object_module_ref_forwards_constructor_args():
 
 def test_durable_object_module_ref_handles_nested_and_inherited_inits():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("ref-argless-super"))
@@ -525,7 +525,7 @@ def test_durable_object_module_ref_handles_nested_and_inherited_inits():
 
 def test_durable_object_module_runs_workflow_with_durable_state(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     dspy.configure(lm=KeyedLM({"<answer>": {"answer": "42"}}))
@@ -563,7 +563,7 @@ def test_durable_object_module_runs_workflow_with_durable_state(launched_runtime
 
 def test_durable_wraps_durable_object_module_with_nested_react_tools(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
@@ -610,7 +610,7 @@ def test_durable_wraps_durable_object_module_with_nested_react_tools(launched_ru
 )
 def test_durable_wraps_durable_object_module_with_rlm(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
@@ -685,7 +685,7 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
     style, rlm_weather_lm, launched_runtime
 ):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     calls: list[str] = []
@@ -734,7 +734,7 @@ async def test_durable_wraps_module_with_async_aforward_rlm_tools(
 
 def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     dspy.configure(lm=KeyedLM({"<answer>": {"answer": "42"}}))
@@ -767,7 +767,7 @@ def test_durable_wraps_module_with_dbos_workflow_forward(launched_runtime):
 
 def test_durable_wraps_module_with_durable_workflow_forward(launched_runtime):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     dspy.configure(lm=KeyedLM({"<answer>": {"answer": "42"}}))
@@ -802,7 +802,7 @@ async def test_durable_wraps_module_with_dbos_workflow_aforward(
     direct_answers_lm, launched_runtime
 ):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("dbos-wf-aforward"))
@@ -837,7 +837,7 @@ async def test_durable_wraps_module_with_durable_workflow_aforward(
     direct_answers_lm, launched_runtime
 ):
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dspy_agent_tools import DurableObjectModule
 
     @Durable.durable_object(unique_name("durable-wf-aforward"))
@@ -1702,7 +1702,7 @@ def test_create_schedule_dbos_workflow_and_function_styles():
 
 def test_durable_object_method_scheduling_and_queue_partition():
     if not hasattr(DBOS, "durable_object"):
-        pytest.skip("DBOS durable objects require DBOS 3.8+")
+        pytest.skip("DBOS durable objects require DBOS 3.9+")
     from dbos import DurableObject
 
     object_name = unique_name("scheduled-object")
