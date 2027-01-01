@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast, get_args
+from typing import Any, cast
 
 import dspy
 import pytest
@@ -10,6 +10,7 @@ from dspy.utils.dummies import DummyLM
 
 from dspy_agent_tools import Patch, Skills, SkillTools, bash_exec, web_search
 
+from ..helpers import react_call, react_submit, tool_values
 from .helpers import QA, SKILLS, by_name
 
 
@@ -77,12 +78,9 @@ class TestPatch:
             "activate_skill",
             "read_skill_resource",
             "run_skill_script",
-            "finish",
+            "submit",
         }
-        choices = get_args(
-            agent.react.signature.output_fields["next_tool_name"].annotation
-        )
-        assert "run_skill_script" in choices
+        assert "tool_calls" in cast(Any, agent.react.signature).output_fields
         instructions = cast(Any, agent.react.signature).instructions
         assert "<available_skills>" in instructions
         assert agent.max_iters == 2
@@ -209,32 +207,22 @@ class TestPatch:
         Patch(agent, tools=tools)
         lm = DummyLM(
             [
-                {
-                    "next_thought": "load the skill",
-                    "next_tool_name": "activate_skill",
-                    "next_tool_args": {"skill": "demo-skill"},
-                },
-                {
-                    "next_thought": "run its script",
-                    "next_tool_name": "run_skill_script",
-                    "next_tool_args": {
+                react_call("activate_skill", {"skill": "demo-skill"}),
+                react_call(
+                    "run_skill_script",
+                    {
                         "skill": "demo-skill",
                         "script": "greet.py",
                         "args": ["dspy"],
                     },
-                },
-                {
-                    "next_thought": "done",
-                    "next_tool_name": "finish",
-                    "next_tool_args": {},
-                },
-                {"reasoning": "the script ran", "answer": "ok"},
+                ),
+                react_submit(answer="ok"),
             ]
         )
 
         with dspy.context(lm=lm):
             prediction = agent(question="greet dspy")
 
-        assert "Demo Skill" in prediction.trajectory["observation_0"]
-        assert "greet: dspy" in prediction.trajectory["observation_1"]
+        assert "Demo Skill" in tool_values(prediction)[0]
+        assert "greet: dspy" in tool_values(prediction)[1]
         assert prediction.answer == "ok"
