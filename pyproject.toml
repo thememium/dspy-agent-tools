@@ -117,6 +117,7 @@ dev = [
   "deptry>=0.25.1",
   "dspy>=3.5.1",
   "dspy-lancedb-memory>=0.1.15",
+  "dspy-rlm-hooks[otel]>=0.2.0",
   "httpx2>=2.18.4",
   "isort>=9.0.2",
   "mcp>=2.4.1",
