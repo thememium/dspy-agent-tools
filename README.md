@@ -345,7 +345,6 @@ from dspy_agent_tools import (
     edit_file,
     read_file,
     write_file,
-    web_news,
     web_search,
 )
 ```
