@@ -14,6 +14,8 @@ from dspy_agent_tools.developer import CORE, main
 from dspy_agent_tools.eval import Case, ToolEval
 from dspy_agent_tools.spec import original_doc
 
+from ..helpers import react_call, react_submit
+
 
 def test_direct_react_description():
     def shipment(order_id: str) -> str:
@@ -56,9 +58,20 @@ Examples:
 - Where is my package?
 Effects: read-only"""
     )
-    assert " ".join(rendered.split()) in " ".join(
-        agent.react.signature.instructions.split()
+    prompt = dspy.XMLAdapter().format(
+        agent.react.signature,
+        [],
+        {
+            "task": "x",
+            "history": dspy.History(messages=[]),
+            "tools": list(agent.tools.values()),
+            "turn_budget": "Turn 1 of 2",
+        },
     )
+    text = "\n".join(str(message.text) for message in prompt.messages).replace(
+        '\\"', '"'
+    )
+    assert " ".join(rendered.split()) in " ".join(text.split())
     assert Toolbox([shipment]).search("parcel")[0].description == rendered
     assert (
         tool(summary="Revised")(shipment).__doc__ == "Revised\nLook up an order by ID."
@@ -97,19 +110,9 @@ def test_coding_fixtures():
 
 
 def _script(name="read_file", path="abc", answer="hello"):
-    steps = [
-        {"next_thought": "done", "next_tool_name": "finish", "next_tool_args": {}},
-        {"reasoning": "done", "answer": answer},
-    ]
+    steps = [react_submit(answer=answer)]
     if name:
-        steps.insert(
-            0,
-            {
-                "next_thought": "read",
-                "next_tool_name": name,
-                "next_tool_args": {"path": path},
-            },
-        )
+        steps.insert(0, react_call(name, {"path": path}))
     return steps
 
 
