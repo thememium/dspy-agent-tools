@@ -5,8 +5,8 @@
 own help output is the schema. `CLI` returns a discovery facade by default, or
 one typed tool per command when you define the commands explicitly.
 
-Requires DSPy 3.1+ (the `[browser]` or `[mcp]` extra installs it, or install
-`dspy` directly).
+Requires DSPy 3.1+. The base install pulls it in via `dspy-rlm-hooks`; the
+`[browser]` and `[mcp]` extras require DSPy 3.5.1+.
 
 ## Quick start
 

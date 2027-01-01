@@ -14,7 +14,7 @@ uv add "dspy-agent-tools[mcp]"
 # or: pip install "dspy-agent-tools[mcp]"
 ```
 
-The extra installs DSPy 3.4.1+, `httpx2`, and MCP SDK 2.x. Importing `MCP` works
+The extra installs DSPy 3.5.1+, `httpx2`, and MCP SDK 2.x. Importing `MCP` works
 without it; calling `MCP()` raises `ImportError` with the install hint.
 
 ## Quick start

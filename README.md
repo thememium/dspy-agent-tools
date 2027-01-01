@@ -69,8 +69,8 @@ install includes **DSPy 3.1+** and native RLM lifecycle hooks. Importing
 `dspy_agent_tools` makes newly constructed `dspy.RLM` agents inherit hooks and
 speculative tool calling automatically, and newly constructed `dspy.ReAct` /
 `dspy.ReActV2` agents inherit speculative tool calling automatically. `Patch`
-applies the same defaults to existing agents and preserves them across rebuilds. `[mcp]`, `[memory]`, `[otel]`, and `[mlflow]` require
-**DSPy 3.4.1+**; `[memory]` adds `dspy-lancedb-memory`; `[sandbox]` adds
+applies the same defaults to existing agents and preserves them across rebuilds. `[browser]`, `[dbos]`, `[mcp]`, `[memory]`, `[otel]`, and `[mlflow]`
+require **DSPy 3.5.1+**; `[memory]` adds `dspy-lancedb-memory`; `[sandbox]` adds
 `microsandbox` and `cloudpickle`; `[otel]` and `[mlflow]` add the matching
 `dspy-rlm-hooks` tracing extra. `[all]` installs every optional bridge at once
 except MLflow, which stays opt-in via `[mlflow]`.
