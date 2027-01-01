@@ -1,4 +1,4 @@
-# Durable execution (DBOS 3.6–3.8)
+# Durable execution (DBOS 3.9+)
 
 `Durable` turns an existing DSPy agent into a DBOS workflow. Predictor calls
 and tool calls become checkpointed steps; a crashed process resumes from the
@@ -22,7 +22,7 @@ Durable.configure(
     database_url=os.environ["DATABASE_URL"],
 )
 
-Durable.dbos_version()  # e.g. "3.8.0"; None when DBOS is not installed
+Durable.dbos_version()  # e.g. "3.9.0"; None when DBOS is not installed
 ```
 
 Logging is quiet by default: DBOS INFO output and DSPy's direct-`forward`
@@ -137,7 +137,7 @@ The public surface is typed for type checkers: `Durable(module)` returns
 `@Durable.workflow_tool` preserve the callable's signature, `Durable.durable_object(name)`
 registers a `DurableObjectModule` subclass without importing DBOS directly,
 `Human(fn)` preserves its name/signature, and `Worker(...)` returns a
-`WorkerHandle` with `start`/`enqueue`/`result`. `DurableObjectModule` (DBOS 3.8+)
+`WorkerHandle` with `start`/`enqueue`/`result`. `DurableObjectModule` (DBOS 3.9+)
 and `DurableClassModule` are exported when the `[dbos]` extra is installed.
 
 ## Workflows and steps
@@ -273,7 +273,7 @@ Ordinary tools remain steps by default: `Durable` wraps each call in
 workflow. That is the right shape for bounded operations such as bash, file
 access, HTTP calls, or a single database query.
 
-DBOS durable objects (DBOS 3.8+) are different. An object such as
+DBOS durable objects (DBOS 3.9+) are different. An object such as
 `Document.ref("doc-42")` is a long-lived, addressable entity whose state lives
 outside any one run, and its `@DBOS.workflow` methods are themselves durable
 workflows. DBOS does not allow a workflow to start inside a step, so calling a
@@ -346,7 +346,7 @@ accepts plain functions, bound methods, and `dspy.Tool` instances. Workflow
 tools are not wrapped in `DBOS.run_step`; they are not checkpointed as a tool
 step — the child workflow is the durable unit. `Durable.tool` and
 `Durable.tools` leave workflow tools unchanged. Durable-object workflow tools
-require DBOS 3.8+; on DBOS 3.6.x there are no durable objects.
+require DBOS 3.9+.
 
 ## Durable DSPy modules
 
@@ -354,7 +354,7 @@ Two public base classes are available when the `[dbos]` extra is installed (and
 lazily exported only then):
 
 - `DurableObjectModule` combines `dbos.DurableObject` with `dspy.Module` for
-  DBOS durable objects. It requires DBOS 3.8+.
+  DBOS durable objects. It requires DBOS 3.9+.
 - `DurableClassModule` combines `dbos.DBOSConfiguredInstance` with `dspy.Module`
   for DBOS class workflows (`@DBOS.dbos_class()`).
 
@@ -421,7 +421,7 @@ prediction = agent(question="What changed today?")
   `Prediction` values whose completions embed dynamically generated signatures.
   Importable signature classes round-trip by reference; dynamic ones are
   rebuilt from their fields and instructions.
-- Requires DBOS 3.8+ because durable objects were added there. Calling it
+- Requires DBOS 3.9+ (durable objects were introduced in DBOS 3.8). Calling it
   without the `dbos`/`dspy` extra raises an `ImportError` with the install hint.
 
 Constructor arguments can be passed through `ref`:
@@ -945,5 +945,5 @@ untrusted pickle data can execute code.
 
 Keep old workflow versions registered until their runs finish. A name or
 version change creates a different workflow identity; test upgrades against
-in-flight runs before deploying. Durable supports DBOS 3.6.x through 3.8.x
+in-flight runs before deploying. Durable supports DBOS 3.9+
 because the event integration uses DBOS internals.
