@@ -11,7 +11,6 @@ ordinary parse failures.
 from __future__ import annotations
 
 import functools
-import logging
 from contextvars import ContextVar
 from typing import Any
 
@@ -21,7 +20,6 @@ _RETRY_ACTIVE: ContextVar[bool] = ContextVar(
     "dspy_agent_tools_empty_response_retry", default=False
 )
 _INSTALLED = False
-logger = logging.getLogger("dspy_agent_tools.patch.adapter_retry")
 
 
 def _wrap(original: Any, parse_error: type[BaseException], *, is_async: bool) -> Any:
@@ -38,11 +36,6 @@ def _wrap(original: Any, parse_error: type[BaseException], *, is_async: bool) ->
                 except parse_error as exc:
                     if attempt >= _EMPTY_RESPONSE_RETRIES or not is_empty(exc):
                         raise
-                    logger.warning(
-                        "Empty LM response; retrying (%d/%d)",
-                        attempt + 1,
-                        _EMPTY_RESPONSE_RETRIES,
-                    )
 
         return call
 
@@ -54,11 +47,6 @@ def _wrap(original: Any, parse_error: type[BaseException], *, is_async: bool) ->
             except parse_error as exc:
                 if attempt >= _EMPTY_RESPONSE_RETRIES or not is_empty(exc):
                     raise
-                logger.warning(
-                    "Empty LM response; retrying (%d/%d)",
-                    attempt + 1,
-                    _EMPTY_RESPONSE_RETRIES,
-                )
 
     return call
 
