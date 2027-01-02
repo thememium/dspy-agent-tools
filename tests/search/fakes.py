@@ -3,6 +3,8 @@
 import types
 from typing import ClassVar
 
+from dspy_agent_tools.search.config import NEWS_ENGINES, SEARCH_ENGINES
+
 DDG_REDIRECT = "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Freal&rut=abc"
 
 
@@ -39,5 +41,13 @@ class FakeDDGS:
         ]
 
 
+class FakeDdgsEnginesModule(types.ModuleType):
+    ENGINES: ClassVar[dict[str, dict[str, object]]] = {
+        "text": {name: object() for name in SEARCH_ENGINES},
+        "news": {name: object() for name in NEWS_ENGINES},
+    }
+
+
 class FakeDdgsModule(types.ModuleType):
     DDGS = FakeDDGS
+    engines: FakeDdgsEnginesModule

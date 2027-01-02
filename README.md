@@ -1042,16 +1042,36 @@ durable wrappers.
 
 | Tool | Use it for |
 | --- | --- |
-| **`web_search`** | Web search across ddgs engines in failover order. Returns `{"query", "results": [{"title", "href", "body"}], "count", "status"}`. `timelimit`: `"d"`, `"w"`, `"m"`, `"y"`, or `None`. |
-| **`web_news`** | News search; results add `source` and `date`. Same `timelimit` values and `status` contract. |
+| **`web_search`** | Web search across ddgs engines in failover order. Returns `{"query", "results": [{"title", "href", "body"}], "count", "status"}`. `timelimit`: `"d"`, `"w"`, `"m"`, `"y"`, or `None`; `safesearch`: `"on"`, `"moderate"`, or `"off"`. |
+| **`web_news`** | News search; results add `source` and `date`. Same `region`, `safesearch`, `timelimit`, and `status` contract. |
 
 `status` is `ok`, `no_results` (engines answered but found nothing), or
-`error` (no engine answered; `error` then carries the attempt count). An
-engine that returns no results is retried with a fresh client, because ddgs
-randomizes its browser profile and a mobile profile can hide results the
-parser cannot read. An engine with a transport failure is skipped for the
-rest of the search and the next engine is tried. The whole search shares a
-45 s budget.
+`error` (no engine answered; `error` then carries the attempt count and
+unreachable engines). An engine that returns no results is retried with a
+fresh client, because ddgs randomizes its browser profile and a mobile
+profile can hide results the parser cannot read. An engine with a transport
+failure is skipped for the rest of the search and the next engine is tried.
+`web_search` falls back to the news engines when every web engine failed or
+was unreachable. The whole search shares a 45 s budget (the news fallback
+uses part of the same budget).
+
+Engine names are intersected with the engines the installed ddgs enables, so
+disabled or removed engines are skipped before ddgs sees them.
+
+Search settings can be changed per call (`region`, `timelimit`, `safesearch`,
+`max_results`) or through environment variables read on each call:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `DSPY_AGENT_TOOLS_SEARCH_BACKENDS` | `yahoo,duckduckgo,startpage,wikipedia,grokipedia` | Preferred `web_search` failover order; the remaining enabled engines follow in sorted order. |
+| `DSPY_AGENT_TOOLS_NEWS_BACKENDS` | `yahoo,duckduckgo,bing` | Preferred `web_news` failover order; the remaining enabled engines follow in sorted order. |
+| `DSPY_AGENT_TOOLS_SEARCH_TIMEOUT` | `8.0` | Per-attempt HTTP timeout in seconds. |
+| `DSPY_AGENT_TOOLS_SEARCH_ATTEMPTS` | `4` | Fresh-client retries per engine after empty answers. |
+| `DSPY_AGENT_TOOLS_SEARCH_PASSES` | `2` | Passes over reachable engines when another engine was unreachable. |
+| `DSPY_AGENT_TOOLS_SEARCH_BUDGET` | `45.0` | Total search budget in seconds. |
+| `DSPY_AGENT_TOOLS_SEARCH_BACKOFF` | `0.5` | Pause between empty-answer retries in seconds. |
+
+Invalid numeric settings return `status="error"` naming the offending variable.
 
 Shared behaviour across the bash tools:
 
