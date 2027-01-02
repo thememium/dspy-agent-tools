@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.3 (2027-01-02)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.2.2...v0.2.3)
+
+### 🚀 Enhancements
+
+- **search**: add env‑driven config, safesearch and news fallback (#31) ([a2627c8](https://github.com/thememium/dspy-agent-tools/commit/a2627c87f173350585d5039f850d540b05181863))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.2.2 (2027-01-02)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.2.1...v0.2.2)
