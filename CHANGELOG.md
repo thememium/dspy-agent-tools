@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.2 (2027-01-02)
+
+[Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.2.1...v0.2.2)
+
+### 📖 Documentation
+
+- **README**: remove web_news from example import list for coding agents ([d0c0fb5](https://github.com/thememium/dspy-agent-tools/commit/d0c0fb5758fba2b646930f12059e3e72dd34fdbb))
+
+### 🏡 Chore
+
+- **deps**: update multiple packages to newer patch versions ([935f22a](https://github.com/thememium/dspy-agent-tools/commit/935f22a48dd445494e523978d4135f3024acc24d))
+- **deps**: upgrade uv_build to 0.14.0 for latest bug fixes ([c7f0595](https://github.com/thememium/dspy-agent-tools/commit/c7f05959ec4e4474647e2d77039165c2d8d53ff1))
+
+### Contributors
+
+- Edward Boswell <thememium@gmail.com>
+
 ## v0.2.1 (2027-01-01)
 
 [Compare changes](https://github.com/thememium/dspy-agent-tools/compare/v0.2.0...v0.2.1)
