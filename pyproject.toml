@@ -23,7 +23,7 @@ dependencies = [
   "markdownify>=1.2.4",
   "plumbum>=2.0.2",
   "pyyaml>=6.0.5",
-  "rgapi>=0.4.2",
+  "rgapi>=0.4.3",
   "tree-sitter>=0.27.0",
   "tree-sitter-language-pack>=2.4.0",
 ]
@@ -45,16 +45,16 @@ ffmpeg = ["imageio-ffmpeg>=0.8.2"]
 mcp = ["dspy>=3.5.1", "httpx2>=2.18.4", "mcp>=2.4.1"]
 # Persistent agent memory; dspy-lancedb-memory brings LanceDB, LiteLLM, and
 # PyArrow. The adapter imports it lazily.
-memory = ["dspy>=3.5.1", "dspy-lancedb-memory>=0.1.15"]
+memory = ["dspy>=3.5.1", "dspy-lancedb-memory>=0.1.16"]
 # MLflow tracing through dspy-rlm-hooks' [mlflow] extra (MLflow plus the
 # shared OpenTelemetry SDK). Agent tools never imports MLflow itself.
-mlflow = ["dspy>=3.5.1", "dspy-rlm-hooks[mlflow]>=0.2.0"]
+mlflow = ["dspy>=3.5.1", "dspy-rlm-hooks[mlflow]>=0.2.1"]
 # OpenTelemetry tracing: the package imports opentelemetry-api directly, and
 # dspy-rlm-hooks' [otel] extra brings the SDK and OTLP/HTTP exporter. Configure
 # the provider with dspy_rlm_hooks.otel().
 otel = [
   "dspy>=3.5.1",
-  "dspy-rlm-hooks[otel]>=0.2.0",
+  "dspy-rlm-hooks[otel]>=0.2.1",
   "opentelemetry-api>=1.46.2",
 ]
 # Tool calls execute in a microsandbox microVM; cloudpickle ships the call.
@@ -66,8 +66,8 @@ all = [
   "cloudpickle>=3.1.3",
   "dbos>=3.9.0",
   "dspy>=3.5.1",
-  "dspy-lancedb-memory>=0.1.15",
-  "dspy-rlm-hooks[otel,mlflow]>=0.2.0",
+  "dspy-lancedb-memory>=0.1.16",
+  "dspy-rlm-hooks[otel,mlflow]>=0.2.1",
   "httpx2>=2.18.4",
   "imageio-ffmpeg>=0.8.2",
   "mcp>=2.4.1",
@@ -94,8 +94,8 @@ dev = [
   "dbos>=3.9.0",
   "deptry>=0.25.1",
   "dspy>=3.5.1",
-  "dspy-lancedb-memory>=0.1.15",
-  "dspy-rlm-hooks[otel]>=0.2.0",
+  "dspy-lancedb-memory>=0.1.16",
+  "dspy-rlm-hooks[otel,mlflow]>=0.2.1",
   "httpx2>=2.18.4",
   "isort>=9.0.2",
   "mcp>=2.4.1",
@@ -108,7 +108,7 @@ dev = [
   "pytest-xdist[psutil]>=3.9.0",
   "ruff>=0.17.8",
   "ty>=1.5.0",
-  "usechange>=0.1.55",
+  "usechange>=0.1.56",
 ]
 
 [tool.deptry]
