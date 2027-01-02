@@ -6,7 +6,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from .config import _MAX_ERROR_CHARS, _REGION_RE, SearchKind
+from .config import _MAX_ERROR_CHARS, _REGION_RE, _SAFESEARCH_VALUES, SearchKind
 from .results import _cap
 
 
@@ -28,6 +28,51 @@ def _normalize_region(region: str | None) -> str:
     return "us-en"
 
 
+def _normalize_safesearch(safesearch: str | None) -> str:
+    """Coerce safesearch to one of the values ddgs engines accept."""
+    value = (safesearch or "").strip().lower()
+    return value if value in _SAFESEARCH_VALUES else "moderate"
+
+
+def _available_engines(kind: SearchKind) -> tuple[str, ...]:
+    """Return the engines the installed ddgs enables for ``kind``.
+
+    ddgs disables engines by omitting them from its registry. Passing an
+    unknown or disabled name makes ddgs log two warnings and silently fall
+    back to ``auto``, so callers resolve names against this registry first.
+    An empty tuple means the registry could not be inspected.
+    """
+    try:
+        from ddgs.engines import ENGINES
+    except ImportError:
+        return ()
+    return tuple(ENGINES.get(kind, ()))
+
+
+def _resolve_engines(
+    kind: SearchKind,
+    preferred: Sequence[str],
+) -> tuple[str, ...]:
+    """Resolve the ordered engines to try for one search kind.
+
+    Names are lowercased and deduplicated. Names the installed ddgs disables,
+    removes, or does not know are skipped before ddgs sees them; engines the
+    preferred list does not mention yet are appended in sorted order. If none
+    of the preferred names are enabled, every enabled engine is tried.
+    """
+    candidates = tuple(
+        dict.fromkeys(name.strip().lower() for name in preferred if name.strip())
+    )
+    available = _available_engines(kind)
+    if not available:
+        return candidates
+    valid = tuple(name for name in candidates if name in available)
+    if valid:
+        extras = tuple(sorted(set(available) - set(valid)))
+        return valid + extras
+    return tuple(sorted(available))
+
+
 def _pause(seconds: float, deadline: float) -> None:
     """Sleep briefly between retries, leaving enough budget for another call."""
     if seconds > 0 and time.monotonic() + seconds < deadline:
@@ -42,22 +87,29 @@ def _search_engine(
     timelimit: str | None,
     engine: str,
     timeout: int,
+    *,
+    safesearch: str | None = "moderate",
 ) -> list[dict[str, Any]]:
     """Query one ddgs backend with a fresh client; raise if it did not answer."""
     from ddgs import DDGS
 
     client = DDGS(timeout=timeout)
+    normalized_region = _normalize_region(region)
+    normalized_safesearch = _normalize_safesearch(safesearch)
     if kind == "news":
         return client.news(
             query,
             max_results=max_results,
+            region=normalized_region,
+            safesearch=normalized_safesearch,
             timelimit=timelimit,
             backend=engine,
         )
     return client.text(
         query,
         max_results=max_results,
-        region=_normalize_region(region),
+        region=normalized_region,
+        safesearch=normalized_safesearch,
         timelimit=timelimit,
         backend=engine,
     )
@@ -76,6 +128,7 @@ def _search(
     passes: int,
     budget: float,
     backoff: float,
+    safesearch: str | None = "moderate",
 ) -> tuple[list[dict[str, Any]], str | None, int, int]:
     """Try engines in failover order until one returns results.
 
@@ -88,6 +141,7 @@ def _search(
     """
     deadline = time.monotonic() + budget
     failure: str | None = None
+    failures: dict[str, str] = {}
     calls = empties = unavailable = 0
     unreachable: set[str] = set()
 
@@ -110,6 +164,7 @@ def _search(
                         timelimit,
                         engine,
                         request_timeout,
+                        safesearch=safesearch,
                     )
                 except Exception as exc:  # noqa: BLE001 - provider failures are feedback
                     failure = f"{type(exc).__name__}: {exc}"
@@ -118,6 +173,7 @@ def _search(
                         _pause(backoff, deadline)
                         continue
                     unavailable += 1
+                    failures.setdefault(engine, failure)
                     unreachable.add(engine)
                     break
                 if results:
@@ -131,6 +187,14 @@ def _search(
             # only repeat the same empty answers.
             break
 
+    if unavailable:
+        reasons = "; ".join(
+            f"{engine}: {_cap(reason, 160)}" for engine, reason in failures.items()
+        )
+        message = f"No engine returned results (after {calls} attempt(s)); {reasons}"
+        if empties:
+            message += f"; {empties} empty answer(s)"
+        return [], _cap(message, _MAX_ERROR_CHARS), empties, unavailable
     if failure is None:
         failure = "No results found." if empties else "search was not attempted"
     return (
